@@ -167,7 +167,7 @@ namespace BetterUdon.Editor
 
             bool isLambda = method.MethodKind == MethodKind.AnonymousFunction;
 
-            if ((!isLambda && method.MethodKind != MethodKind.Ordinary) || method.IsGenericMethod ||
+            if ((!isLambda && method.MethodKind != MethodKind.Ordinary && method.MethodKind != MethodKind.LocalFunction) || method.IsGenericMethod ||
                 method.Parameters.Length != invoke.Parameters.Length ||
                 !SymbolEqualityComparer.Default.Equals(Substitute(method.ReturnType), Substitute(invoke.ReturnType)))
             {

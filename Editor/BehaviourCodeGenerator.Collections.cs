@@ -483,44 +483,6 @@ namespace BetterUdon.Editor
                     result = EmitListToArray(list, elementType, invocation);
                     return true;
 
-                case "AddRange":
-                {
-                    // Accepts an array; a List source is not supported yet.
-                    if (!(arguments[0].Type is IArrayTypeSymbol sourceArray) ||
-                        !SymbolEqualityComparer.Default.Equals(sourceArray.ElementType, elementType))
-                    {
-                        AddError("List<T>.AddRange only supports an array of the element type.", invocation);
-                        return true;
-                    }
-
-                    Slot source = arguments[0];
-                    Slot sourceLength = ArrayLength(source);
-                    Slot count = ListCount(list);
-                    Slot required = EmitBinaryOperator(count, sourceLength, _intType, "op_Addition", _intType, invocation);
-                    EmitEnsureCapacity(list, elementType, required);
-
-                    Slot index = NewSlot(_intType, "i");
-                    Copy(IntConstant(0), index);
-
-                    string loopLabel = NewLabel("addRangeLoop");
-                    string loopEnd = NewLabel("addRangeEnd");
-                    _asm.MarkLabel(loopLabel);
-
-                    Slot inRange = EmitBinaryOperator(index, sourceLength, _intType, "op_LessThan", _boolType, invocation);
-                    _asm.JumpIfFalse(inRange, loopEnd);
-
-                    ArrayElementLValue sourceElement = new ArrayElementLValue(this, source, index, sourceArray, elementType);
-                    Slot destinationIndex = EmitBinaryOperator(count, index, _intType, "op_Addition", _intType, invocation);
-                    ListElementSet(list, elementType, destinationIndex, sourceElement.Get(true));
-
-                    Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, invocation), index);
-                    _asm.Jump(loopLabel);
-                    _asm.MarkLabel(loopEnd);
-
-                    SetListCount(list, required);
-                    return true;
-                }
-
                 case "TrimExcess":
                     EmitListTrimExcess(list, elementType);
                     return true;
@@ -529,6 +491,9 @@ namespace BetterUdon.Editor
                     return false;
 
                 default:
+                    if (TryEmitListAlgorithm(method, list, elementType, arguments, invocation, out result))
+                        return true;
+
                     AddError($"List<T>.{method.Name} is not supported by the BetterUdon compiler.", invocation);
                     return true;
             }

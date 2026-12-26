@@ -784,6 +784,17 @@ namespace BetterUdon.Editor
             _typeParameterMaps.Add(map);
         }
 
+        private void PushTypeParameterMap(INamedTypeSymbol type)
+        {
+            Dictionary<ITypeParameterSymbol, ITypeSymbol> map =
+                new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
+
+            for (int i = 0; type != null && i < type.TypeParameters.Length; i++)
+                map[type.OriginalDefinition.TypeParameters[i]] = type.TypeArguments[i];
+
+            _typeParameterMaps.Add(map);
+        }
+
         private void PopTypeParameterMap()
         {
             _typeParameterMaps.RemoveAt(_typeParameterMaps.Count - 1);

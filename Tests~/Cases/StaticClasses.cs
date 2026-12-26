@@ -310,7 +310,6 @@ public static class HelperWithConstructor
     static HelperWithConstructor() { Value = 4; }
 }
 
-[BetterUdon.Testing.ExpectCompileError("static constructor")]
 public class StaticConstructorUse : BetterUdonBehaviour
 {
     public void TestValue() { Debug.Log(HelperWithConstructor.Value); }
@@ -321,7 +320,6 @@ public static class HelperGeneric<T>
     public static int Count;
 }
 
-[BetterUdon.Testing.ExpectCompileError("static variable of a generic type")]
 public class StaticGenericUse : BetterUdonBehaviour
 {
     public void TestValue() { Debug.Log(HelperGeneric<int>.Count++); }

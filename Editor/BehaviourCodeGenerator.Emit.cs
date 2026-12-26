@@ -605,7 +605,9 @@ namespace BetterUdon.Editor
             {
                 body = constructorDeclaration.Body;
                 expressionBody = constructorDeclaration.ExpressionBody?.Expression;
-                EmitConstructorInitializer(method, constructorDeclaration);
+
+                if (!method.IsStatic)
+                    EmitConstructorInitializer(method, constructorDeclaration);
             }
             else if (node is OperatorDeclarationSyntax || node is ConversionOperatorDeclarationSyntax)
             {

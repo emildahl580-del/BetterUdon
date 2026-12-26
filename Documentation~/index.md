@@ -301,7 +301,10 @@ It is a reference type: assignment aliases, mutations are visible through every 
 | `Count` | stored count |
 | `Capacity` | element-array length; settable |
 | `Add` | grow if needed, store, increment |
-| `AddRange` | append an array |
+| `AddRange`, `InsertRange`, `new List<T>(items)` | copy an array, list, queue, set, or the keys or values of a dictionary |
+| `Sort` | `Array.Sort` for numbers, otherwise a merge sort that keeps the order of equal items |
+| `Find...`, `Exists`, `TrueForAll`, `FindAll`, `RemoveAll`, `ForEach`, `ConvertAll` | loop that calls the delegate |
+| `Reverse`, `GetRange`, `RemoveRange`, `LastIndexOf` | loop |
 | `Insert` | grow, shift up, store |
 | `RemoveAt` | shift down, decrement |
 | `Remove` | `IndexOf` then `RemoveAt` |
@@ -397,7 +400,7 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | Implicit numeric conversions | integral → floating and floating → `double`, including extern constructor arguments |
 | `in` | inline, copy in only |
 | Named / optional / `params` | argument-to-parameter binding, constants, packing |
-| Local functions | inlined; captures resolve to enclosing slots |
+| Local functions | inlined; captures resolve to enclosing slots; as a delegate they work like a lambda |
 | Tuples | `object[]`, like a struct |
 | Objects of your own classes | `object[]` with the class name, the fields and the events; never copied, methods inlined |
 | `T?` | object slot holding null or the boxed value; operators test for null first |
@@ -929,7 +932,7 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `record struct` | Requires C# 10; the project compiles as C# 9 |
 | No list patterns | Require C# 11; the project compiles as C# 9 |
 | Static variables are per behaviour | Udon programs cannot share memory, so `Score.Total` is separate in each behaviour |
-| No static constructors | Use initializers on the static variables |
+| Static constructors run early | They run before the first event, not at the first use of the type |
 | No generic or `ref`/`out` virtual and interface methods on your own classes | One block with fixed parameters serves all implementations |
 | Objects cannot be synced or edited in the inspector | An object is an `object[]` that only the program understands |
 | Delegates of an object work in one behaviour | A delegate holds the number of a method in the program that assigned it |

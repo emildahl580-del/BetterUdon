@@ -28,6 +28,10 @@ namespace BetterUdon.Editor
 
             public List<AssemblyBuilder.Line> Code;
             public bool Ordered;
+
+            /// <summary>Null for the variables of the behaviour itself.</summary>
+            public INamedTypeSymbol Type;
+            public IMethodSymbol Constructor;
         }
 
         private readonly Dictionary<ISymbol, Slot> _staticSlots = new Dictionary<ISymbol, Slot>(SymbolEqualityComparer.Default);
@@ -48,6 +52,8 @@ namespace BetterUdon.Editor
                 UdonTypeSystem.IsExternAssembly(symbol.ContainingAssembly))
                 return false;
 
+            // Every set of type arguments has its own variables.
+            symbol = SubstituteMember(symbol);
             ITypeSymbol type;
 
             switch (symbol)
@@ -67,11 +73,7 @@ namespace BetterUdon.Editor
                     return false;
             }
 
-            StaticType owner = GetStaticType(symbol.ContainingType);
-
-            if (_initializingStaticType != null && owner != _initializingStaticType &&
-                !_initializingStaticType.Dependencies.Contains(owner))
-                _initializingStaticType.Dependencies.Add(owner);
+            StaticType owner = UseStaticType(symbol.ContainingType);
 
             if (!_staticSlots.TryGetValue(symbol, out slot))
                 slot = CreateStaticSlot(symbol, type, owner);
@@ -79,13 +81,29 @@ namespace BetterUdon.Editor
             return true;
         }
 
+        private StaticType UseStaticType(INamedTypeSymbol type)
+        {
+            StaticType owner = GetStaticType(type);
+
+            if (_initializingStaticType != null && owner != _initializingStaticType &&
+                !_initializingStaticType.Dependencies.Contains(owner))
+                _initializingStaticType.Dependencies.Add(owner);
+
+            return owner;
+        }
+
+        /// <summary>
+        /// A static constructor also runs when a static method or a constructor of its type is used. Like
+        /// the initializers, it runs before the first event instead of right before the first use.
+        /// </summary>
+        private void RunStaticConstructor(INamedTypeSymbol type)
+        {
+            if (type != null && type.StaticConstructors.Any(constructor => !constructor.IsImplicitlyDeclared))
+                UseStaticType((INamedTypeSymbol)Substitute(type));
+        }
+
         private Slot CreateStaticSlot(ISymbol symbol, ITypeSymbol type, StaticType owner)
         {
-            SyntaxNode location = symbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-
-            if (symbol.ContainingType.IsGenericType)
-                AddError($"'{symbol.Name}' is a static variable of a generic type, which is not supported.", location);
-
             string name = symbol is IFieldSymbol named ? GetSlotName(named) : symbol.Name;
             Slot slot = _asm.AddSlot("__static_" + UdonTypeSystem.Sanitize(symbol.ContainingType.Name + "_" + name) + "_" + _slotCounter++,
                 UdonTypeSystem.GetStorageTypeName(type), type);
@@ -106,16 +124,10 @@ namespace BetterUdon.Editor
             if (_staticTypes.TryGetValue(type, out StaticType result))
                 return result;
 
-            result = new StaticType();
+            result = new StaticType { Type = type };
             _staticTypes.Add(type, result);
 
-            IMethodSymbol constructor = type.StaticConstructors.FirstOrDefault(c => !c.IsImplicitlyDeclared);
-
-            if (constructor != null)
-            {
-                AddError($"'{type.Name}' has a static constructor, which is not supported. Use initializers on its static " +
-                         "variables instead.", constructor.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
-            }
+            result.Constructor = type.StaticConstructors.FirstOrDefault(c => !c.IsImplicitlyDeclared);
 
             foreach (IFieldSymbol field in type.GetMembers().OfType<IFieldSymbol>()
                          .Where(f => f.IsStatic && !f.IsConst && GetFieldInitializer(f) != null)
@@ -127,7 +139,7 @@ namespace BetterUdon.Editor
                     result.RuntimeFields.Add(field);
             }
 
-            if (result.RuntimeFields.Count > 0)
+            if (result.RuntimeFields.Count > 0 || result.Constructor != null)
             {
                 _runtimeStaticTypes.Add(result);
                 EmitStaticInitializers(result);
@@ -153,6 +165,8 @@ namespace BetterUdon.Editor
 
         private void EmitBehaviourFieldInitializers()
         {
+            RunStaticConstructor(_behaviourType);
+
             if (_behaviourFields.RuntimeFields.Count == 0)
                 return;
 
@@ -230,6 +244,7 @@ namespace BetterUdon.Editor
             _remoteType = null;
             _currentBlock = null;
             _methodsInProgress.Clear();
+            PushTypeParameterMap(type.Type);
 
             try
             {
@@ -245,10 +260,18 @@ namespace BetterUdon.Editor
                         if (!TryEmitDelegateLocalInitializer(slot, slot.Type, initializer, initializer))
                             SetIfPresent(new SlotLValue(this, slot), EmitInitializerValue(initializer, slot.Type));
                     }
+
+                    if (type.Constructor != null)
+                    {
+                        ReturnContext returnContext = new ReturnContext { EndLabel = NewLabel("staticConstructorEnd") };
+                        EmitMethodBody(type.Constructor, returnContext);
+                        _asm.MarkLabel(returnContext.EndLabel);
+                    }
                 }
             }
             finally
             {
+                PopTypeParameterMap();
                 _initializingStaticType = previousType;
                 _thisSlot = previousThis;
                 _thisIsStruct = previousThisIsStruct;

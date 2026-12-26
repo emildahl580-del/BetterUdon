@@ -25,6 +25,14 @@
 - `goto`, `goto case`, `goto default`, `unchecked`, `using`, `try` / `finally`, and `throw new ...` as a statement or an
   expression. A `throw` logs the message as an error and ends the event.
 - `a[^1]`, `a[1..3]`, `text[0]` and `a?[0]`.
+- `List<T>`: `Sort`, `Reverse`, `Find`, `FindIndex`, `FindAll`, `Exists`, `TrueForAll`, `RemoveAll`, `ForEach`,
+  `ConvertAll`, `GetRange`, `InsertRange`, `RemoveRange`, `LastIndexOf`, `AddRange` with another collection, and
+  `new List<T>(items)`. The same searches, `Sort`, `Resize`, `Fill` and `Reverse` work on arrays.
+- Collections inside collections, such as `Dictionary<string, List<int>>`.
+- Local functions as delegates: `button.Clicked += Handle;`.
+- `&`, `|` and `^` on `bool?`, and the operators of your own structs on nullable values.
+- Static constructors, and static variables of generic types.
+- Nested initializers: `new Outer { inner = { sizes = { [1] = 4 }, list = { 2, 3 } } }`.
 - Array initializers without `new`: `int[] a = { 1, 2 };`, for locals and fields.
 - Lambdas as return values, and the `default` literal.
 

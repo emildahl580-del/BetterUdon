@@ -117,7 +117,9 @@ Reassess what pure AOT can still cover once the above land:
 - [x] Tuples (as `object[]` structs), deconstruction, and nullables (null or a boxed value in an object slot).
 - [x] `foreach (var (a, b) in ...)`, `goto`, `goto case`, `throw` expressions, `is int` on an `object`, `a[^1]`, `a[1..3]`,
       `a?[0]`, names of enum values.
-- [ ] `&`/`|` on `bool?`.
+- [x] `&`/`|` on `bool?`, struct operators on nullables, static constructors, statics of generic types, local functions as
+      delegates, nested object initializers.
+- [x] `Sort`, `Find`, `RemoveAll` and similar on `List<T>` and `System.Array`.
 - [~] Pattern matching breadth. `is`, `switch` statements and switch expressions share one matcher with
       constant, relational, type, declaration, `var`, property, tuple and `and`/`or`/`not` patterns. List patterns require C# 11 while the
       project compiles as C# 9.

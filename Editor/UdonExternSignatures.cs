@@ -26,6 +26,7 @@ namespace BetterUdon.Editor
 
                 if (elementType is IArrayTypeSymbol ||
                     UdonTypeSystem.IsUserStruct(elementType) ||
+                    UdonTypeSystem.IsGenericReference(elementType) ||
                     elementType.TypeKind == TypeKind.Delegate)
                     return "SystemObjectArray";
             }
@@ -45,6 +46,7 @@ namespace BetterUdon.Editor
 
                 if (elementType is IArrayTypeSymbol ||
                     UdonTypeSystem.IsUserStruct(elementType) ||
+                    UdonTypeSystem.IsGenericReference(elementType) ||
                     elementType.TypeKind == TypeKind.Delegate)
                     return "SystemObject";
             }

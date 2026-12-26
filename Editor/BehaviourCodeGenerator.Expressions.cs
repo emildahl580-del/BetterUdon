@@ -700,9 +700,9 @@ namespace BetterUdon.Editor
                 ITypeSymbol promoted = PromotedType(underlying);
 
                 if (GetSymbolInfo(node).Symbol is IMethodSymbol liftedOperator && IsUserDefinedMethod(liftedOperator))
-                    AddError("Operators of a struct are not supported on nullable values. Use '.Value'.", node);
-
-                newValue = ConvertTo(EmitLiftedOperator(oldValue, OneFor(promoted), promoted, liftedName, promoted, node), type, false);
+                    newValue = EmitLiftedUserOperator(liftedOperator, new List<Slot> { oldValue }, node);
+                else
+                    newValue = ConvertTo(EmitLiftedOperator(oldValue, OneFor(promoted), promoted, liftedName, promoted, node), type, false);
             }
             else if (GetSymbolInfo(node).Symbol is IMethodSymbol userOperator && IsUserDefinedMethod(userOperator))
             {
@@ -836,13 +836,15 @@ namespace BetterUdon.Editor
             Slot newValue;
             if (UdonTypeSystem.IsNullable(target.Type, out ITypeSymbol underlying))
             {
-                if (operatorMethod == null || operatorMethod.Parameters.Length != 2 || IsUserDefinedMethod(operatorMethod))
+                if (operatorMethod == null || operatorMethod.Parameters.Length != 2)
                 {
-                    AddError("Operators of a struct are not supported on nullable values. Use '.Value'.", assignment);
+                    AddError($"'{assignment.OperatorToken.ValueText}' is not supported on '{target.Type}'.", assignment);
                     return target.Get(true);
                 }
 
-                newValue = EmitLiftedOperator(current, rightValue, StripNullable(Substitute(operatorMethod.Parameters[0].Type)),
+                newValue = IsUserDefinedMethod(operatorMethod)
+                    ? EmitLiftedUserOperator(operatorMethod, new List<Slot> { current, rightValue }, assignment)
+                    : EmitLiftedOperator(current, rightValue, StripNullable(Substitute(operatorMethod.Parameters[0].Type)),
                     operatorMethod.Name, StripNullable(operatorMethod.ReturnType), assignment);
             }
             else if (IsUserDefinedMethod(operatorMethod))

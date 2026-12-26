@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -180,10 +182,9 @@ namespace BetterUdon.Editor
                 ? Substitute(method.Parameters[0].Type)
                 : leftType);
 
-            if (IsUserDefinedMethod(method) || UdonTypeSystem.IsUserStruct(operandType) && !isEquality)
+            if (IsUserDefinedMethod(method))
             {
-                AddError($"The operator '{binary.OperatorToken.ValueText}' of a struct is not supported on nullable values. Use '.Value'.", binary);
-                result = NewSlot(GetType(binary), "bad");
+                result = EmitLiftedUserOperator(method, new List<Slot> { left, right }, binary);
                 return true;
             }
 
@@ -199,11 +200,8 @@ namespace BetterUdon.Editor
             bool isComparison = isEquality || name.StartsWith("op_Less", System.StringComparison.Ordinal) ||
                                 name.StartsWith("op_Greater", System.StringComparison.Ordinal);
 
-            if (operandType.SpecialType == SpecialType.System_Boolean && !isEquality)
-            {
-                AddError("'&', '|' and '^' are not supported on 'bool?'. Use '.Value' or '??'.", node);
-                return NewSlot(_boolType, "bad");
-            }
+            if (operandType.SpecialType == SpecialType.System_Boolean && (name == "op_BitwiseAnd" || name == "op_BitwiseOr"))
+                return EmitThreeValuedLogic(left, right, name == "op_BitwiseAnd", node);
 
             Slot result = NewSlot(isComparison ? _boolType : MakeNullable(resultType), "lifted");
             string endLabel = NewLabel("liftedEnd");
@@ -239,13 +237,70 @@ namespace BetterUdon.Editor
             return result;
         }
 
+        /// <summary><c>false &amp; null</c> is false and <c>true | null</c> is true. Otherwise null wins.</summary>
+        private Slot EmitThreeValuedLogic(Slot left, Slot right, bool isAnd, SyntaxNode node)
+        {
+            Slot result = NewSlot(MakeNullable(_boolType), "logic");
+            string endLabel = NewLabel("logicEnd");
+            string missingLabel = NewLabel("logicNull");
+            Copy(ConstantSlot(_boolType, !isAnd), result);
+
+            foreach (Slot operand in new[] { left, right })
+            {
+                string undecidedLabel = NewLabel("logicUndecided");
+                _asm.JumpIfFalse(EmitIsNotNull(operand, node), undecidedLabel);
+                Slot value = EmitNullableValue(operand, _boolType);
+                _asm.JumpIfFalse(isAnd ? EmitLogicalNot(value) : value, undecidedLabel);
+                _asm.Jump(endLabel);
+                _asm.MarkLabel(undecidedLabel);
+            }
+
+            Copy(ConstantSlot(_objectType, null), result);
+            _asm.JumpIfFalse(EmitIsNotNull(left, node), endLabel);
+            _asm.JumpIfFalse(EmitIsNotNull(right, node), endLabel);
+            Copy(ConstantSlot(_boolType, isAnd), result);
+            _asm.MarkLabel(endLabel);
+            return result;
+        }
+
+        /// <summary>An operator of a struct, used on nullable values of it.</summary>
+        private Slot EmitLiftedUserOperator(IMethodSymbol method, List<Slot> operands, SyntaxNode node)
+        {
+            // An operator that takes nullables itself decides what null means.
+            if (method.Parameters.Any(parameter => UdonTypeSystem.IsNullable(parameter.Type, out _)))
+                return InlineMethod(method, null, operands.Select((operand, i) =>
+                    ConvertTo(operand, Substitute(method.Parameters[i].Type))).ToList(), node);
+
+            ITypeSymbol returnType = Substitute(method.ReturnType);
+            bool isEquality = method.Name == "op_Equality" || method.Name == "op_Inequality";
+            bool isComparison = isEquality || method.Name.StartsWith("op_Less", System.StringComparison.Ordinal) ||
+                                method.Name.StartsWith("op_Greater", System.StringComparison.Ordinal);
+            Slot result = NewSlot(isComparison ? returnType : MakeNullable(returnType), "lifted");
+            string missingLabel = NewLabel("liftedNull");
+            string endLabel = NewLabel("liftedEnd");
+            List<Slot> hasValue = operands.Select(operand => EmitIsNotNull(operand, node)).ToList();
+
+            foreach (Slot test in hasValue)
+                _asm.JumpIfFalse(test, missingLabel);
+
+            Copy(InlineMethod(method, null, operands.Select((operand, i) =>
+                ConvertTo(operand, Substitute(method.Parameters[i].Type))).ToList(), node), result);
+            _asm.Jump(endLabel);
+            _asm.MarkLabel(missingLabel);
+
+            if (isEquality)
+                Copy(EmitBinaryOperator(hasValue[0], hasValue[1], _boolType, method.Name, _boolType, node), result);
+            else
+                EmitDefaultValue(result, result.Type);
+
+            _asm.MarkLabel(endLabel);
+            return result;
+        }
+
         private Slot EmitLiftedUnary(ExpressionSyntax node, Slot operand, ITypeSymbol underlying, IMethodSymbol method)
         {
             if (IsUserDefinedMethod(method))
-            {
-                AddError("Operators of a struct are not supported on nullable values. Use '.Value'.", node);
-                return NewSlot(GetType(node), "bad");
-            }
+                return EmitLiftedUserOperator(method, new List<Slot> { operand }, node);
 
             ITypeSymbol resultType = StripNullable(GetType(node));
             Slot result = NewSlot(MakeNullable(resultType), "lifted");
