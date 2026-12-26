@@ -197,9 +197,10 @@ namespace BetterUdon.Editor
                 while (_pendingRecursiveBlocks.Count > 0)
                     EmitRecursiveBlock(_pendingRecursiveBlocks.Dequeue());
             }
-            while (EmitPendingDelegateHandlers());
+            while (EmitPendingDelegateHandlers() | EmitPendingObjectDispatchers());
 
             FinishDelegateDispatchers();
+            FinishObjectDispatchers();
             RemoveUnneededFrames();
 
             if (_runtimeStaticTypes.Count > 0)

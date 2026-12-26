@@ -192,18 +192,36 @@ namespace BetterUdon.Editor
                 : EmitConstant(null, parameter.ExplicitDefaultValue, type);
         }
 
-        /// <summary>Runs the constructor named by <c>: this(...)</c> before the constructor's own body.</summary>
-        private void EmitConstructorInitializer(ConstructorDeclarationSyntax declaration)
+        /// <summary>
+        /// What runs before the body of a constructor: the one named by <c>: this(...)</c>, or for a class the
+        /// initializers of its variables and the constructor of its base class.
+        /// </summary>
+        private void EmitConstructorInitializer(IMethodSymbol constructor, ConstructorDeclarationSyntax declaration)
         {
-            if (declaration.Initializer == null)
+            ConstructorInitializerSyntax initializer = declaration.Initializer;
+            bool isClass = UdonTypeSystem.IsUserClass(constructor.ContainingType);
+
+            if (isClass && initializer?.ThisOrBaseKeyword.IsKind(SyntaxKind.ThisKeyword) != true)
+                EmitFieldInitializers(constructor.ContainingType, declaration);
+
+            if (initializer == null)
+            {
+                if (isClass)
+                    RunBaseConstructor(constructor.ContainingType, declaration);
+
+                return;
+            }
+
+            if (!(GetSymbolInfo(initializer).Symbol is IMethodSymbol target) ||
+                target.ContainingType.SpecialType == SpecialType.System_Object)
                 return;
 
-            if (!(GetSymbolInfo(declaration.Initializer).Symbol is IMethodSymbol target) ||
-                target.DeclaringSyntaxReferences.Length == 0)
-                return;
+            List<Slot> arguments = EmitConstructorArguments(target, initializer.ArgumentList, initializer);
 
-            List<Slot> arguments = EmitConstructorArguments(target, declaration.Initializer.ArgumentList, declaration.Initializer);
-            InlineMethod(target, _thisSlot, arguments, declaration.Initializer);
+            if (isClass)
+                RunConstructor(target, _thisSlot, arguments, initializer);
+            else if (target.DeclaringSyntaxReferences.Length > 0)
+                InlineMethod(target, _thisSlot, arguments, initializer);
         }
 
         /// <summary>

@@ -290,8 +290,8 @@ namespace BetterUdon.Editor
 
             if (operatorMethod.ReturnType.SpecialType == SpecialType.System_String)
             {
-                left = UdonTypeSystem.IsUserClass(left?.Type) ? EmitObjectToString(left, node) : left;
-                right = UdonTypeSystem.IsUserClass(right?.Type) ? EmitObjectToString(right, node) : right;
+                left = MayPrintObject(left?.Type) ? EmitObjectToString(left, node) : left;
+                right = MayPrintObject(right?.Type) ? EmitObjectToString(right, node) : right;
             }
 
             Slot result = NewSlot(operatorMethod.ReturnType, "binop");

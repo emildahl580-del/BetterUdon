@@ -68,7 +68,9 @@ Use the fact that all project types are visible at compile time.
 - [x] Static members, compiled per behaviour.
 - [x] `new`, constructors, field initializers, methods, properties, events, operators, generic classes,
       `[RecursiveMethod]`, delegates to methods, `ToString` and `Equals`, `is`/`as` from `object`.
-- [ ] Inheritance, `virtual`/`abstract` and interfaces. Every object already starts with its class name for this.
+- [x] Inheritance, `virtual`/`abstract`, interfaces and indexers, dispatched on the class name in the object.
+- [ ] Virtual and interface methods that are generic or have `ref`/`out` parameters.
+- [ ] Virtual calls on objects of generic classes that only another behaviour creates.
 - [—] Inspector editing and syncing of objects.
 
 ## 4. Collections

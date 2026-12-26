@@ -885,14 +885,13 @@ namespace BetterUdon.Editor
             if (IsNumeric(sourceType) && IsNumeric(targetType))
                 return EmitNumericConversion(value, sourceType, targetType);
 
-            if (UdonTypeSystem.IsUserClass(sourceType))
-            {
-                if (targetType.SpecialType == SpecialType.System_String)
-                    return EmitObjectToString(value, null);
+            if (targetType.SpecialType == SpecialType.System_String && MayPrintObject(sourceType))
+                return EmitObjectToString(value, null);
 
-                if (targetType.TypeKind == TypeKind.Interface)
-                    AddError($"'{sourceType.Name}' is used as '{targetType.Name}'. Interfaces of your own classes are not supported yet.");
-            }
+            // A boxed struct has no class name to choose an implementation with.
+            if (sourceType?.IsValueType == true && IsObjectInterface(targetType))
+                AddError($"The struct '{sourceType.Name}' is used as '{targetType.Name}'. That is not supported for an interface that " +
+                         "classes implement. Make it a class.");
 
             if (IsReferenceType(sourceType) && IsReferenceType(targetType))
                 return value;

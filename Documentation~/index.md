@@ -626,7 +626,7 @@ This covers:
 - `virtual`, `override`, `abstract` and interface methods;
 - virtual/interface properties;
 - virtual/interface indexers;
-- `is` and `as` against known behaviour and interface types.
+- `is` and `as` against known behaviour, class and interface types.
 
 ```csharp
 public interface IDamageable
@@ -651,8 +651,18 @@ public class ArmoredTarget : Target
 
 `base.Damage(...)` is statically bound and is not dispatched. A null receiver runs no branch.
 
-The receiver must be a BetterUdon behaviour. Plain classes and structs are not part of the type-marker
-table. BCL runtime type tests are outside this closed-world model.
+Objects of your own classes use the class name in their first element instead of `__betterUdonType`. A member that a
+class overrides, or that is called through an interface, gets one callable block per program. It compares the name
+with every class of the project that fits and runs the matching implementation, so an implementation can call the same
+member on other objects without `[RecursiveMethod]`. A member that nothing overrides is inlined. When behaviours and
+classes implement the same interface, the program first checks which of the two the receiver is. Calling a member on a
+null object stops the program.
+
+An object stores the variables of its base classes first, so code of a base class finds them in the same place.
+Variable initializers, base constructors and constructor bodies run in the same order as in C#.
+
+Structs are only dispatched as the type argument of a constrained generic method. BCL runtime type tests are outside
+this closed-world model.
 
 ---
 
@@ -896,7 +906,8 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No list patterns | Require C# 11; the project compiles as C# 9 |
 | Static variables are per behaviour | Udon programs cannot share memory, so `Score.Total` is separate in each behaviour |
 | No static constructors | Use initializers on the static variables |
-| No inheritance or interfaces between your own classes | Not implemented yet; behaviours have both |
+| No generic or `ref`/`out` virtual and interface methods on your own classes | One block with fixed parameters serves all implementations |
+| Objects of generic classes and virtual calls | A program only knows the constructed classes that it creates itself |
 | Objects cannot be synced or edited in the inspector | An object is an `object[]` that only the program understands |
 | Delegates of an object work in one behaviour | A delegate holds the number of a method in the program that assigned it |
 | A null object is not always noticed | A method called on null only stops the program when it uses a field |

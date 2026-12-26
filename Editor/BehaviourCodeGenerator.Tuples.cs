@@ -49,7 +49,7 @@ namespace BetterUdon.Editor
         private Slot ReadStructField(Slot container, ITypeSymbol structType, IFieldSymbol field)
         {
             Slot result = NewSlot(field.Type, "field");
-            return PushObjectArrayIndex(container, GetStructLayout(structType).GetIndex(field), result);
+            return PushObjectArrayIndex(container, GetFieldIndex(structType, field), result);
         }
 
         /// <summary>
@@ -154,6 +154,9 @@ namespace BetterUdon.Editor
             }
             else if (IsUserDefinedMethod(info.Method) && UdonTypeSystem.HasLayout(value.Type) && !info.Method.IsStatic)
             {
+                if (UdonTypeSystem.IsUserClass(value.Type) && IsDispatched(SubstituteMember(info.Method), (INamedTypeSymbol)value.Type))
+                    AddError($"'{info.Method.Name}' has out parameters, which is not supported for virtual and interface calls.", node);
+
                 InlineMethod(info.Method, value, new List<Slot>(), node, out parts);
             }
             else
