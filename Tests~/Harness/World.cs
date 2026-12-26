@@ -67,9 +67,6 @@ namespace BetterUdon.Tests
         /// <summary>Every behaviour that was created, by the name of its object. Names are the same for every player.</summary>
         public readonly Dictionary<string, UdonBehaviour> Behaviours = new Dictionary<string, UdonBehaviour>();
 
-        /// <summary>False when the test raises OnEnable itself, together with Start as UdonBehaviour does.</summary>
-        public bool RunsOnEnable = true;
-
         /// <param name="programFor">Finds the compiled program of a type, or null to run plain C#.</param>
         /// <param name="created">Called for each behaviour before its first event.</param>
         public World(Func<Type, BetterUdonCompileResult> programFor, Action<UdonBehaviour> created = null)
@@ -117,7 +114,7 @@ namespace BetterUdon.Tests
             }
 
             string enabled = _programFor == null ? "OnEnable" : "_onEnable";
-            if (RunsOnEnable && udon.Backend.HasEvent(enabled))
+            if (udon.HasStarted && udon.Backend.HasEvent(enabled))
                 udon.Backend.RunEvent(enabled);
 
             return result;

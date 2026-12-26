@@ -118,6 +118,12 @@ namespace BetterUdon.Editor
             /// <summary>Set when the client writes another value into the variable. Null if that cannot be seen.</summary>
             public Slot Changed;
 
+            /// <summary>
+            /// Set when that happened while this player was the owner. Then it was another behaviour of the same player,
+            /// or saved data, which comes with <c>_onDeserialization</c>.
+            /// </summary>
+            public Slot ByOwner;
+
             /// <summary>The value the variable had when <see cref="Changed"/> was set.</summary>
             public Slot Previous;
         }
@@ -194,6 +200,8 @@ namespace BetterUdon.Editor
 
                 _asm.MarkEntryPoint(name);
                 _exportedEntryPoints.Add(name);
+                if (NotesArrivals && name != InitializeEvent)
+                    EmitUnpackBeforeStart();
                 if (startsSync)
                     EmitCallbacksAfterStart();
                 Halt();
