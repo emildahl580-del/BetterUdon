@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 3.0.0
+
+This version adds most of everyday C#, and many programs that compiled but gave wrong results now match C#. Some worlds
+can behave differently after the update, because they relied on the old results: read **Changed** before you update.
+Recompile afterwards with **Tools > BetterUdon > Compile All Programs**.
 
 ### Added
 
@@ -97,7 +101,6 @@
 - `Equals` of your own structs is used by collections, `Contains`, `IndexOf` and `object.Equals`. They compared every field.
 - `onDone += callback` with a variable adds all its handlers, and `-=` removes the last match, as in C#.
 - A wrong cast of an object of your own classes logs an error and ends the event, instead of going on with the wrong type.
-
 - Methods that change a Unity struct, such as `v.Set(1, 2, 3)`, `v.Normalize()`, `v.Scale(s)`, `bounds.Encapsulate(p)`
   and `plane.Flip()`, change it. In VRChat they had no effect. `Matrix4x4.SetRow` and `SetColumn` are reported as errors.
 - Arrays of a behaviour compile before Unity has loaded its script.
