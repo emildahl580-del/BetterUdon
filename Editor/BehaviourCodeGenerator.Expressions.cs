@@ -128,6 +128,16 @@ namespace BetterUdon.Editor
                 case ImplicitArrayCreationExpressionSyntax implicitArray:
                     return EmitArrayCreation(implicitArray.Initializer, implicitArray);
 
+                case AnonymousFunctionExpressionSyntax lambda
+                    when TryEmitDelegateValue(lambda, GetType(lambda), lambda, out Slot delegateValue):
+                    return delegateValue;
+
+                case LiteralExpressionSyntax literal when literal.IsKind(SyntaxKind.DefaultLiteralExpression):
+                    return EmitDefaultValueSlot(GetType(literal));
+
+                case TupleExpressionSyntax tuple:
+                    return EmitTuple(tuple);
+
                 case ElementAccessExpressionSyntax elementAccess:
                     return EmitLValue(elementAccess)?.Get(true);
 
@@ -173,7 +183,7 @@ namespace BetterUdon.Editor
             {
                 Slot local = FindLocal(symbol);
                 if (local != null)
-                    return MaybeCloneStruct(local);
+                    return LocalLValue(local).Get(true);
 
                 AddError($"Unable to resolve the local variable '{identifier.Identifier.ValueText}'.", identifier);
                 return NewSlot(GetType(identifier) ?? _objectType, "bad");
@@ -211,14 +221,8 @@ namespace BetterUdon.Editor
                 if (!property.IsStatic && TryGetBehaviourPropertySlot(property, out Slot propertyValueSlot))
                     return MaybeCloneStruct(propertyValueSlot);
 
-                // An auto property read inside its own struct.
-                if (GetBackingField(property) is IFieldSymbol structBacking &&
-                    TryGetStructThisField(structBacking, out int structPropertyIndex))
-                {
-                    Slot structProperty = NewSlot(property.Type, "prop");
-                    PushObjectArrayIndex(_thisSlot, structPropertyIndex, structProperty);
-                    return MaybeCloneStruct(structProperty);
-                }
+                if (TryGetStructThisProperty(property, out StructFieldLValue structProperty))
+                    return structProperty.Get(true);
 
                 // Implicit 'this' property with an explicit accessor body.
                 if (GetBackingField(property) == null && AccessorHasBody(property.GetMethod))
@@ -308,6 +312,9 @@ namespace BetterUdon.Editor
 
             if (symbol is IPropertySymbol property)
             {
+                if (TryEmitNullableMember(property, receiverSyntax, memberAccess, out Slot nullableMember))
+                    return nullableMember;
+
                 if (TryGetDictionaryPairValue(property, receiverSyntax, out Slot pairValue))
                     return MaybeCloneStruct(pairValue);
 
@@ -438,6 +445,9 @@ namespace BetterUdon.Editor
             Slot left = Hold(EmitExpression(binary.Left), MayHaveSideEffects(binary.Right));
             Slot right = EmitExpression(binary.Right);
 
+            if (TryEmitLiftedBinary(binary, left, right, out Slot lifted))
+                return lifted;
+
             IMethodSymbol operatorMethod = GetSymbolInfo(binary).Symbol as IMethodSymbol;
             ITypeSymbol leftType = GetType(binary.Left);
 
@@ -522,6 +532,9 @@ namespace BetterUdon.Editor
 
         private Slot EmitBinaryOperator(Slot left, Slot right, ITypeSymbol operandType, string roslynOperator, ITypeSymbol resultType, SyntaxNode node)
         {
+            if (UdonTypeSystem.IsNullable(operandType, out ITypeSymbol underlying))
+                return EmitLiftedOperator(left, right, underlying, roslynOperator, StripNullable(resultType), node);
+
             string signature = UdonExternSignatures.BuiltinOperator(operandType, roslynOperator, operandType, resultType, false);
 
             Slot result = NewSlot(resultType, "op");
@@ -607,6 +620,9 @@ namespace BetterUdon.Editor
             // The operator's own type, not the operand's: '-b' on a byte is an int negation.
             ITypeSymbol operandType = Substitute(operatorMethod.Parameters[0].Type);
 
+            if (UdonTypeSystem.IsNullable(GetType(operandSyntax), out ITypeSymbol underlying))
+                return EmitLiftedUnary(node, operand, underlying, operatorMethod);
+
             if (IsUserDefinedMethod(operatorMethod))
                 return InlineMethod(operatorMethod, null, new List<Slot> { operand }, node);
 
@@ -634,7 +650,19 @@ namespace BetterUdon.Editor
 
             Slot newValue;
 
-            if (GetSymbolInfo(node).Symbol is IMethodSymbol userOperator && IsUserDefinedMethod(userOperator))
+            if (UdonTypeSystem.IsNullable(type, out ITypeSymbol underlying))
+            {
+                string liftedName = kind == SyntaxKind.PreIncrementExpression || kind == SyntaxKind.PostIncrementExpression
+                    ? "op_Addition"
+                    : "op_Subtraction";
+                ITypeSymbol promoted = PromotedType(underlying);
+
+                if (GetSymbolInfo(node).Symbol is IMethodSymbol liftedOperator && IsUserDefinedMethod(liftedOperator))
+                    AddError("Operators of a struct are not supported on nullable values. Use '.Value'.", node);
+
+                newValue = ConvertTo(EmitLiftedOperator(oldValue, OneFor(promoted), promoted, liftedName, promoted, node), type, false);
+            }
+            else if (GetSymbolInfo(node).Symbol is IMethodSymbol userOperator && IsUserDefinedMethod(userOperator))
             {
                 oldValue = MaybeCloneStruct(oldValue);
                 newValue = InlineMethod(userOperator, null, new List<Slot> { oldValue }, node);
@@ -703,6 +731,9 @@ namespace BetterUdon.Editor
 
         private Slot EmitAssignment(AssignmentExpressionSyntax assignment)
         {
+            if (IsDeconstruction(assignment))
+                return EmitDeconstruction(assignment);
+
             LValue target = EmitHeldLValue(assignment.Left, MayHaveSideEffects(assignment.Right));
 
             if (target == null)
@@ -761,7 +792,18 @@ namespace BetterUdon.Editor
 
             // a += b is a = a + b, and compound assignment on arrays works on the element in place.
             Slot newValue;
-            if (IsUserDefinedMethod(operatorMethod))
+            if (UdonTypeSystem.IsNullable(target.Type, out ITypeSymbol underlying))
+            {
+                if (operatorMethod == null || operatorMethod.Parameters.Length != 2 || IsUserDefinedMethod(operatorMethod))
+                {
+                    AddError("Operators of a struct are not supported on nullable values. Use '.Value'.", assignment);
+                    return target.Get(true);
+                }
+
+                newValue = EmitLiftedOperator(current, rightValue, StripNullable(Substitute(operatorMethod.Parameters[0].Type)),
+                    operatorMethod.Name, StripNullable(operatorMethod.ReturnType), assignment);
+            }
+            else if (IsUserDefinedMethod(operatorMethod))
             {
                 newValue = InlineMethod(operatorMethod, null, new List<Slot> { current, rightValue }, assignment);
             }
@@ -818,99 +860,6 @@ namespace BetterUdon.Editor
                 case SyntaxKind.LeftShiftAssignmentExpression: return "op_LeftShift";
                 case SyntaxKind.RightShiftAssignmentExpression: return "op_RightShift";
                 default: return null;
-            }
-        }
-
-        private Slot EmitSwitchExpression(SwitchExpressionSyntax switchExpression)
-        {
-            ITypeSymbol resultType = GetType(switchExpression) ?? _objectType;
-            Slot result = NewSlot(resultType, "switchExpr");
-            EmitDefaultValue(result, resultType);
-
-            Slot subject = EmitExpression(switchExpression.GoverningExpression);
-            ITypeSymbol subjectType = GetType(switchExpression.GoverningExpression) ?? _objectType;
-            string endLabel = NewLabel("switchExprEnd");
-            SwitchExpressionArmSyntax defaultArm = null;
-
-            foreach (SwitchExpressionArmSyntax arm in switchExpression.Arms)
-            {
-                if (arm.Pattern is DiscardPatternSyntax)
-                {
-                    defaultArm = arm;
-                    continue;
-                }
-
-                string nextLabel = NewLabel("switchExprNext");
-                Slot matches;
-
-                if (arm.Pattern is ConstantPatternSyntax constantPattern)
-                {
-                    matches = EmitBinaryOperator(subject, EmitExpression(constantPattern.Expression), subjectType,
-                        "op_Equality", _boolType, arm);
-                }
-                else if (arm.Pattern is RelationalPatternSyntax relationalPattern)
-                {
-                    string opName = RelationalOperator(relationalPattern.OperatorToken.Kind());
-                    matches = EmitBinaryOperator(subject, EmitExpression(relationalPattern.Expression), subjectType,
-                        opName, _boolType, arm);
-                }
-                else
-                {
-                    AddError($"Switch expression pattern '{arm.Pattern.Kind()}' is not supported.", arm);
-                    continue;
-                }
-
-                _asm.JumpIfFalse(matches, nextLabel);
-
-                if (arm.WhenClause != null)
-                {
-                    Slot guard = EmitCondition(arm.WhenClause.Condition);
-                    _asm.JumpIfFalse(guard, nextLabel);
-                }
-
-                Slot value = EmitExpression(arm.Expression);
-                if (value != null)
-                    Copy(ConvertTo(value, resultType), result);
-
-                _asm.Jump(endLabel);
-                _asm.MarkLabel(nextLabel);
-            }
-
-            if (defaultArm != null)
-            {
-                if (defaultArm.WhenClause != null)
-                {
-                    Slot guard = EmitCondition(defaultArm.WhenClause.Condition);
-                    string skipDefault = NewLabel("switchExprSkipDefault");
-                    _asm.JumpIfFalse(guard, skipDefault);
-
-                    Slot value = EmitExpression(defaultArm.Expression);
-                    if (value != null)
-                        Copy(ConvertTo(value, resultType), result);
-
-                    _asm.MarkLabel(skipDefault);
-                }
-                else
-                {
-                    Slot value = EmitExpression(defaultArm.Expression);
-                    if (value != null)
-                        Copy(ConvertTo(value, resultType), result);
-                }
-            }
-
-            _asm.MarkLabel(endLabel);
-            return result;
-        }
-
-        private static string RelationalOperator(SyntaxKind kind)
-        {
-            switch (kind)
-            {
-                case SyntaxKind.LessThanToken: return "op_LessThan";
-                case SyntaxKind.LessThanEqualsToken: return "op_LessThanOrEqual";
-                case SyntaxKind.GreaterThanToken: return "op_GreaterThan";
-                case SyntaxKind.GreaterThanEqualsToken: return "op_GreaterThanOrEqual";
-                default: return "op_Equality";
             }
         }
 
@@ -1080,167 +1029,15 @@ namespace BetterUdon.Editor
             return ConstantSlot(_systemTypeSymbol, systemType, "SystemType");
         }
 
-        /// <summary>
-        /// Supports <c>x is null</c> and <c>x is not null</c>. Type patterns need runtime type
-        /// information that Udon does not expose.
-        /// </summary>
-        private Slot EmitIsPattern(IsPatternExpressionSyntax isPattern)
-        {
-            bool negate = false;
-            PatternSyntax pattern = isPattern.Pattern;
-
-            if (pattern is UnaryPatternSyntax unaryPattern && unaryPattern.IsKind(SyntaxKind.NotPattern))
-            {
-                negate = true;
-                pattern = unaryPattern.Pattern;
-            }
-
-            if (pattern is ConstantPatternSyntax constantPattern && IsNullExpression(constantPattern.Expression))
-            {
-                Slot value = EmitExpression(isPattern.Expression);
-                Slot equalsNull = EmitBinaryOperator(value, ConstantSlot(_objectType, null), _objectType, "op_Equality", _boolType, isPattern);
-
-                if (!negate)
-                    return equalsNull;
-
-                string signature = UdonExternSignatures.BuiltinOperator(_boolType, "op_LogicalNot", _boolType, _boolType, true);
-                Slot result = NewSlot(_boolType, "not");
-                _asm.Push(equalsNull);
-                _asm.Push(result);
-                Extern(signature, "logical not");
-                return result;
-            }
-
-            if (pattern is RecursivePatternSyntax recursivePattern &&
-                recursivePattern.PropertyPatternClause != null)
-            {
-                Slot result = EmitPropertyPattern(isPattern.Expression, recursivePattern, isPattern);
-                return negate ? EmitLogicalNot(result) : result;
-            }
-
-            if (pattern is TypePatternSyntax typePattern)
-            {
-                ITypeSymbol targetType = Substitute(GetTypeInfo(typePattern.Type).Type);
-                Slot test = EmitTypeTest(isPattern.Expression, targetType, isPattern, false);
-                return negate ? EmitLogicalNot(test) : test;
-            }
-
-            if (pattern is DeclarationPatternSyntax declarationPattern)
-            {
-                ITypeSymbol targetType = Substitute(GetTypeInfo(declarationPattern.Type).Type);
-                Slot test = EmitTypeTest(isPattern.Expression, targetType, isPattern, false);
-                Slot result = test;
-
-                if (declarationPattern.Designation is SingleVariableDesignationSyntax designation)
-                {
-                    ILocalSymbol local = GetDeclaredSymbol(designation) as ILocalSymbol;
-                    if (local != null)
-                    {
-                        Slot localSlot = DeclareLocal(local, targetType, local.Name);
-                        EmitDefaultValue(localSlot, targetType);
-
-                        string skipLabel = NewLabel("patternSkip");
-                        _asm.JumpIfFalse(test, skipLabel);
-                        Slot value = EmitExpression(isPattern.Expression);
-                        if (value != null)
-                            Copy(ConvertTo(value, targetType), localSlot);
-                        _asm.MarkLabel(skipLabel);
-                    }
-                }
-
-                return negate ? EmitLogicalNot(result) : result;
-            }
-
-            AddError("Only 'is null', 'is not null', type and declaration patterns are supported by the BetterUdon compiler.", isPattern);
-            return NewSlot(_boolType, "bad");
-        }
-
-        private Slot EmitPropertyPattern(ExpressionSyntax expression, RecursivePatternSyntax pattern, SyntaxNode node)
-        {
-            ITypeSymbol sourceType = GetType(expression);
-            Slot value = EmitExpression(expression);
-            return EmitPropertyPattern(value, sourceType, pattern, node);
-        }
-
-        private Slot EmitPropertyPattern(Slot value, ITypeSymbol sourceType, RecursivePatternSyntax pattern, SyntaxNode node)
-        {
-            Slot result = NewSlot(_boolType, "propertyPattern");
-            string falseLabel = NewLabel("propertyPatternFalse");
-            string endLabel = NewLabel("propertyPatternEnd");
-
-            if (pattern.Type != null)
-            {
-                ITypeSymbol type = Substitute(GetTypeInfo(pattern.Type).Type);
-                Slot typeTest = EmitTypeTest(value, sourceType, type, node);
-                _asm.JumpIfFalse(typeTest, falseLabel);
-            }
-
-            foreach (SubpatternSyntax subpattern in pattern.PropertyPatternClause.Subpatterns)
-            {
-                if (subpattern.NameColon == null)
-                {
-                    AddError("Only named property patterns are supported.", subpattern);
-                    continue;
-                }
-
-                string name = subpattern.NameColon.Name.Identifier.ValueText;
-                IPropertySymbol property = FindPatternProperty(sourceType, name);
-
-                if (property == null)
-                {
-                    AddError($"Unable to resolve property '{name}' in a property pattern.", subpattern);
-                    continue;
-                }
-
-                Slot propertyValue = EmitPropertyFromSlot(value, property, subpattern);
-                Slot match = EmitPatternMatch(propertyValue, subpattern.Pattern, subpattern);
-                _asm.JumpIfFalse(match, falseLabel);
-            }
-
-            Copy(ConstantSlot(_boolType, true), result);
-            _asm.Jump(endLabel);
-            _asm.MarkLabel(falseLabel);
-            Copy(ConstantSlot(_boolType, false), result);
-            _asm.MarkLabel(endLabel);
-            return result;
-        }
-
-        private Slot EmitPatternMatch(Slot value, PatternSyntax pattern, SyntaxNode node)
-        {
-            if (pattern is DiscardPatternSyntax)
-                return ConstantSlot(_boolType, true);
-
-            if (pattern is ConstantPatternSyntax constantPattern)
-            {
-                ITypeSymbol type = value.Type ?? _objectType;
-                return EmitBinaryOperator(value, EmitExpression(constantPattern.Expression), type,
-                    "op_Equality", _boolType, node);
-            }
-
-            if (pattern is RelationalPatternSyntax relationalPattern)
-            {
-                ITypeSymbol type = value.Type ?? _objectType;
-                return EmitBinaryOperator(value, EmitExpression(relationalPattern.Expression), type,
-                    RelationalOperator(relationalPattern.OperatorToken.Kind()), _boolType, node);
-            }
-
-            if (pattern is RecursivePatternSyntax recursivePattern && recursivePattern.PropertyPatternClause != null)
-                return EmitPropertyPattern(value, value.Type, recursivePattern, node);
-
-            if (pattern is TypePatternSyntax typePattern)
-            {
-                ITypeSymbol type = Substitute(GetTypeInfo(typePattern.Type).Type);
-                return EmitTypeTest(value, value.Type, type, node);
-            }
-
-            AddError($"Property subpattern '{pattern.Kind()}' is not supported.", node);
-            return ConstantSlot(_boolType, false);
-        }
-
         private Slot EmitTypeTest(Slot value, ITypeSymbol sourceType, ITypeSymbol targetType, SyntaxNode node)
         {
             if (targetType == null)
                 return ConstantSlot(_boolType, false);
+
+            if (UdonTypeSystem.IsNullable(sourceType, out ITypeSymbol underlying))
+                return SymbolEqualityComparer.Default.Equals(underlying, StripNullable(targetType))
+                    ? EmitIsNotNull(value, node)
+                    : ConstantSlot(_boolType, false);
 
             if (UdonTypeSystem.IsUserStruct(targetType))
                 return ConstantSlot(_boolType, SymbolEqualityComparer.Default.Equals(sourceType, targetType));
@@ -1467,7 +1264,7 @@ namespace BetterUdon.Editor
                         if (local == null)
                             return false;
 
-                        lvalue = new SlotLValue(this, local);
+                        lvalue = LocalLValue(local);
                         return true;
                     }
 
@@ -1511,10 +1308,10 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
-                    if (symbol is IPropertySymbol structProperty && GetBackingField(structProperty) is IFieldSymbol structBacking &&
-                        TryGetStructThisField(structBacking, out int structPropertyIndex))
+                    if (symbol is IPropertySymbol structAutoProperty &&
+                        TryGetStructThisProperty(structAutoProperty, out StructFieldLValue structProperty))
                     {
-                        lvalue = new StructFieldLValue(this, _thisSlot, structPropertyIndex, Substitute(structProperty.Type));
+                        lvalue = structProperty;
                         return true;
                     }
 
@@ -1855,6 +1652,18 @@ namespace BetterUdon.Editor
 
             index = layout.GetIndex(field);
             return index >= 0;
+        }
+
+        /// <summary>An auto property of the struct whose method is being inlined, used without <c>this.</c></summary>
+        private bool TryGetStructThisProperty(IPropertySymbol property, out StructFieldLValue lvalue)
+        {
+            lvalue = null;
+
+            if (!property.IsStatic && GetBackingField(property) is IFieldSymbol backing &&
+                TryGetStructThisField(backing, out int index))
+                lvalue = new StructFieldLValue(this, _thisSlot, index, Substitute(property.Type));
+
+            return lvalue != null;
         }
 
         private bool TryGetBackingField(IPropertySymbol property, out IFieldSymbol field)

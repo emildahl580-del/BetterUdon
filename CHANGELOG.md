@@ -2,12 +2,32 @@
 
 ## Unreleased
 
+### Added
+
+- Tuples: literals, named elements, returns, parameters, fields, equality, collections, deconstruction and swaps.
+  Structs with a `Deconstruct` method can be deconstructed too.
+- Nullable values (`int?`, `Vector3?`, your own structs and enums) with lifted operators, `??`, `??=`,
+  `HasValue`, `Value` and `GetValueOrDefault`.
+- `case > 3`, `case 1 or 2`, `case int n when ...`, `and`/`or`/`not`, `var`, tuple and property patterns with fields,
+  in `is`, `switch` statements and switch expressions alike.
+- Array initializers without `new`: `int[] a = { 1, 2 };`, for locals and fields.
+- Lambdas as return values, and the `default` literal.
+
+### Changed
+
+- Variables captured by a lambda are shared with the method, as in C#. `Action a = () => count++;` now changes
+  `count`, and every loop iteration captures its own variable. They used to be copied.
+
 ### Fixed
 
 - Casting a `float` or `double` to an integer type truncates toward zero like C#; `(int)2.7f` was 3.
 - `++` and `--` on `uint`, `byte`, `sbyte`, `short`, `ushort` and `char` use correctly typed operands.
 - Collection initializers on `List<T>`, `HashSet<T>` and `Dictionary<K,V>` add their elements instead of
   silently producing an empty collection.
+- `Next() is Foo f` calls `Next()` once instead of twice.
+- `switch` compares in the type of its value: `case 1` no longer matches `1.5f`.
+- `text is string` is false for null.
+- Auto properties used inside their own struct without `this.` compile to the struct's field.
 - `||` evaluates its right side when the left side is false. It used to jump over it unconditionally, so
   guards such as `if (cell < 0 || occupancy[cell] != 0) return;` ignored the second condition (#3).
 - Inside a method inlined from another behaviour, members of other objects are read from those objects:

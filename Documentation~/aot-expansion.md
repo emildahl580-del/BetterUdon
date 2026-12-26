@@ -51,8 +51,10 @@ Use the fact that all project types are visible at compile time.
       multi-subscriber events, non-capturing and capturing lambdas, and cross-behaviour targets work.
 - [x] Typed delegate parameters and return values (`Action<T>`, `Func<T,R>`).
 - [x] Cross-behaviour delegate targets.
-- [x] Lambdas and closures. Captured values are snapshotted at delegate creation and written back
-      after invocation.
+- [x] Lambdas and closures. A captured variable lives in a one element `object[]` that the method
+      and its lambdas share, created each time its declaration runs.
+- [ ] Delegate calls that are emitted before their target is registered skip it, and a delegate cannot
+      call another one with the same signature. Both need callable method blocks instead of inlining.
 - [x] `is` / `as` / casts against known BetterUdon types and interfaces (BCL runtime type tests remain limited).
 - [x] Diagnostics for open-world or missing implementations.
 - [x] Virtual/interface properties.
@@ -102,8 +104,10 @@ Reassess what pure AOT can still cover once the above land:
 - [—] `try`/`catch`/`finally` over VM errors. The VM halts and does not unwind; a software error model
       would be a separate runtime contract.
 - [—] `using`/`IDisposable` lowering.
-- [~] Pattern matching breadth. Switch expressions with constant/relational/`when`/discard patterns,
-      type/declaration patterns and property patterns work. List patterns require C# 11 while the
+- [x] Tuples (as `object[]` structs), deconstruction, and nullables (null or a boxed value in an object slot).
+- [ ] `foreach (var (a, b) in ...)`, `goto case`, `throw` expressions, `is int` on an `object`, `&`/`|` on `bool?`.
+- [~] Pattern matching breadth. `is`, `switch` statements and switch expressions share one matcher with
+      constant, relational, type, declaration, `var`, property, tuple and `and`/`or`/`not` patterns. List patterns require C# 11 while the
       project compiles as C# 9.
 - [—] `record` structs and generated equality/`ToString`. `record struct` requires C# 10; this project
       compiles at C# 9.0 (CS8773).

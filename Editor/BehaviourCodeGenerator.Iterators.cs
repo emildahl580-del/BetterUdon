@@ -98,6 +98,7 @@ namespace BetterUdon.Editor
                         IParameterSymbol parameter = method.OriginalDefinition.Parameters[i];
                         Slot slot = DeclareLocal(parameter, Substitute(method.Parameters[i].Type), parameter.Name);
                         Copy(ConvertTo(parameterSlots[i], slot.Type), slot);
+                        BoxIfCaptured(parameter);
                     }
 
                     ILocalSymbol elementSymbol = GetDeclaredSymbol(forEachStatement) as ILocalSymbol;
@@ -125,6 +126,7 @@ namespace BetterUdon.Editor
 
                     _asm.MarkLabel(context.ValueLabel);
                     Copy(context.Current, element);
+                    BoxIfCaptured(elementSymbol);
 
                     _loops.Push(new LoopContext { BreakLabel = context.EndLabel, ContinueLabel = loopLabel });
                     EmitStatement(forEachStatement.Statement);

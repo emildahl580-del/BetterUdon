@@ -141,7 +141,10 @@ namespace BetterUdon.Editor
                 using (PushScope())
                 {
                     for (int i = 0; i < method.Parameters.Length; i++)
+                    {
                         _scopes[_scopes.Count - 1][method.Parameters[i]] = info.ParameterSlots[i];
+                        BoxIfCaptured(method.Parameters[i]);
+                    }
 
                     EmitMethodBody(method, returnContext);
                 }
