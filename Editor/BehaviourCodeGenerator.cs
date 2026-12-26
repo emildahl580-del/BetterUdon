@@ -289,7 +289,9 @@ namespace BetterUdon.Editor
                     bool isEvent = UdonRegistry.Instance.TryGetEvent(method.Name, out UdonEventDefinition definition);
 
                     // 'void Update(float speed)' is a method like any other when there is also an 'Update()'.
+                    // OnDeserialization() is an event as well, so having both is an error below.
                     if (isEvent && method.Parameters.Length != definition.ArgumentSymbols.Length &&
+                        !(method.Name == "OnDeserialization" && method.Parameters.Length == 0) &&
                         FindEventMethod(method.Name, definition) != null)
                         continue;
 
