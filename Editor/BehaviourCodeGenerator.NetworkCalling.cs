@@ -345,6 +345,138 @@ namespace BetterUdon.Editor
             }
         }
 
+        /// <summary>
+        /// Checks an event for a behaviour on this client whose name is known. Udon ignores an event that the program
+        /// does not have, without a message.
+        /// </summary>
+        private bool ResolveEventName(InvocationExpressionSyntax invocation, Slot[] arguments)
+        {
+            ArgumentSyntax argument = invocation.ArgumentList.Arguments[0];
+            ITypeSymbol receiver = GetEventReceiver(invocation);
+
+            // The program's own names of events, like _interact, start with an underscore.
+            if (argument.NameColon != null || !(GetConstantValue(argument.Expression).Value is string name) || name.StartsWith("_") ||
+                !DerivesFromBetterUdon(receiver) || receiver.ToDisplayString() == BetterUdonBaseTypeName)
+                return true;
+
+            List<IMethodSymbol> methods = FindMethods(receiver, name);
+
+            // A derived class can have the method.
+            if (methods.Count == 0)
+                methods = GetDispatchBehaviourTypes().Where(type => DerivesFromDefinition(type, receiver)).SelectMany(type => FindMethods(type, name)).ToList();
+
+            if (methods.Count == 0)
+                return Fail($"'{receiver.Name}' has no method '{name}', and neither do classes that derive from it, so this event would do nothing.");
+
+            IMethodSymbol called = methods.FirstOrDefault(m => m.Parameters.Length == 0);
+
+            if (called == null)
+                return Fail($"'{name}' has parameters, so an event cannot call it.");
+
+            // 'SendCustomEvent(nameof(Interact))'
+            if (UdonRegistry.Instance.TryGetEvent(name, out UdonEventDefinition definition))
+            {
+                arguments[0] = ConstantSlot(_stringType, definition.UdonName);
+                return true;
+            }
+
+            if (called.DeclaredAccessibility != Accessibility.Public)
+                return Fail($"'{name}' must be public to be called by an event.");
+
+            if (!called.ReturnsVoid || called.IsStatic || called.IsGenericMethod)
+                return Fail($"'{name}' must be a void method that is not static or generic to be called by an event.");
+
+            return true;
+
+            bool Fail(string message)
+            {
+                AddError(message, argument);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Checks <c>GetProgramVariable</c> and <c>SetProgramVariable</c> with a known name. Udon returns null for a
+        /// variable that does not exist, and stores a value of another type, which stops the other behaviour later.
+        /// </summary>
+        private bool ResolveVariableName(InvocationExpressionSyntax invocation, Slot[] arguments)
+        {
+            SeparatedSyntaxList<ArgumentSyntax> syntax = invocation.ArgumentList.Arguments;
+            ITypeSymbol receiver = GetEventReceiver(invocation);
+
+            // The names of the compiler's own variables start with an underscore, and so can those of private fields.
+            if (syntax.Any(a => a.NameColon != null) || !(GetConstantValue(syntax[0].Expression).Value is string name) ||
+                !DerivesFromBetterUdon(receiver) || receiver.ToDisplayString() == BetterUdonBaseTypeName)
+                return true;
+
+            ISymbol member = FindVariable(receiver, name) ??
+                             GetDispatchBehaviourTypes().Where(type => DerivesFromDefinition(type, receiver))
+                                 .Select(type => FindVariable(type, name)).FirstOrDefault(found => found != null);
+
+            if (member == null)
+            {
+                if (name.StartsWith("_"))
+                    return true;
+
+                return Fail($"'{receiver.Name}' has no variable '{name}', and neither do classes that derive from it. " +
+                            "Static members, constants and properties with their own code are not variables.", syntax[0]);
+            }
+
+            arguments[0] = ConstantSlot(_stringType, HeapName(member));
+
+            if (syntax.Count < 2 || !(GetTypeInfo(syntax[1].Expression).Type is ITypeSymbol given) || given.SpecialType == SpecialType.System_Object)
+                return true;
+
+            ITypeSymbol type = Substitute(member is IFieldSymbol field ? field.Type : member is IEventSymbol e ? e.Type : ((IPropertySymbol)member).Type);
+            given = Substitute(given);
+            Conversion conversion = ((CSharpCompilation)_model.Compilation).ClassifyConversion(given, type);
+
+            if (conversion.IsImplicit)
+                arguments[1] = ConvertTo(arguments[1], type);
+            else if (!conversion.IsReference && UdonTypeSystem.GetStorageTypeName(given) != UdonTypeSystem.GetStorageTypeName(type))
+                return Fail($"'{name}' is a {type.ToDisplayString()} and cannot hold a {given.ToDisplayString()}. Add a cast.", syntax[1]);
+
+            return true;
+
+            bool Fail(string message, SyntaxNode node)
+            {
+                AddError(message, node);
+                return false;
+            }
+        }
+
+        private ISymbol FindVariable(ITypeSymbol type, string name)
+        {
+            for (ITypeSymbol current = type; current != null; current = current.BaseType)
+            {
+                if (current.GetMembers(name).FirstOrDefault(HasHeapVariable) is ISymbol found)
+                    return found;
+            }
+
+            return null;
+        }
+
+        private ITypeSymbol GetEventReceiver(InvocationExpressionSyntax invocation)
+        {
+            if (invocation.Expression is MemberBindingExpressionSyntax)
+                return _conditionalReceiver?.Type;
+
+            return invocation.Expression is MemberAccessExpressionSyntax access && !IsBehaviourReceiver(access.Expression)
+                ? GetType(access.Expression)
+                : _remoteType ?? _behaviourType;
+        }
+
+        /// <summary>The methods with this name, those of the most derived type first.</summary>
+        private static List<IMethodSymbol> FindMethods(ITypeSymbol type, string name)
+        {
+            List<IMethodSymbol> methods = new List<IMethodSymbol>();
+
+            for (ITypeSymbol current = type; current != null; current = current.BaseType)
+                methods.AddRange(current.GetMembers(name).OfType<IMethodSymbol>());
+
+            return methods;
+        }
+
         private bool ValidateNetworkCallable(IMethodSymbol method, SyntaxNode location)
         {
             if (UdonRegistry.Instance.TryGetEvent(method.Name, out _))

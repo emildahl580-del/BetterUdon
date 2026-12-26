@@ -846,6 +846,12 @@ namespace BetterUdon.Editor
                 arguments[System.Array.IndexOf(ordered, argument)] = Hold(EmitExpression(argument), i < lastSideEffect);
             }
 
+            if (method.Name.StartsWith("SendCustomEvent", StringComparison.Ordinal) && !ResolveEventName(invocation, arguments))
+                return null;
+
+            if (method.Name.EndsWith("ProgramVariable", StringComparison.Ordinal) && !ResolveVariableName(invocation, arguments))
+                return method.ReturnsVoid ? null : NewSlot(_objectType, "bad");
+
             string signature;
 
             switch (method.Name)

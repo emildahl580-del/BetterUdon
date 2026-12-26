@@ -146,7 +146,6 @@ namespace BetterUdon.Editor
 
             ReportHiddenNetworkCallables();
             List<IMethodSymbol> methods = GetEntryPointCandidates(_behaviourType);
-            RejectTwoKindsOfOnDeserialization(methods);
 
             foreach (IMethodSymbol method in methods)
             {
@@ -279,7 +278,7 @@ namespace BetterUdon.Editor
         /// The methods of the behaviour and its base behaviours. Unity calls the most derived version of an
         /// event whatever its accessibility, so a method hides the ones it overrides or repeats.
         /// </summary>
-        private static List<IMethodSymbol> GetEntryPointCandidates(INamedTypeSymbol behaviourType)
+        private List<IMethodSymbol> GetEntryPointCandidates(INamedTypeSymbol behaviourType)
         {
             List<IMethodSymbol> methods = new List<IMethodSymbol>();
             HashSet<string> seen = new HashSet<string>();
@@ -299,23 +298,13 @@ namespace BetterUdon.Editor
 
                     if (seen.Add(isEvent ? method.Name : $"{method.Name}`{method.Arity}({parameters})"))
                         methods.Add(method);
+                    else if (method.Name == "OnDeserialization" && SymbolEqualityComparer.Default.Equals(behaviourType, _behaviourType) &&
+                             methods.Any(m => m.Name == method.Name && m.Parameters.Length != method.Parameters.Length))
+                        AddError("OnDeserialization can be written with or without the result, but not both.", method.DeclaringSyntaxReferences[0].GetSyntax());
                 }
             }
 
             return methods;
-        }
-
-        private void RejectTwoKindsOfOnDeserialization(List<IMethodSymbol> methods)
-        {
-            IMethodSymbol used = methods.FirstOrDefault(m => m.Name == "OnDeserialization");
-
-            for (INamedTypeSymbol current = _behaviourType;
-                 used != null && current != null && current.ToDisplayString() != BetterUdonBaseTypeName;
-                 current = current.BaseType)
-            {
-                foreach (IMethodSymbol other in current.GetMembers(used.Name).OfType<IMethodSymbol>().Where(m => m.Parameters.Length != used.Parameters.Length))
-                    AddError("OnDeserialization can be written with or without the result, but not both.", other.DeclaringSyntaxReferences[0].GetSyntax());
-            }
         }
 
         private void RegisterStructLayouts(ITypeSymbol type)
@@ -518,6 +507,12 @@ namespace BetterUdon.Editor
             if (method == null)
             {
                 AddError($"OnChange '{name}' was not found on '{_behaviourType.Name}'. It must be a parameterless method or a property with a setter.", location);
+                return;
+            }
+
+            if (IsEnumerator(method.ReturnType))
+            {
+                AddError($"OnChange cannot start the coroutine '{name}'. Name a void method that calls StartCoroutine({name}()).", location);
                 return;
             }
 

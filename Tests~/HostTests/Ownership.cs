@@ -6,13 +6,17 @@ namespace BetterUdon.Tests
     internal static class Ownership
     {
         private static void Play(string typeName, Action<Network> test) => Multiplayer.Play(typeName, test);
-        private static void Expect(Network network, string step, string expected) => Multiplayer.Expect(network, step, expected);
+        private static void Expect(Network network, string step, string expected)
+        {
+            network.Settle();
+            Multiplayer.Expect(network, step, expected);
+        }
 
         [HostTest]
         public static void EventsInTheMiddleOfAMethod() => Play("OwnNested", network =>
         {
             Network.Player ann = network.Join("Ann"), bob = network.Join("Bob"), bad = network.Join("Bad");
-            network.Deliver();
+            network.Settle();
             network.TakeLog();
             network.Run(bob, "Take");
             Expect(network, "Bob takes it", "Bob: transferred Bob True | Bob: 1-2+3+ 6 Bob12 | Ann: transferred Bob False | Bad: transferred Bob False");
@@ -27,7 +31,7 @@ namespace BetterUdon.Tests
         public static void OwnerLeaves() => Play("OwnTakeover", network =>
         {
             Network.Player ann = network.Join("Ann"), bob = network.Join("Bob"), cid = network.Join("Cid");
-            network.Deliver();
+            network.Settle();
             network.TakeLog();
             network.Leave(ann);
             Expect(network, "Ann leaves", "Bob: Ann left True 2 2 | Cid: Ann left True 2 2 | Cid: turn 4 of 2");
@@ -36,7 +40,7 @@ namespace BetterUdon.Tests
             network.Leave(cid);
             Expect(network, "Cid leaves", "Bob: Cid left True 1 1");
             network.Run(network.Join("Dan"), "Print");
-            network.Deliver();
+            network.Settle();
             network.TakeLog();
             network.Run(bob, "Print");
             Expect(network, "Bob prints", "Bob: 6: Bob Dan");

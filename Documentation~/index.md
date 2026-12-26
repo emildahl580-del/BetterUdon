@@ -742,6 +742,11 @@ What is different from Unity:
   that called `StartCoroutine`;
 - coroutines only run for the local player, like all code. Sync the state that the others have to see.
 
+Anything can change while a coroutine or an `async` method waits. Synced variables and the owner have the values of now
+afterwards, so check `Networking.IsOwner(gameObject)` again before you change synced variables. A player can have left:
+check `Utilities.IsValid(player)`. `NetworkCalling.CallingPlayer` is only known until the first wait, so store it in a
+variable before that. Arguments and local variables keep their values.
+
 ### 10.4 `async` and `await`
 
 An `async` method can return `void`, `Task` or `Task<T>`, and can be a lambda or a local function:
@@ -1120,6 +1125,7 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `WaitForFixedUpdate` or `WaitForEndOfFrame` | VRChat has no delayed event at those moments |
 | A `Stack<T>` or dictionary cannot be stored as `IEnumerable<T>` | Udon cannot tell at runtime which collection a variable holds |
 | An `object` that holds a struct, tuple or collection prints as `System.Object[]` | The array does not contain its C# type |
+| `==` on two `object` variables that hold numbers compares the numbers | C# compares whether they are the same box, so equal numbers are usually not `==` there. `Equals` works as in C# |
 | No record `GetHashCode`, own `PrintMembers` or own copy constructor | Not implemented; reported as a compile error |
 | `int[,]` cannot be synced, inspected or passed to .NET methods | It is an `object[]` that only the program understands |
 | An index past the end of a row in `int[,]` is not detected | Only the array that holds all elements checks its bounds |

@@ -62,17 +62,11 @@ namespace BetterUdon.Tests
             _level = level;
             Networking.Simulation = this;
             PlayerLoop.Reset();
-            PlayerLoop.ForPlayer = run =>
-            {
-                Player player = _current;
-                return () => As(player, run);
-            };
         }
 
         public void Dispose()
         {
             Networking.Simulation = null;
-            PlayerLoop.ForPlayer = null;
             PlayerLoop.Reset();
         }
 
@@ -229,19 +223,21 @@ namespace BetterUdon.Tests
         /// <summary>Everything that is on its way arrives, and what that causes too.</summary>
         public void Deliver()
         {
-            int sent = 0;
+            for (int i = 0; _messages.Count > 0; i++)
+            {
+                if (i > 1000)
+                    throw new UdonException("the players never stop sending");
+                _messages.Dequeue()();
+            }
+        }
 
+        /// <summary>Everything arrives and frames pass until nothing happens any more.</summary>
+        public void Settle()
+        {
             do
             {
-                while (_messages.Count > 0)
-                {
-                    if (++sent > 1000)
-                        throw new UdonException("the players never stop sending");
-                    _messages.Dequeue()();
-                }
-
-                if (!PlayerLoop.RunFrames(1000))
-                    throw new UdonException("a delayed event never stops");
+                Deliver();
+                NextFrames();
             }
             while (_messages.Count > 0);
         }
@@ -251,6 +247,19 @@ namespace BetterUdon.Tests
         {
             if (!PlayerLoop.RunFrames(100))
                 throw new UdonException("something waits for frames forever");
+        }
+
+        /// <summary>
+        /// Runs frames for all players, and what is on its way arrives before the Update of each. The order in the
+        /// client is not known. This is the harder one, because the clock of the delayed events is then a frame behind.
+        /// </summary>
+        public void Frames(int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                PlayerLoop.BeforeUpdate(1, Deliver);
+                PlayerLoop.RunFrames(1);
+            }
         }
 
         /// <summary>Behaviours with continuous sync are sent all the time, without RequestSerialization.</summary>
@@ -313,6 +322,16 @@ namespace BetterUdon.Tests
 
             if (sender.Owners[name] == sender.Id && ModeOf(sender, name) == Networking.SyncType.Manual)
                 Send(sender, () => Serialize(sender, name, _players.Where(p => p != sender).ToList()));
+        }
+
+        public Action AsNow(Action action)
+        {
+            Player player = _current;
+            return () =>
+            {
+                if (player == null || _players.Contains(player))
+                    As(player, action);
+            };
         }
 
         public void SendEvent(UdonBehaviour behaviour, NetworkEventTarget target, string eventName, object[] parameters)

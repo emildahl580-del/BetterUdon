@@ -12,7 +12,11 @@ namespace BetterUdon.Tests
     internal static class LateJoiners
     {
         private static void Play(string typeName, Action<Network> test) => Multiplayer.Play(typeName, test);
-        private static void Expect(Network network, string step, string expected) => Multiplayer.Expect(network, step, expected);
+        private static void Expect(Network network, string step, string expected)
+        {
+            network.Settle();
+            Multiplayer.Expect(network, step, expected);
+        }
 
         [HostTest]
         public static void InactiveObjectHearsAboutChanges() => Play("LateDoor", network =>
@@ -29,9 +33,9 @@ namespace BetterUdon.Tests
         public static void InactiveObjectGetsStructs() => Play("LateStruct", network =>
         {
             Network.Player ann = network.Join("Ann");
-            network.Deliver();
+            network.Settle();
             network.Run(ann, "Change");
-            network.Deliver();
+            network.Settle();
             network.TakeLog();
             Network.Player bob = network.Join("Bob", inactive: true);
             Expect(network, "Bob joins late", "Bob: not started: ball 2");
@@ -47,9 +51,9 @@ namespace BetterUdon.Tests
             Play("LateStruct", network =>
             {
                 Network.Player ann = network.Join("Ann");
-                network.Deliver();
+                network.Settle();
                 network.Run(ann, "Change");
-                network.Deliver();
+                network.Settle();
                 network.TakeLog();
                 network.Join("Bob", valuesFirst: true);
                 Expect(network, "structs", "Bob: enabled with ball | Bob: start with ball 3 | Bob: ready: ball 2");
@@ -59,7 +63,7 @@ namespace BetterUdon.Tests
             {
                 Network.Player ann = network.Join("Ann");
                 network.Run(ann, "Add");
-                network.Deliver();
+                network.Settle();
                 network.TakeLog();
                 Network.Player bob = network.Join("Bob", valuesFirst: true);
                 Expect(network, "number", "Bob: start 5 | Bob: score 5 seen 1");
@@ -73,7 +77,7 @@ namespace BetterUdon.Tests
         public static void StartLongAfterTheValues() => Play("LatePrepared", network =>
         {
             network.Run(network.Join("Ann"), "Add");
-            network.Deliver();
+            network.Settle();
             network.TakeLog();
             Network.Player bob = network.Join("Bob", start: false, valuesFirst: true);
             UnityEngine.PlayerLoop.RunFrames(5);
@@ -110,21 +114,21 @@ namespace BetterUdon.Tests
         public static void ObjectThatAnotherOneHides() => Play("LateManager", network =>
         {
             Network.Player ann = network.Join("Ann"), bob = network.Join("Bob");
-            network.Deliver();
+            network.Settle();
             network.TakeLog();
             network.Run(ann, "Send");
-            network.Deliver();
+            network.Settle();
             network.TakeLog();
             network.Run(bob, "Print");
             Expect(network, "Bob prints", "Bob: box 9 1");
             network.Run(bob, "Change");
-            network.Deliver();
+            network.Settle();
             network.TakeLog();
             network.Run(ann, "Print");
             Expect(network, "Ann prints", "Ann: ball 10 3");
             network.Run(network.Join("Cid"), "Print");
             network.TakeLog();
-            network.Deliver();
+            network.Settle();
             network.TakeLog();
         });
 

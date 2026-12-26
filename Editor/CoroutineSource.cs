@@ -104,7 +104,15 @@ namespace BetterUdon.Compiled
         private static Routine _firstFrame;
         private static Routine _lastFrame;
         private static Routine _firstTimed;
-        private static bool _asksAgain;
+
+        // Whether another event is on its way for coroutines whose own event came too early, when it comes, and
+        // until when they can be due.
+        private static bool _asksForFrame;
+        private static bool _missedFrame;
+        private static bool _interrupted;
+        private static bool _asksForTime;
+        private static double _asksAt;
+        private static double _missedUntil;
 
         [RecursiveMethod]
         public static Routine Start(BetterUdonBehaviour host, IEnumerator code, string name)
@@ -288,7 +296,8 @@ namespace BetterUdon.Compiled
 
         private static void WaitForTime(BetterUdonBehaviour host, Routine routine, float seconds)
         {
-            if (!(seconds > 0f))
+            // Less than this counts as due already. It is the next frame in any case.
+            if (!(seconds > 0.001f))
             {
                 WaitForFrame(host, routine);
                 return;
@@ -322,67 +331,145 @@ namespace BetterUdon.Compiled
         // Goes on with the next coroutine that is due. Stopped ones stay in the lists until then.
         public static void WaitEnded(BetterUdonBehaviour host)
         {
+            Routine routine = TakeDue();
+
+            if (routine != null)
+                GoOn(host, routine);
+            else
+                AskAgain(host, true);
+        }
+
+        // Runs everything that is due, because the events of all these coroutines may have come too early.
+        [RecursiveMethod]
+        public static void WaitEndedAgain(BetterUdonBehaviour host, bool forFrame)
+        {
+            if (forFrame)
+            {
+                _asksForFrame = false;
+
+                if (!_missedFrame && !_interrupted)
+                    return;
+
+                _missedFrame = false;
+            }
+            else if (Time.timeAsDouble + 0.001 >= _asksAt)
+            {
+                _asksForTime = false;
+            }
+
+            Routine routine = TakeDue();
+
+            while (routine != null)
+            {
+                // A 'throw' ends this event, and the others still have to go on. The next frame then does it.
+                if (FindDue() != null)
+                {
+                    _interrupted = true;
+                    AskForFrame(host);
+                }
+
+                GoOn(host, routine);
+                routine = TakeDue();
+            }
+
+            _interrupted = false;
+            AskAgain(host, false);
+        }
+
+        private static Routine TakeDue()
+        {
+            Routine routine = FindDue();
+
+            if (routine == null)
+                return null;
+
+            if (routine == _firstFrame)
+                _firstFrame = routine.Next;
+            else
+                _firstTimed = routine.Next;
+
+            return routine;
+        }
+
+        private static Routine FindDue()
+        {
             int frame = Time.frameCount;
 
             while (_firstFrame != null && _firstFrame.Stopped && _firstFrame.Frame < frame)
                 _firstFrame = _firstFrame.Next;
 
-            Routine routine = _firstFrame;
-
-            if (routine != null && routine.Frame < frame)
-            {
-                _firstFrame = routine.Next;
-
-                if (routine.Condition != null)
-                {
-                    if (KeepsWaiting(routine.Condition))
-                    {
-                        if (!routine.Stopped)
-                            WaitForFrame(host, routine);
-
-                        return;
-                    }
-
-                    routine.Condition = null;
-
-                    if (routine.Stopped)
-                        return;
-                }
-
-                Run(host, routine);
-                return;
-            }
-
-            double now = Time.timeAsDouble;
+            if (_firstFrame != null && _firstFrame.Frame < frame)
+                return _firstFrame;
 
             while (_firstTimed != null && _firstTimed.Stopped)
                 _firstTimed = _firstTimed.Next;
 
-            routine = _firstTimed;
-
-            if (routine == null)
-                return;
-
             // The clock of the events adds up the length of every frame, so it can differ a little.
-            if (routine.Due > now + 0.001)
+            return _firstTimed == null || _firstTimed.Due > Time.timeAsDouble + 0.001 ? null : _firstTimed;
+        }
+
+        [RecursiveMethod]
+        private static void GoOn(BetterUdonBehaviour host, Routine routine)
+        {
+            if (routine.Condition != null)
             {
-                if (routine.Due < now + 0.1 && !_asksAgain)
+                if (KeepsWaiting(routine.Condition))
                 {
-                    _asksAgain = true;
-                    host.SendCustomEventDelayedSeconds(""__coroutineAgain"", (float)(routine.Due - now));
+                    if (!routine.Stopped)
+                        WaitForFrame(host, routine);
+
+                    return;
                 }
 
-                return;
+                routine.Condition = null;
+
+                if (routine.Stopped)
+                    return;
             }
 
-            _firstTimed = routine.Next;
             Run(host, routine);
         }
 
-        public static void WaitEndedAgain(BetterUdonBehaviour host)
+        // VRChat moves the clock of the events on in Update. What happens earlier in a frame, such as FixedUpdate, a
+        // trigger or something from the network, still sees the clock of the frame before. An event that is asked for
+        // there comes up to one frame too early, when nothing is due. It was the only one for its coroutine, which
+        // would wait for ever. Which one that was is not known, only that it is in the lists now.
+        private static void AskAgain(BetterUdonBehaviour host, bool missed)
         {
-            _asksAgain = false;
-            WaitEnded(host);
+            if (missed && _firstFrame != null)
+            {
+                _missedFrame = true;
+                AskForFrame(host);
+            }
+
+            if (_firstTimed == null)
+                return;
+
+            if (missed)
+            {
+                Routine last = _firstTimed;
+
+                while (last.Next != null)
+                    last = last.Next;
+
+                _missedUntil = last.Due;
+            }
+
+            if (_firstTimed.Due > _missedUntil || (_asksForTime && !(_firstTimed.Due < _asksAt)))
+                return;
+
+            _asksForTime = true;
+            _asksAt = _firstTimed.Due;
+            host.SendCustomEventDelayedSeconds(""__coroutineAgain"", (float)(_firstTimed.Due - Time.timeAsDouble));
+        }
+
+        private static void AskForFrame(BetterUdonBehaviour host)
+        {
+            if (_asksForFrame)
+                return;
+
+            _asksForFrame = true;
+            host.SendCustomEventDelayedFrames(""__coroutineAgainFrame"", 1);
         }
 
         [RecursiveMethod]
