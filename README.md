@@ -17,8 +17,11 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
 - **Objects of your own classes**: `new Enemy()` with constructors, methods, properties, indexers and events,
   shared by reference and stored in variables, collections and other behaviours. They can inherit from each other
   and implement interfaces.
+- **Records**: `record Item(string Name, int Price)` with equality by value, `with`, deconstruction, inheritance
+  and `ToString`.
+- **Grids**: `int[,]` and arrays with more dimensions, with initializers, `GetLength` and `foreach`.
 - **Collections**: `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `KeyValuePair`,
-  `Keys`/`Values`, `foreach`, capacity and `TrimExcess`.
+  `Keys`/`Values`, `foreach`, capacity, `TrimExcess` and `string.Join`.
 - **Generics**: generic methods and generic structs, monomorphised per instantiation, including
   `default(T)`, `new T()`, `typeof(T)`, `T[]` and `ref`/`out T`.
 - **Recursion**: direct and mutual recursion through `[RecursiveMethod]`, with arguments, return values
@@ -417,7 +420,14 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 - `ref` and `out` parameters are copied back when the method returns, so a method that changes the same variable in
   another way as well does not see it at once. A `ref` variable cannot be pointed at another variable later, and
   methods cannot return a `ref`.
-- On your own classes, records and finalizers are not supported. A struct cannot be stored as an interface that a class
+- Records with parameters and `init` properties need a type that Unity's .NET version lacks. Add it once to your project:
+  `namespace System.Runtime.CompilerServices { internal static class IsExternalInit { } }`. The `GetHashCode` that a
+  record gets from C#, your own `PrintMembers` and your own copy constructors are not supported.
+- `int[,]` cannot be synced, shown in the inspector or passed to Unity and .NET methods. An index that is too large for
+  its row reads the next row; Udon only stops when the index is outside the whole grid.
+- A struct, tuple or collection prints as in C# when the compiler knows its type. In a variable of type `object` it
+  prints as `System.Object[]`.
+- Finalizers are not supported on your own classes. A struct cannot be stored as an interface that a class
   implements too. A method that calls itself, on this or another object, needs `[RecursiveMethod]`, unless the call is
   virtual or goes through an interface.
 - Objects are created by the program: the inspector cannot show them and they cannot be synced. They can be

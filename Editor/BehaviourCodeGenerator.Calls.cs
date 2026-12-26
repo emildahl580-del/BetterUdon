@@ -334,6 +334,12 @@ namespace BetterUdon.Editor
                 return null;
             }
 
+            if (TryEmitJoin(method, arguments, invocation, out Slot joined))
+                return joined;
+
+            if (TryEmitStoredArrayMethod(method, instance, arguments, invocation, out Slot storedArrayResult))
+                return storedArrayResult;
+
             string signature = UdonExternSignatures.Method(method);
 
             if (method.Parameters.Any(p => IsListType(p.Type, out _)) || IsListType(method.ReturnType, out _))
@@ -1116,6 +1122,9 @@ namespace BetterUdon.Editor
         private Slot EmitObjectCreation(ExpressionSyntax creationExpression, ITypeSymbol type, IMethodSymbol constructor,
             List<Slot> arguments, ArgumentListSyntax argumentList, InitializerExpressionSyntax initializer)
         {
+            if (IsPairType(type))
+                return arguments.Count == 2 ? CreatePair(arguments[0], arguments[1], (INamedTypeSymbol)type) : EmitDefaultValueSlot(type);
+
             // Dictionary<K,V> is lowered to [ keys, values, count ].
             if (TryGetDictionaryTypes(type, out ITypeSymbol dictionaryKeyType, out ITypeSymbol dictionaryValueType))
             {
@@ -1408,6 +1417,9 @@ namespace BetterUdon.Editor
             if (initializer != null)
                 return EmitArrayInitializer(initializer, arrayType, node);
 
+            if (arraySymbol.Rank > 1)
+                return EmitGridCreation(arraySymbol, ((ArrayCreationExpressionSyntax)node).Type.RankSpecifiers[0].Sizes, node);
+
             Slot arraySlot = NewSlot(arrayType, "arr");
 
             SyntaxNode rankNode = node;
@@ -1437,23 +1449,27 @@ namespace BetterUdon.Editor
 
         private Slot EmitArrayInitializer(InitializerExpressionSyntax initializer, ITypeSymbol arrayType, SyntaxNode node)
         {
-            Slot arraySlot = NewSlot(arrayType, "arr");
-
-            if (!(arrayType is IArrayTypeSymbol { Rank: 1 } arraySymbol))
+            if (!(arrayType is IArrayTypeSymbol arraySymbol))
             {
-                AddError("Multidimensional array initializers are not supported. Use an array of arrays.", node);
-                return arraySlot;
+                AddError("Unable to determine the array type.", node);
+                return NewSlot(arrayType, "bad");
             }
 
-            int size = initializer.Expressions.Count;
+            return arraySymbol.Rank > 1 ? EmitGridInitializer(initializer, arraySymbol) : EmitArrayOf(initializer.Expressions, arraySymbol);
+        }
+
+        private Slot EmitArrayOf(IReadOnlyList<ExpressionSyntax> values, IArrayTypeSymbol arrayType)
+        {
+            Slot arraySlot = NewSlot(arrayType, "arr");
+            int size = values.Count;
             CreateArray(arraySlot, arrayType, IntConstant(size));
 
             for (int i = 0; i < size; i++)
             {
-                ArrayElementLValue element = new ArrayElementLValue(this, arraySlot, IntConstant(i), arrayType, arraySymbol.ElementType);
+                ArrayElementLValue element = new ArrayElementLValue(this, arraySlot, IntConstant(i), arrayType, arrayType.ElementType);
 
-                if (!TryEmitDelegateValue(initializer.Expressions[i], arraySymbol.ElementType, initializer.Expressions[i], out Slot value))
-                    value = EmitExpression(initializer.Expressions[i]);
+                if (!TryEmitDelegateValue(values[i], arrayType.ElementType, values[i], out Slot value))
+                    value = EmitExpression(values[i]);
 
                 element.Set(value);
             }
@@ -1552,12 +1568,12 @@ namespace BetterUdon.Editor
                 // unbound identifier yields no symbol while the expression still has its type.
                 ITypeSymbol type = GetType(objectCreation) ?? Substitute(GetTypeInfo(objectCreation.Type).Type);
 
-                if (UdonTypeSystem.IsUserStruct(type))
+                if (UdonTypeSystem.IsUserStruct(type) && !IsPairType(type))
                     return BuildStaticStruct(type, objectCreation);
 
                 // Extern value types (Color, Vector3, ...) are ordinary CLR structs, so their
                 // constructor can just be invoked while compiling.
-                object constructed = objectCreation.Initializer == null
+                object constructed = objectCreation.Initializer == null && !IsPairType(type)
                     ? TryConstructExternValue(type, objectCreation.ArgumentList)
                     : null;
 

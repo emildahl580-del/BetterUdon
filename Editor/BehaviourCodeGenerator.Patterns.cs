@@ -284,7 +284,7 @@ namespace BetterUdon.Editor
                 return ReadExternMember(receiver, UdonExternSignatures.FieldGet(field), field.Type, subpattern);
             }
 
-            IPropertySymbol property = FindPatternProperty(type, name);
+            IPropertySymbol property = FindPatternProperty(type, name) ?? GetSymbolInfo(subpattern.NameColon.Name).Symbol as IPropertySymbol;
 
             if (property != null)
                 return EmitPropertyFromSlot(receiver, property, subpattern);

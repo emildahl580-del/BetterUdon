@@ -123,8 +123,10 @@ Reassess what pure AOT can still cover once the above land:
 - [~] Pattern matching breadth. `is`, `switch` statements and switch expressions share one matcher with
       constant, relational, type, declaration, `var`, property, tuple and `and`/`or`/`not` patterns. List patterns require C# 11 while the
       project compiles as C# 9.
-- [—] `record` structs and generated equality/`ToString`. `record struct` requires C# 10; this project
-      compiles at C# 9.0 (CS8773).
+- [x] `record` classes: generated equality, `ToString`, `Deconstruct`, `with` and inheritance. `GetHashCode` is an error.
+- [—] `record struct` requires C# 10; this project compiles at C# 9.0 (CS8773).
+- [x] Multidimensional arrays, stored as one flat array with the lengths.
+- [x] Text of tuples, structs, collections and `KeyValuePair`, and `string.Join` with collections.
 - [~] More BCL helpers that map to existing externs or lowered code.
 - [—] Async/coroutine scheduling and manual enumerators, excluded by project direction.
 

@@ -258,6 +258,12 @@ namespace BetterUdon.Editor
             result = null;
             bool isObjectMember = method.ContainingType.SpecialType == SpecialType.System_Object;
 
+            if (method.Name == "ToString" && method.Parameters.Length == 0 && !IsUserDefinedMethod(method) && HasCompiledText(instance.Type))
+            {
+                result = EmitCompiledText(instance, invocation);
+                return true;
+            }
+
             // Values of an interface that behaviours implement too.
             if (!IsAlwaysObject(instance.Type))
             {
@@ -328,6 +334,9 @@ namespace BetterUdon.Editor
         {
             if (MayPrintObject(value?.Type))
                 return EmitObjectToString(value, node);
+
+            if (HasCompiledText(value?.Type))
+                return EmitCompiledText(value, node);
 
             if (UdonTypeSystem.IsUserEnum(value?.Type))
                 return EmitEnumText(value, (INamedTypeSymbol)value.Type, node);

@@ -85,6 +85,10 @@ namespace BetterUdon.Editor
                 // The loop keeps iterating the original array when its body reassigns the variable.
                 EmitForEachElement(node, Hold(EmitExpression(node.Expression)), arrayType.ElementType);
             }
+            else if (IsMultidimensional(collectionType))
+            {
+                EmitForEachElement(node, GridItems(EmitExpression(node.Expression)), ((IArrayTypeSymbol)collectionType).ElementType);
+            }
             else
             {
                 AddError("foreach is only supported over arrays, strings, List<T>, Dictionary<K, V> and iterator methods.", node);
@@ -120,7 +124,9 @@ namespace BetterUdon.Editor
             KeyValueSlots pair = new KeyValueSlots { Key = NewSlot(keyType, "dictKey"), Value = NewSlot(valueType, "dictValue") };
             ILocalSymbol local = node is ForEachStatementSyntax ? GetDeclaredSymbol(node) as ILocalSymbol : null;
 
-            if (local != null)
+            bool isWhole = local != null && IsUsedAsWhole(local, node.Statement);
+
+            if (local != null && !isWhole)
                 _dictionaryForeachValues[local] = pair;
 
             using (PushScope())
@@ -129,6 +135,13 @@ namespace BetterUdon.Editor
                 {
                     Copy(new ArrayElementLValue(this, keys, index, MakeArrayType(keyType), keyType).Get(true), pair.Key);
                     Copy(new ArrayElementLValue(this, values, index, MakeArrayType(valueType), valueType).Get(true), pair.Value);
+
+                    if (isWhole)
+                    {
+                        Slot variable = DeclareLocal(local, MakePairType(keyType, valueType), local.Name);
+                        Copy(CreatePair(pair.Key, pair.Value, (INamedTypeSymbol)variable.Type), variable);
+                        BoxIfCaptured(local);
+                    }
 
                     if (node is ForEachVariableStatementSyntax deconstruction)
                         AssignParts(CollectTargets(deconstruction.Variable), new List<Slot> { pair.Key, pair.Value },

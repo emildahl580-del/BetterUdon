@@ -240,13 +240,8 @@ namespace BetterUdon.Editor
                 else
                     continue;
 
-                value = EmitPrintable(value, node);
-
-                if (value.Type.SpecialType != SpecialType.System_String)
-                    value = EmitToString(value, value.Type, _stringType);
-
                 text = Concatenate(text, ConstantSlot(_stringType, separator + member.Name + " = "), node);
-                text = Concatenate(text, value, node);
+                text = Concatenate(text, EmitText(value, node), node);
                 separator = ", ";
             }
 

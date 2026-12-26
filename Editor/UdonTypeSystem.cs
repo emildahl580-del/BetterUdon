@@ -86,7 +86,7 @@ namespace BetterUdon.Editor
             if (type is INamedTypeSymbol named && named.IsValueType && type.TypeKind == TypeKind.Struct)
             {
                 // A tuple is a struct without a declaration and is stored the same way.
-                if (named.IsTupleType)
+                if (named.IsTupleType || named.ConstructedFrom.ToDisplayString() == "System.Collections.Generic.KeyValuePair<TKey, TValue>")
                     return true;
 
                 if (named.SpecialType != SpecialType.None)
@@ -264,7 +264,8 @@ namespace BetterUdon.Editor
 
             if (type is IArrayTypeSymbol arrayType)
             {
-                if (arrayType.ElementType is IArrayTypeSymbol ||
+                if (arrayType.Rank > 1 ||
+                    arrayType.ElementType is IArrayTypeSymbol ||
                     HasLayout(arrayType.ElementType) ||
                     IsUserInterface(arrayType.ElementType) ||
                     IsGenericReference(arrayType.ElementType) ||
@@ -343,7 +344,8 @@ namespace BetterUdon.Editor
 
             if (type is IArrayTypeSymbol array)
             {
-                if (array.ElementType is IArrayTypeSymbol ||
+                if (array.Rank > 1 ||
+                    array.ElementType is IArrayTypeSymbol ||
                     HasLayout(array.ElementType) ||
                     array.ElementType.TypeKind == TypeKind.Delegate)
                     return "SystemObjectArray";

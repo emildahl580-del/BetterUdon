@@ -42,6 +42,12 @@
   `Action<Dog>` or a `Func<Dog>` to a `Func<Animal>`.
 - `Deconstruct` as an extension or virtual method, and in positional patterns: `size is (1, var height)`.
 - Lambdas as return values, and the `default` literal.
+- Records: `record Item(string Name, int Price)` with `==`, `Equals`, `ToString`, `with`, deconstruction, generics and
+  inheritance.
+- Multidimensional arrays such as `int[,]`, with initializers, `GetLength`, `Length` and `foreach`.
+- `KeyValuePair` as a value: in variables, fields, lists and parameters, and deconstructed.
+- `string.Join` with lists, sets, dictionary keys and arrays of any type.
+- Lists, dictionaries, tuples and nullable values in public variables of another behaviour can be used directly.
 
 ### Changed
 
@@ -56,6 +62,9 @@
   and `plane.Flip()`, change it. In VRChat they had no effect. `Matrix4x4.SetRow` and `SetColumn` are reported as errors.
 - Arrays of a behaviour compile before Unity has loaded its script.
 - `is`, `as` and patterns on a value of type `object` or `Component` look at the value. `o is int` was always false.
+- Tuples, structs and collections print as in C#. They used to print `System.Object[]`.
+- `Clone`, `CopyTo`, `Array.Copy` and `Array.Clear` copy and clear the structs in an array. The copies used to share
+  their structs with the original.
 - Your own enums print their names instead of numbers, `[Flags]` included.
 - `foreach (float x in ints)` converts the elements.
 - Events of a base behaviour, such as `Start` or a method called by name, run on the behaviours that inherit them.

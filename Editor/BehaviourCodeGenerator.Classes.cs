@@ -249,7 +249,7 @@ namespace BetterUdon.Editor
         private static string GetRuntimeName(ITypeSymbol type)
         {
             if (type is IArrayTypeSymbol array)
-                return GetRuntimeName(array.ElementType) + "[]";
+                return GetRuntimeName(array.ElementType) + "[" + new string(',', array.Rank - 1) + "]";
 
             if (!(type is INamedTypeSymbol named))
                 return type.ToDisplayString();
