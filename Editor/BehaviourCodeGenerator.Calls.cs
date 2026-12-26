@@ -1416,8 +1416,9 @@ namespace BetterUdon.Editor
 
                 if (sizeConstant.HasValue && sizeConstant.Value is int size && GetType(arrayCreation) is IArrayTypeSymbol sizedArrayType)
                 {
-                    bool elementIsStruct = UdonTypeSystem.IsUserStruct(sizedArrayType.ElementType);
-                    Type elementType = elementIsStruct ? null : UdonTypeSystem.ToSystemType(sizedArrayType.ElementType);
+                    bool storedAsObject = UdonTypeSystem.IsUserStruct(sizedArrayType.ElementType) ||
+                                          UdonTypeSystem.IsBehaviour(sizedArrayType.ElementType);
+                    Type elementType = storedAsObject ? null : UdonTypeSystem.ToSystemType(sizedArrayType.ElementType);
                     Array array = elementType != null ? Array.CreateInstance(elementType, size) : new object[size];
 
                     for (int i = 0; i < size; i++)

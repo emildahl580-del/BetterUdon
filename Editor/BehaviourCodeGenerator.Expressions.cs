@@ -626,8 +626,7 @@ namespace BetterUdon.Editor
             if (IsUserDefinedMethod(operatorMethod))
                 return InlineMethod(operatorMethod, null, new List<Slot> { operand }, node);
 
-            string signature = UdonExternSignatures.BuiltinOperator(
-                operatorMethod.ContainingType, operatorMethod.Name, operandType, operatorMethod.ReturnType, true);
+            string signature = UdonExternSignatures.Operator(operatorMethod);
 
             Slot result = NewSlot(operatorMethod.ReturnType, "unop");
             _asm.Push(ConvertTo(operand, operandType));
