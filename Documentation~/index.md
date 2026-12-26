@@ -726,6 +726,17 @@ then set the transform.
 Several BetterUdon behaviours can live on one GameObject, including two components of the same type.
 Each proxy owns its own backing `UdonBehaviour`.
 
+`GetComponent<T>()` for a behaviour type returns `null` on a prefab asset. VRChat loads a program only for
+objects in the scene, and `GetProgramVariable` returns `null` until then, so neither the type marker nor the
+prefab's fields can be read. Read them from an instantiated copy, or keep the values in serialized arrays.
+
+### 12.2 Editor play mode
+
+The C# component stays on the object in editor play mode so that its inspector keeps working, but Unity
+event methods such as `Awake`, `Start`, `Update` and `OnTriggerEnter` do not run on it: only the Udon
+program handles them, as in a built world. Editor messages such as `OnValidate` still run, and so does any
+other method called from C#, on the component's own fields.
+
 ---
 
 ## 13. Networking
