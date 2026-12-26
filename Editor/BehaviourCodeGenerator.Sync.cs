@@ -154,8 +154,43 @@ namespace BetterUdon.Editor
             Slot slot = _asm.AddSlot(name, UdonTypeSystem.GetUdonTypeName(type), type);
             slot.Exported = true;
             slot.SyncMode = "none";
+            slot.InitialValue = GetEmptySyncValue(type);
             _asm.AddExport(name);
             return slot;
+        }
+
+        /// <summary>
+        /// What a synced variable of a reference type starts with. The client does not send a behaviour at all
+        /// while one of its synced variables is null.
+        /// </summary>
+        private static object GetEmptySyncValue(ITypeSymbol type)
+        {
+            if (type is IArrayTypeSymbol array)
+            {
+                ITypeSymbol elementType = UdonTypeSystem.IsUserEnum(array.ElementType)
+                    ? ((INamedTypeSymbol)array.ElementType).EnumUnderlyingType
+                    : array.ElementType;
+                Type element = UdonTypeSystem.ToSystemType(elementType);
+                return element != null ? Array.CreateInstance(element, 0) : null;
+            }
+
+            if (type.SpecialType == SpecialType.System_String)
+                return string.Empty;
+
+            return UdonTypeSystem.ToSystemType(type) == typeof(VRC.SDKBase.VRCUrl) ? VRC.SDKBase.VRCUrl.Empty : null;
+        }
+
+        private void ReplaceNullLeaf(Slot value, ITypeSymbol type)
+        {
+            object empty = GetEmptySyncValue(type);
+            if (empty == null)
+                return;
+
+            Slot isNull = EmitBinaryOperator(value, ConstantSlot(_objectType, null), _objectType, "op_Equality", _boolType, null);
+            string notNull = NewLabel("syncNotNull");
+            _asm.JumpIfFalse(isNull, notNull);
+            _asm.Copy(ConstantSlot(type, empty, UdonTypeSystem.GetUdonTypeName(type)), value);
+            _asm.MarkLabel(notNull);
         }
 
         #region Packing
@@ -178,6 +213,7 @@ namespace BetterUdon.Editor
             {
                 Slot value = NewSlot(leaf.Type, "syncValue");
                 EmitReadStructPath(mirror.FieldSlot, leaf.Path, mirror.StructType, value);
+                ReplaceNullLeaf(value, leaf.Type);
                 Copy(ConvertTo(value, leaf.Type), leaf.Slot);
             }
         }
@@ -229,6 +265,7 @@ namespace BetterUdon.Editor
             {
                 Slot value = NewSlot(leaf.Type, "syncValue");
                 EmitReadStructPath(element, leaf.Path, mirror.StructType, value);
+                ReplaceNullLeaf(value, leaf.Type);
                 new ArrayElementLValue(this, leaf.Slot, index, leaf.SlotType, leaf.Type).Set(value);
             }
 
@@ -262,29 +299,6 @@ namespace BetterUdon.Editor
             return element;
         }
 
-        /// <summary>
-        /// Runs the <c>OnChange</c> method or property setter of every synced field after values have
-        /// been unpacked, like UdonSharp's <c>FieldChangeCallback</c>.
-        /// </summary>
-        private void EmitSyncedCallbacks()
-        {
-            foreach (SyncedCallback callback in _syncedCallbacks)
-            {
-                if (!_fieldSlots.TryGetValue(callback.Field, out Slot fieldSlot))
-                    continue;
-
-                if (callback.Property != null)
-                {
-                    InlineMethod(callback.Property.SetMethod, _udonThisSlot,
-                        new List<Slot> { MaybeCloneStruct(fieldSlot) }, null);
-                }
-                else if (callback.Method != null)
-                {
-                    InlineMethod(callback.Method, _udonThisSlot, new List<Slot>(), null);
-                }
-            }
-        }
-
         #endregion
 
         #region Unpacking
@@ -303,16 +317,41 @@ namespace BetterUdon.Editor
 
         private void EmitUnpackStruct(SyncedStructMirror mirror)
         {
+            SyncedCallback callback = _syncedCallbacks.FirstOrDefault(c => IsSameField(c.Field, mirror.Field));
+
+            if (callback != null)
+            {
+                Copy(ConstantSlot(_boolType, false), callback.Changed);
+                _asm.Copy(mirror.FieldSlot, callback.Previous);
+            }
+
             Slot fresh = NewSlot(mirror.StructType, "syncUnpack");
             EmitDefaultValue(fresh, mirror.StructType);
-            Copy(fresh, mirror.FieldSlot);
 
             foreach (SyncLeaf leaf in mirror.Leaves)
             {
                 Slot value = NewSlot(leaf.Type, "syncValue");
                 Copy(leaf.Slot, value);
-                EmitWriteStructPath(mirror.FieldSlot, leaf.Path, mirror.StructType, value);
+
+                if (callback != null)
+                    CompareLeaf(callback, mirror.FieldSlot, leaf, mirror.StructType, value);
+
+                EmitWriteStructPath(fresh, leaf.Path, mirror.StructType, value);
             }
+
+            Copy(fresh, mirror.FieldSlot);
+        }
+
+        /// <summary>Marks the callback when a field of the old struct differs from the one that arrived.</summary>
+        private void CompareLeaf(SyncedCallback callback, Slot oldStruct, SyncLeaf leaf, ITypeSymbol structType, Slot arrived)
+        {
+            string unchanged = NewLabel("syncSame");
+            Slot old = NewSlot(leaf.Type, "syncOld");
+            EmitReadStructPath(oldStruct, leaf.Path, structType, old);
+            ReplaceNullLeaf(old, leaf.Type);
+            _asm.JumpIfFalse(EmitNot(EmitObjectEquals(old, arrived)), unchanged);
+            Copy(ConstantSlot(_boolType, true), callback.Changed);
+            _asm.MarkLabel(unchanged);
         }
 
         private void EmitUnpackArray(SyncedStructMirror mirror)
@@ -337,6 +376,18 @@ namespace BetterUdon.Editor
             _asm.Push(fresh);
             Extern(UdonExternSignatures.ArrayConstructor(mirror.ArrayType), "sync array allocation");
             FillDefaultStructs(fresh, mirror.ArrayType, length, mirror.StructType, null);
+
+            SyncedCallback callback = _syncedCallbacks.FirstOrDefault(c => IsSameField(c.Field, mirror.Field));
+
+            if (callback != null)
+            {
+                _asm.Copy(mirror.FieldSlot, callback.Previous);
+                Slot oldLength = NewSlot(_intType, "syncOldLength");
+                Copy(IntConstant(int.MaxValue), oldLength);
+                ClampLengthToArray(oldLength, mirror.FieldSlot);
+                Copy(EmitBinaryOperator(oldLength, length, _intType, "op_Inequality", _boolType, null), callback.Changed);
+            }
+
             Copy(fresh, mirror.FieldSlot);
 
             Slot index = NewSlot(_intType, "syncIndex");
@@ -355,6 +406,23 @@ namespace BetterUdon.Editor
             {
                 Slot value = new ArrayElementLValue(this, leaf.Slot, index, leaf.SlotType, leaf.Type).Get(false);
                 EmitWriteStructPath(element, leaf.Path, mirror.StructType, value);
+            }
+
+            // With another length the old array may be too short, and the answer is known.
+            if (callback != null)
+            {
+                string skip = NewLabel("syncUnpackCompared");
+                _asm.JumpIfFalse(EmitNot(callback.Changed), skip);
+                Slot old = new ArrayElementLValue(this, callback.Previous, index, mirror.ArrayType, mirror.StructType).Get(false);
+                old = EnsureStructElement(old, mirror.StructType, callback.Previous, index, mirror.ArrayType);
+
+                foreach (SyncLeaf leaf in mirror.Leaves)
+                {
+                    Slot value = new ArrayElementLValue(this, leaf.Slot, index, leaf.SlotType, leaf.Type).Get(false);
+                    CompareLeaf(callback, old, leaf, mirror.StructType, value);
+                }
+
+                _asm.MarkLabel(skip);
             }
 
             Slot next = EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, null);

@@ -77,6 +77,18 @@ namespace BetterUdon.Editor
 
             Copy(EmitPattern(value, valueType, binary.Left), result);
             _asm.JumpIfFalse(isAnd ? result : EmitLogicalNot(result), endLabel);
+
+            // After 'long and', the right side is about a long.
+            if (isAnd && ModelFor(binary).GetOperation(binary.Right) is IPatternOperation { InputType: ITypeSymbol inputType } &&
+                !SymbolEqualityComparer.Default.Equals(Substitute(inputType), valueType))
+            {
+                valueType = Substitute(inputType);
+                value = ConvertTo(value, valueType, false);
+
+                if (!SymbolEqualityComparer.Default.Equals(value.Type, valueType))
+                    value = Rebox(value, valueType);
+            }
+
             Copy(EmitPattern(value, valueType, binary.Right), result);
 
             _asm.MarkLabel(endLabel);
@@ -108,6 +120,18 @@ namespace BetterUdon.Editor
         private Slot EmitGuardedComparison(Slot value, ITypeSymbol valueType, ExpressionSyntax expression,
             string operatorName, SyntaxNode node)
         {
+            // 'o is > 3' is true for an int only.
+            if (IsReferenceType(valueType) && GetType(expression) is ITypeSymbol { IsReferenceType: false } constantType)
+            {
+                Slot matches = CopyToTemporary(EmitPatternTypeTest(value, valueType, constantType, node));
+                string otherTypeLabel = NewLabel("patternOtherType");
+                _asm.JumpIfFalse(matches, otherTypeLabel);
+                Copy(EmitBinaryOperator(Rebox(value, constantType), EmitExpression(expression), ComparisonType(constantType),
+                    operatorName, _boolType, node), matches);
+                _asm.MarkLabel(otherTypeLabel);
+                return matches;
+            }
+
             if (!UdonTypeSystem.IsNullable(valueType, out ITypeSymbol underlying))
             {
                 return EmitBinaryOperator(value, EmitExpression(expression), ComparisonType(valueType),

@@ -39,7 +39,7 @@ namespace BetterUdon.Editor
 
             // Every variable can be reached by its name, shown in the inspector or not. C# has checked already
             // that this code may use it.
-            if (HasAttribute(field, "BetterUdon.BetterUdonNoExport") && !(InRemoteBody && IsRemoteMemberOf(field)))
+            if (HasAttribute(field, "BetterUdon.BetterUdonNoExportAttribute") && !(InRemoteBody && IsRemoteMemberOf(field)))
             {
                 AddError($"'{field.Name}' on '{field.ContainingType.Name}' is marked [BetterUdonNoExport], so another behaviour " +
                          "cannot use it.", node);

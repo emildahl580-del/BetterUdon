@@ -110,7 +110,10 @@ namespace BetterUdon.Editor
                 return true;
             }
 
-            if (isExternEnum || IsNarrowerThanInt(storage) && resultType.SpecialType != SpecialType.System_Boolean)
+            // Udon can only tell whether two characters are the same.
+            bool isCharacterOrder = storage.SpecialType == SpecialType.System_Char && name != "op_Equality" && name != "op_Inequality";
+
+            if (isExternEnum || isCharacterOrder || IsNarrowerThanInt(storage) && resultType.SpecialType != SpecialType.System_Boolean)
             {
                 ITypeSymbol work = PromotedType(type);
                 bool isComparison = resultType.SpecialType == SpecialType.System_Boolean;
@@ -129,6 +132,23 @@ namespace BetterUdon.Editor
             Slot quotient = EmitBinaryOperator(left, right, type, "op_Division", type, node);
             result = EmitBinaryOperator(left, EmitBinaryOperator(quotient, right, type, "op_Multiply", type, node), type, "op_Subtraction", type, node);
             return true;
+        }
+
+        /// <summary><c>~value</c>. Udon has no such operator, but turning every bit around with <c>^</c> is the same.</summary>
+        private Slot EmitComplement(Slot value, ITypeSymbol type, SyntaxNode node)
+        {
+            ITypeSymbol work = PromotedType(type);
+            object allBits;
+
+            switch (work.SpecialType)
+            {
+                case SpecialType.System_UInt32: allBits = uint.MaxValue; break;
+                case SpecialType.System_Int64: allBits = -1L; break;
+                case SpecialType.System_UInt64: allBits = ulong.MaxValue; break;
+                default: allBits = -1; break;
+            }
+
+            return ConvertTo(EmitBinaryOperator(ConvertTo(value, work), ConstantSlot(work, allBits), work, "op_ExclusiveOr", work, node), type);
         }
 
         /// <summary>Enums of Unity and .NET keep their own type in Udon, so a copy would not be a number.</summary>
