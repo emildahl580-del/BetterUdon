@@ -458,3 +458,28 @@ public class MultiCallTarget : BetterUdonBehaviour
 
     public void TellAll(string text) => SendCustomNetworkEvent(NetworkEventTarget.All, nameof(Tell), text, MultiSuit.None);
 }
+
+public class MultiScoreBase : BetterUdonBehaviour
+{
+    [BetterUdonSynced(OnChange = nameof(BaseChanged))] private int _value;
+    private void BaseChanged() => Debug.Log("base " + _value);
+    protected void AddToBase() => _value++;
+}
+
+public class MultiScoreWithSameName : MultiScoreBase
+{
+    [BetterUdonSynced(OnChange = nameof(OwnChanged))] private int _value;
+    private void OwnChanged() => Debug.Log("own " + _value);
+
+    public void ChangeBase()
+    {
+        AddToBase();
+        RequestSerialization();
+    }
+
+    public void ChangeOwn()
+    {
+        _value += 10;
+        RequestSerialization();
+    }
+}

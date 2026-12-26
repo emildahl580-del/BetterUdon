@@ -58,6 +58,19 @@ namespace BetterUdon.Tests
             Expect(network, "Cid prints", "Cid: 2 round 2");
         });
 
+        [HostTest]
+        public static void OnChangeWithTheSameNameAsInTheBase() => Play("MultiScoreWithSameName", network =>
+        {
+            Network.Player ann = network.Join("Ann"), bob = network.Join("Bob");
+            network.Deliver();
+            network.TakeLog();
+
+            network.Run(ann, "ChangeOwn");
+            Expect(network, "Ann changes her own variable", "Bob: own 10");
+            network.Run(ann, "ChangeBase");
+            Expect(network, "Ann changes the one of the base", "Bob: base 1");
+        });
+
         /// <summary>VRChat does not send a behaviour at all while a synced variable is null.</summary>
         [HostTest]
         public static void NothingSyncedIsNull() => Play("MultiEmpty", network =>

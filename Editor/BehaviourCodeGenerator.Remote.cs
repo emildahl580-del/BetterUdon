@@ -79,7 +79,7 @@ namespace BetterUdon.Editor
             }
 
             if (GetBackingField(property) != null)
-                return EmitReadBehaviourMember(_remoteReceiver, property.Name, property.Type, node);
+                return EmitReadBehaviourMember(_remoteReceiver, HeapName(property), property.Type, node);
 
             if (AccessorHasBody(property.GetMethod))
                 return MaybeCloneStruct(InlineMethod(property.GetMethod, _remoteReceiver, new List<Slot>(), node));
@@ -101,8 +101,8 @@ namespace BetterUdon.Editor
             if (backing != null)
             {
                 return new CallbackLValue(property.Type,
-                    clone => EmitReadBehaviourMember(_remoteReceiver, property.Name, property.Type, node),
-                    value => EmitWriteBehaviourMember(_remoteReceiver, property.Name, ConvertTo(value, property.Type)));
+                    clone => EmitReadBehaviourMember(_remoteReceiver, HeapName(property), property.Type, node),
+                    value => EmitWriteBehaviourMember(_remoteReceiver, HeapName(property), ConvertTo(value, property.Type)));
             }
 
             if (AccessorHasBody(property.GetMethod) || AccessorHasBody(property.SetMethod))
