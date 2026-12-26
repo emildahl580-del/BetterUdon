@@ -893,7 +893,9 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No list patterns | Require C# 11; the project compiles as C# 9 |
 | Delegate targets must be seen first | A delegate call only reaches targets assigned above it in the program |
 | No nested calls of one delegate signature | Targets are inlined, so an `Action` cannot invoke another `Action` |
-| No helper classes | Plain and static classes of your own are not compiled |
+| Static variables are per behaviour | Udon programs cannot share memory, so `Score.Total` is separate in each behaviour |
+| No static constructors | Use initializers on the static variables |
+| No objects of your own classes | `new Enemy()` is not compiled; static members of any class are. Use structs |
 | BCL surface is limited | Only SDK externs and implemented intrinsics are callable |
 | No open-world type checks | Dispatch and `is`/`as` use the project's closed-world type table |
 
