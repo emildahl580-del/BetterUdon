@@ -77,6 +77,7 @@ package. The rest is stand-ins:
 | `Harness/UdonProgram.cs` | VRChat's assembler |
 | `Harness/UdonVm.cs` | The Udon VM |
 | `Harness/World.cs` | A scene with the references filled in |
+| `Harness/Network.cs` | Several players in one instance |
 
 If a test needs a Unity or VRChat member that is missing, add it to `StandIns/`. A new type also goes in the list at
 the top of `ExternRegistry.cs`.
@@ -88,16 +89,17 @@ the same as the C#, as long as Udon works the way the stand-ins do.
 
 - **Which functions Udon exposes.** Names are built by reflection over a short list of types, not read from the SDK.
   A program can pass here and be rejected in Unity for an extern that VRChat does not expose, or the reverse. Arithmetic
-  operators on small numbers and arrays of enums are left out, as in SDK 3.10.6. Which types can be synced or
-  interpolated is an assumption.
+  operators on small numbers and arrays of enums are left out, as in SDK 3.10.6.
 - **How the VM behaves.** It follows `Documentation~/index.md`. Struct methods that change their receiver have no
   effect, as measured in SDK 3.10.6. It is stricter where being strict finds bugs: it stops
   when an initial value has the wrong type, where the package in Unity catches the error and logs a warning, and it
   reports values left on the stack.
 - **Unity itself.** Only a few members exist, and their results come from the stand-ins. There are no frames, physics,
   rendering or prefabs. `Destroy`, delayed events and `RequestSerialization` are only logged. `Instantiate` is missing.
-- **The network.** Sync is a copy of every synced variable from one program to another. There is no ownership,
-  timing, interpolation, size limit or late joiner, and network events are not delivered.
+- **The network.** `Harness/Network.cs` runs a behaviour for several players: ownership, serialization, events, late joiners
+  and player events, with the rules of `UdonBehaviour.cs` and ClientSim in SDK 3.10.6 and of VRChat's documentation. What
+  only the client knows is assumed, such as the order in which things arrive. There is no delay, lost data, interpolation,
+  size limit or rate limit.
 - **The editor side.** Program assets, the inspector, saving programs with Udon's serializer, and play mode, where the
   C# component and the Udon program can both run (#5), are not covered. Neither is `GetComponent` on a prefab (#2).
 - **Versions.** Tests run on .NET 8 with Roslyn 3.11, Unity on its own runtime with the Roslyn that is installed there.

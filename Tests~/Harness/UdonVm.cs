@@ -72,7 +72,24 @@ namespace BetterUdon.Tests
         public bool HasEvent(string eventName) => _program.EntryPoints.ContainsKey(eventName);
         public bool HasVariable(string symbolName) => _program.Addresses.ContainsKey(symbolName);
         public object GetVariable(string symbolName) => _heap[_program.Addresses[symbolName]];
-        public void SetVariable(string symbolName, object value) => _heap[_program.Addresses[symbolName]] = value;
+
+        /// <summary>Sets a variable before the program runs, as the inspector does.</summary>
+        public void InitializeVariable(string symbolName, object value) => _heap[_program.Addresses[symbolName]] = value;
+
+        /// <summary>Like UdonBehaviour, this raises <c>_onVarChange_</c> if the program has it and the value is another one.</summary>
+        public void SetVariable(string symbolName, object value)
+        {
+            int address = _program.Addresses[symbolName];
+            object old = _heap[address];
+            _heap[address] = value;
+
+            if (Equals(old, value) || !HasEvent("_onVarChange_" + symbolName))
+                return;
+
+            if (HasVariable("_old_" + symbolName))
+                InitializeVariable("_old_" + symbolName, old);
+            RunEvent("_onVarChange_" + symbolName);
+        }
 
         /// <summary>Runs an event to completion. Events can nest: a program can raise its own events.</summary>
         public void RunEvent(string eventName)

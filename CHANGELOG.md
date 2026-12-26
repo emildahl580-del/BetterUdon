@@ -5,17 +5,12 @@
 ### Changed
 
 - Compiled programs run fewer instructions for the same work: 38% fewer over the benchmarks in `Tests~/Benchmarks`, and
-  31% fewer calls of Unity and .NET functions. The biggest differences are in recursive methods, structs, dictionaries,
-  and removing items from lists and queues.
+  31% fewer calls of Unity and .NET functions. In a test in the Unity editor, list code that adds, removes and searches
+  was 9 times faster, recursion 4 times, dictionaries and queues 3 times, and structs almost 3 times. Simple loops take
+  as long as before.
 - `Contains`, `IndexOf`, `Remove` and dictionary lookups with numbers, text, characters or your own enums search with one
   call of `Array.IndexOf` where the SDK has it.
 - `list.IndexOf(float.NaN)` finds `NaN` when that function is used, like in C#.
-
-### Fixed
-
-- Assigning a part of a Unity struct, such as `point.x = 5f`, could change every later `default(Vector3)` and the
-  parameters of later calls. This happened with the recommended optimizer settings when the variable was a parameter that
-  got a constant, or was declared without a value.
 
 ## 3.0.0
 
@@ -95,6 +90,8 @@ Recompile afterwards with **Tools > BetterUdon > Compile All Programs**.
 - Indexers on behaviours, `List<T>.BinarySearch`, `lock`, `operator true`, `new A { [3] = 9 }` with your own indexer, and
   comparing, printing and naming the types of objects: `a.GetType() == typeof(Dog)`, `a.GetType().Name`.
 - Errors for unsupported parts of .NET and Unity name the line and what to use instead.
+- Programs that do not compile are reported in the Console by **Compile All Programs**, when play mode starts and in a
+  build. Before, the error was only in the inspector and the old program stayed in use without a message.
 
 ### Changed
 
@@ -110,9 +107,46 @@ Recompile afterwards with **Tools > BetterUdon > Compile All Programs**.
   long for a program of twice the size. The generated programs are the same.
 - `[RecursiveMethod]` is no longer needed for recursion. It still compiles a method once instead of at every call.
 - A struct in a variable of an interface type is a compile error.
+- The package asks for VRChat SDK - Worlds 3.8.1 or newer. It said 3.5, but does not compile with 3.8.0 and older.
+- `[BetterUdonNoExport]` works. It was ignored: the variable was still public in the Udon program. Using such a variable
+  from another behaviour is a compile error now.
+- **Run Diagnostics** covers every behaviour in the project. It only looked in `Assets/BetterUdonTests`. **Setup Test
+  Scene** is gone from the menu, because it was for developing BetterUdon and saved the open scene.
+- `OnChange` runs only when that variable received another value, like `FieldChangeCallback` in UdonSharp. It used to run
+  for every synced variable each time anything arrived. A property setter still sees the old value in the variable. Use
+  `OnDeserialization` for code that has to run every time. Variables with interpolation are not compared.
+- A synced `string` or array without a starting value starts empty instead of as `null`.
+- Network events that VRChat would refuse are compile errors: a wrong number or type of arguments, a method that needs
+  `[NetworkCallable]`, an overloaded or built-in one, and a rate that is not between 1 and 100 per second.
 
 ### Fixed
 
+- Assigning a part of a Unity struct, such as `point.x = 5f`, could change every later `default(Vector3)` and the
+  parameters of later calls. This happened with the recommended optimizer settings when the variable was a parameter that
+  got a constant, or was declared without a value.
+- `handler.Invoke(1)` calls the delegate or event, like `handler(1)`. Only `handler?.Invoke(1)` compiled.
+- Two behaviours with the same name in different namespaces get a program each. They shared one, so one of them ran the
+  other's code.
+- Changing a variable with several objects selected updates the Udon variables of all of them, not only the first.
+- `other.TakeOwnership()` takes the object of the other behaviour. It took the object of the behaviour that called it.
+- A behaviour with a synced string, `VRCUrl`, array or struct that had not been set yet did not sync, because VRChat sends
+  nothing while one of the variables is null.
+- `SendCustomNetworkEvent` accepts five to eight arguments, and your own enums can be arguments.
+- A `[NetworkCallable]` method keeps its parameters when it sends an event to the local player, and lambdas can use them.
+- `OnChange` finds methods and properties of a base class.
+- Synced variables can be private or have `[HideInInspector]`.
+- A behaviour without synced variables no longer changes the sync mode of the others on its GameObject. With
+  `NoVariableSync` it switched them to continuous sync, which stopped arrays and structs. A warning says when two
+  behaviours on one GameObject need different modes.
+- Generic methods of your own generic classes, such as `box.Map(x => x.Name)` on a `Box<T>`, return their value. Their type
+  parameters were unknown, so a delegate in them was never called and the result was empty.
+- `unit.stats.hp -= unit.Hit()` changes the current struct when `Hit` puts another one in `unit.stats`. The change was
+  lost.
+- `~value` compiles, so `mask &= ~flag` works. Udon has no such operator.
+- `Sort`, `OrderBy` and `CompareTo` on `char` compile. Udon has no `<` and `>` for characters.
+- `value is > 5` and `long and > 5` on an `object` compile and look at the type of the value first.
+- Named arguments inside a nested lambda compile: `y => Area(height: y)`.
+- `default(Stats?)?.hp` compiles.
 - `list.Add(value)` and other members of generic .NET types inside a generic method. They stopped the program.
 - `new T()` runs the constructor and starting values of your own class.
 - `Equals` of your own structs is used by collections, `Contains`, `IndexOf` and `object.Equals`. They compared every field.

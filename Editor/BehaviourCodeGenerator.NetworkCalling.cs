@@ -37,20 +37,27 @@ namespace BetterUdon.Editor
             if (!ValidateNetworkCallable(method, location))
                 return false;
 
-            if (!_networkCallableNames.Add(method.Name))
+            // The client finds the method by its name alone.
+            if (!_networkCallableNames.Add(method.Name) || GetEntryPointCandidates().Count(m => m.Name == method.Name) > 1)
             {
                 AddError($"Duplicate network callable method name '{method.Name}'. Overloading is not supported.", location);
                 return false;
             }
 
             AttributeData attribute = method.GetAttributes().First(a => a.AttributeClass?.Name == "NetworkCallableAttribute");
-            int rate = attribute.ConstructorArguments.Length > 0 && attribute.ConstructorArguments[0].Value is int value ? value : 0;
+            int rate = attribute.ConstructorArguments.Length > 0 && attribute.ConstructorArguments[0].Value is int value ? value : 5;
+
+            if (rate < 1 || rate > 100)
+            {
+                AddError($"[NetworkCallable({rate})] on '{method.Name}': the events per second must be between 1 and 100.", location);
+                return false;
+            }
 
             List<NetworkCallingParameterMetadata> parameters = new List<NetworkCallingParameterMetadata>();
 
             foreach (IParameterSymbol parameter in method.Parameters)
             {
-                System.Type parameterType = UdonTypeSystem.ToSystemType(parameter.Type);
+                System.Type parameterType = UdonTypeSystem.ToSystemType(ToSentType(parameter.Type));
 
                 if (parameterType == null || !VRC.Udon.UdonNetworkTypes.CanSync(parameterType))
                 {
@@ -80,14 +87,28 @@ namespace BetterUdon.Editor
                 foreach (IParameterSymbol parameter in method.Parameters)
                 {
                     Slot slot = GetParameterSlot(method.Name + "_" + parameter.Name + "__param", parameter.Type);
-                    _scopes[_scopes.Count - 1][parameter] = slot;
                     arguments.Add(slot);
+
+                    // An event that this one sends to the local player runs at once and writes its own
+                    // arguments into the same variables, so the method works on copies.
+                    slot.IsParameter = false;
+                    slot.IsField = true;
+                    Slot local = NewSlot(parameter.Type, parameter.Name);
+                    _asm.Copy(slot, local);
+                    _scopes[_scopes.Count - 1][parameter] = local;
                 }
 
                 if (IsRecursiveMethod(method))
+                {
                     EmitRecursiveEntryPoint(method, arguments, null);
+                }
                 else
+                {
+                    foreach (IParameterSymbol parameter in method.Parameters)
+                        BoxIfCaptured(parameter);
+
                     EmitMethodBody(method, returnContext);
+                }
             }
 
             _asm.MarkLabel(returnContext.EndLabel);
@@ -95,8 +116,83 @@ namespace BetterUdon.Editor
             return true;
         }
 
+        /// <summary>User enums and arrays of them are sent as their underlying numbers.</summary>
+        private ITypeSymbol ToSentType(ITypeSymbol type)
+        {
+            if (type is IArrayTypeSymbol { Rank: 1 } array && UdonTypeSystem.IsUserEnum(array.ElementType))
+                return _model.Compilation.CreateArrayTypeSymbol(ToSentType(array.ElementType));
+
+            return UdonTypeSystem.IsUserEnum(type) ? ((INamedTypeSymbol)type).EnumUnderlyingType : type;
+        }
+
+        /// <summary>
+        /// Checks an event whose name is known against the method that receives it. The client refuses a wrong
+        /// number or type of arguments while the program runs, and the exception stops the behaviour.
+        /// </summary>
+        private bool ValidateNetworkEvent(InvocationExpressionSyntax invocation)
+        {
+            SeparatedSyntaxList<ArgumentSyntax> arguments = invocation.ArgumentList.Arguments;
+
+            if (arguments.Any(a => a.NameColon != null) || !(GetConstantValue(arguments[1].Expression).Value is string name))
+                return true;
+
+            ITypeSymbol receiver = invocation.Expression is MemberAccessExpressionSyntax access && !(access.Expression is ThisExpressionSyntax)
+                ? GetType(access.Expression)
+                : _remoteType ?? _behaviourType;
+
+            if (receiver == null || receiver.ToDisplayString() == "VRC.Udon.UdonBehaviour")
+                return true;
+
+            List<IMethodSymbol> methods = new List<IMethodSymbol>();
+            for (ITypeSymbol current = receiver; current != null; current = current.BaseType)
+                methods.AddRange(current.GetMembers(name).OfType<IMethodSymbol>());
+
+            // A derived class can have the method.
+            if (methods.Count == 0)
+                return true;
+
+            int sent = arguments.Count - 2;
+            IMethodSymbol callable = methods.FirstOrDefault(IsNetworkCallable);
+
+            if (callable == null)
+            {
+                if (sent == 0 && !name.StartsWith("_") && methods.Any(m => m.Parameters.Length == 0))
+                    return true;
+
+                AddError($"'{name}' needs [NetworkCallable] to receive this event: without it, only methods without " +
+                         "parameters whose names do not start with an underscore can be called over the network.", invocation);
+                return false;
+            }
+
+            if (callable.Parameters.Length != sent)
+            {
+                AddError($"'{name}' takes {callable.Parameters.Length} argument(s), but the network event sends {sent}.", invocation);
+                return false;
+            }
+
+            for (int i = 0; i < sent; i++)
+            {
+                ITypeSymbol type = GetType(arguments[i + 2].Expression);
+
+                if (type == null || type.SpecialType == SpecialType.System_Object || type.TypeKind == TypeKind.Error)
+                    continue;
+
+                if (!SymbolEqualityComparer.Default.Equals(ToSentType(type), ToSentType(callable.Parameters[i].Type)))
+                {
+                    AddError($"'{name}({callable.Parameters[i].Name})' takes a {callable.Parameters[i].Type.ToDisplayString()}, but the " +
+                             $"network event sends a {type.ToDisplayString()}. Network events do not convert: add a cast.", arguments[i + 2]);
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         private bool ValidateNetworkCallable(IMethodSymbol method, SyntaxNode location)
         {
+            if (UdonRegistry.Instance.TryGetEvent(method.Name, out _))
+                return Fail($"'{method.Name}' is a built-in event and cannot be [NetworkCallable].");
+
             if (method.DeclaredAccessibility != Accessibility.Public)
                 return Fail($"Network callable method '{method.Name}' must be public.");
 

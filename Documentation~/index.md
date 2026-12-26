@@ -625,7 +625,7 @@ point to. A new one is created each time the declaration runs, so each loop iter
 ```csharp
 public event Action<Item> ItemAdded;
 
-ItemAdded(item);   // safe with zero, one or many subscribers
+ItemAdded?.Invoke(item);   // zero, one or many subscribers
 ```
 
 Cross-behaviour method groups are supported: the entry stores the target behaviour and invokes the
@@ -763,8 +763,8 @@ Supported:
   `SetProgramVariable` resolve against the receiver;
 - typed `GetComponent<T>()` using the hidden type marker.
 
-A call is synchronous because the code is inlined. `SendCustomEvent` remains the asynchronous option
-when the target must run on its own schedule.
+A call is synchronous because the code is inlined. `SendCustomEvent` is synchronous too: it runs the event of that name
+before the next statement. Use `SendCustomEventDelayedSeconds` or `SendCustomEventDelayedFrames` to run one later.
 
 `GetComponentInChildren` / `GetComponentInParent` are not supported for behaviour types because Udon
 cannot search by behaviour type; pass the `GameObject` and call `GetComponent` on it.
@@ -842,8 +842,9 @@ not write serialization callbacks unless you want to observe or adjust values.
 
 Rules:
 
-- synced fields must be exported public variables; `List<T>`, auto properties and
-  `[BetterUdonNoExport]` fields cannot be synced;
+- synced fields can be public, private or hidden; `List<T>`, auto properties, tuples and nullable values cannot be synced;
+- a synced `string`, `VRCUrl` or array without a starting value starts empty, because VRChat does not send a behaviour while
+  one of its synced variables is null. Do not assign null to them either;
 - the field type must be syncable (`UdonNetworkTypes.CanSync`);
 - synced fields are stored with their precise Udon type, not `SystemObject`;
 - interpolation is requested per field with `BetterUdonSyncMode.Linear` or `Smooth`.
@@ -862,7 +863,8 @@ with the same validation UdonSharp applies.
 | `NoVariableSync` | network events only |
 
 Sync mode belongs to the **GameObject**, not the behaviour. Udon's `SyncMethod` setter applies to every
-`UdonBehaviour` on the object, so several behaviours on one object share one mode.
+`UdonBehaviour` on the object, so several behaviours on one object share one mode. A behaviour without synced variables
+follows the others. When one needs `Manual` and another `Continuous`, the editor logs a warning: put them on two objects.
 
 ### 13.3 Network events and callables
 
@@ -877,13 +879,15 @@ public void Send() => SendCustomNetworkEvent(NetworkEventTarget.All, nameof(Appl
 ```
 
 The compiler validates public, non-static, void, at most eight parameters, no `ref`/`out`/`params`/
-defaults, and no overloads. Parameter symbols are named `<Method>_<parameter>__param` and the client
+defaults, no overloads, and a rate from 1 to 100 events per second (5 if you leave it out). Enums of your own are sent as
+numbers. When the name is known while compiling, as with `nameof`, the number and types of the arguments are checked too:
+VRChat does not convert them, so an `int` for a `float` parameter needs a cast. Parameter symbols are named `<Method>_<parameter>__param` and the client
 metadata uses the same names.
 
 ### 13.4 Change callbacks
 
 `[BetterUdonSynced(OnChange = nameof(Handler))]` runs a parameterless method or property setter after
-synced values arrive:
+another value of that variable arrives:
 
 ```csharp
 [BetterUdonSynced(OnChange = nameof(OnHealthChanged))] public int health;
@@ -894,8 +898,15 @@ private void OnHealthChanged()
 }
 ```
 
-The callback runs on `OnDeserialization`, after struct mirrors are unpacked and before the user's
-`OnDeserialization` body.
+The callbacks run on `OnDeserialization`, when all variables have their new values and struct mirrors are unpacked, and
+before the user's `OnDeserialization` body. `_onVarChange_<name>` notes which variables changed.
+
+- They do not run for the player who changes the variable, and not when the same value arrives again. Someone who joins
+  late gets a callback for each variable that differs from its starting value.
+- While a property setter runs, the variable still has its old value. The setter stores the new one; if it does not, the
+  new value is stored after it.
+- Structs and arrays are compared by their contents. Variables with interpolation are not compared: their callback runs
+  each time values arrive.
 
 ### 13.5 Structs and struct arrays
 
@@ -949,8 +960,8 @@ private inspector reference such as
 works exactly like a public field. `[HideInInspector]`, `[BetterUdonNoExport]`, auto-property backings
 and `List<T>` fields are not exported.
 
-`Tools > BetterUdon > Run Diagnostics` compiles every behaviour and writes the assembly, diagnostics,
-entry points and heap values to `Library/BetterUdonReport.txt`.
+`Tools > BetterUdon > Run Diagnostics` compiles every behaviour and writes the assembly, errors,
+entry points and initial heap values to `Library/BetterUdonReport.txt`.
 
 ---
 
@@ -960,9 +971,8 @@ Every extern signature is checked against the installed SDK's node definitions. 
 is also serialized and deserialized once with Udon's serializer before it is stored. That turns the
 serializer's silent symbol-table loss into a compile error.
 
-BetterUdon is developed against an executable specification: language, struct, networking,
-cross-behaviour, recursion, collection, iterator, delegate and pattern suites run inside the editor
-against the real VM.
+`dotnet run --project Tests~` runs the regression tests without Unity: each case runs as ordinary C# and as a compiled
+program, and both have to log the same. `Tests~/README.md` explains what that does not prove.
 
 ---
 
@@ -990,6 +1000,8 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `unsafe`, threads or native code | Not exposed by Udon. `lock` runs its body, because nothing else runs at the same time |
 | No struct in a variable of an interface type | An interface can only hold classes and behaviours, which know their type at runtime |
 | Changing a list during `foreach` over it is not detected | A check would slow down every loop |
+| Calling a null delegate or event does nothing, where C# throws | The call loops over the handlers, and there are none |
+| Finalizers never run | Udon does not tell when an object is no longer used |
 | Casts between behaviours are not checked | A wrong cast gives a behaviour of the wrong type; use `is` or `as` |
 | No `record struct` | Requires C# 10; the project compiles as C# 9 |
 | No list patterns | Require C# 11; the project compiles as C# 9 |
@@ -1029,8 +1041,7 @@ Additional authoring notes:
   expression and run before the first event that the behaviour receives, so not while its GameObject is inactive;
 - auto property and collection backings are not Unity-serializable;
 - Unity object references are not baked into program assets; Udon fills them from public variables;
-- a custom event raised from `Start` is dropped until `Start` completes;
-- `SendCustomEvent` dispatch is asynchronous.
+- `SendCustomEvent` runs the event at once, also from `Start`.
 
 ---
 

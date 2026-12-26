@@ -107,7 +107,7 @@ namespace BetterUdon.Editor
             TryRun(false);
         }
 
-        [MenuItem("Tools/BetterUdon/Setup Test Scene")]
+        /// <summary>For the test project of BetterUdon itself: it changes and saves the open scene.</summary>
         public static void SetupTestScene()
         {
             TryRun(true);
@@ -145,59 +145,64 @@ namespace BetterUdon.Editor
             Debug.Log("[BetterUdon] Diagnostics written to " + ReportPath);
         }
 
-        private static IEnumerable<string> EnumerateBehaviourSources()
-        {
-            string testFolder = Path.Combine(Application.dataPath, "BetterUdonTests");
-            if (!Directory.Exists(testFolder))
-                return Enumerable.Empty<string>();
-
-            return Directory.EnumerateFiles(testFolder, "*.cs", SearchOption.AllDirectories);
-        }
-
         private static void RunCompileChecks(StringBuilder report)
         {
-            foreach (string path in EnumerateBehaviourSources())
+            foreach (Type type in TypeCache.GetTypesDerivedFrom<BetterUdonBehaviour>().OrderBy(t => t.FullName, StringComparer.Ordinal))
             {
+                if (type.IsAbstract || type.ContainsGenericParameters)
+                    continue;
+
                 report.AppendLine();
                 report.AppendLine("=======================================================");
-                report.AppendLine("SOURCE: " + path);
+                report.AppendLine("BEHAVIOUR: " + type.FullName);
 
-                List<BetterUdonCompileResult> results = BetterUdonCompiler.CompileFile(path);
+                string path = BetterUdonProgramAsset.GetSourcePath(BetterUdonEditorUtility.FindScriptForType(type));
 
-                foreach (BetterUdonCompileResult result in results)
+                if (path == null)
                 {
-                    report.AppendLine("  RESULT: " + result.ClassName + " success=" + result.Success);
-
-                    foreach (CompileDiagnostic diagnostic in result.Diagnostics)
-                        report.AppendLine("    DIAG " + diagnostic);
-
-                    if (result.Assembly != null)
-                        report.AppendLine(result.Assembly);
-
-                    report.AppendLine("  Entry points: " + string.Join(", ", result.EntryPoints));
-                    report.AppendLine("  Heap initial values: " + result.HeapInitialValues.Count);
-
-                    List<BetterUdonCompileResult> second = BetterUdonCompiler.CompileFile(path);
-                    report.AppendLine("  SECOND COMPILE: " + (second.Count > 0 ? second[0].Success.ToString() : "none")
-                        + (second.Count > 0 && second[0].Diagnostics.Count > 0 ? " -> " + second[0].Diagnostics[0] : ""));
-
-                    BetterUdonProgramAsset asset = ScriptableObject.CreateInstance<BetterUdonProgramAsset>();
-                    string relativePath = "Assets" + path.Substring(Application.dataPath.Length).Replace('\\', '/');
-                    asset.SetSource(AssetDatabase.LoadAssetAtPath<MonoScript>(relativePath), result.ClassName);
-                    asset.RefreshProgram();
-                    report.AppendLine("  ASSEMBLER ERROR: " + (asset.AssemblyError ?? "<none>"));
-
-                    IUdonProgram program = asset.GetProgram();
-                    if (program != null)
-                    {
-                        report.AppendLine("  Byte code length: " + (program.ByteCode?.Length ?? 0));
-                        report.AppendLine("  Exported symbols: " + string.Join(", ", program.SymbolTable.GetExportedSymbols()));
-                        report.AppendLine("  Entry points (assembled): " + string.Join(", ", program.EntryPoints.GetExportedSymbols()));
-                    }
-
-                    UnityEngine.Object.DestroyImmediate(asset);
+                    report.AppendLine("  No script file with the name of this class was found.");
+                    continue;
                 }
+
+                report.AppendLine("  Source: " + path);
+                BetterUdonProgramAsset asset = BetterUdonEditorUtility.GetProgramAsset(type, false);
+                UdonOptimizationFlags flags = asset != null ? asset.OptimizationFlags : UdonOptimizationFlags.Recommended;
+                List<BetterUdonCompileResult> results = BetterUdonCompiler.CompileFile(path, flags);
+                BetterUdonCompileResult result = results.FirstOrDefault(r => r.ClassName == type.Name) ?? results.FirstOrDefault();
+
+                if (result != null)
+                    ReportResult(report, result);
             }
+        }
+
+        private static void ReportResult(StringBuilder report, BetterUdonCompileResult result)
+        {
+            report.AppendLine("  Compiled: " + result.Success);
+
+            foreach (CompileDiagnostic diagnostic in result.Diagnostics)
+                report.AppendLine("    ERROR " + diagnostic);
+
+            if (result.Assembly == null)
+                return;
+
+            try
+            {
+                IUdonProgram program = BetterUdonAssembler.Assemble(result.Assembly, result.HeapSize);
+                report.AppendLine("  Byte code length: " + (program.ByteCode?.Length ?? 0));
+                report.AppendLine("  Exported symbols: " + string.Join(", ", program.SymbolTable.GetExportedSymbols()));
+            }
+            catch (Exception e)
+            {
+                report.AppendLine("  ASSEMBLER ERROR: " + e.Message);
+            }
+
+            report.AppendLine("  Entry points: " + string.Join(", ", result.EntryPoints));
+            report.AppendLine("  Initial heap values:");
+
+            foreach (KeyValuePair<string, object> value in result.HeapInitialValues)
+                report.AppendLine($"    {value.Key} = {value.Value ?? "null"}");
+
+            report.AppendLine(result.Assembly);
         }
 
         #endregion
