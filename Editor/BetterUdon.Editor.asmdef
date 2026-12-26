@@ -26,7 +26,8 @@
         "VRCSDK3.dll",
         "VRCSDKBase.dll",
         "VRCSDKBase-Editor.dll",
-        "System.Collections.Immutable.dll"
+        "System.Collections.Immutable.dll",
+        "0Harmony.dll"
     ],
     "autoReferenced": true,
     "defineConstraints": [],

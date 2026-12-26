@@ -47,6 +47,8 @@
 - A struct method that calls another method of the struct keeps its changes.
 - `a?.b.Method()` calls the method on `b` instead of `a`.
 - `other.Method` as a delegate targets `other` when it has the same type as this behaviour.
+- In editor play mode, Unity events run only in the Udon program and no longer also on the C# component, so
+  `Start` and `Update` run once, as in a built world (#5).
 - Delegate calls reach targets that are assigned further down in the program. They used to be skipped silently.
 - A delegate can call another one with the same signature, or itself. Lambdas work inside generic methods.
 - Locals keep their value when a method starts another event of its behaviour, for example with
