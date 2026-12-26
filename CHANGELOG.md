@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+
+- Compiled programs run fewer instructions for the same work: 38% fewer over the benchmarks in `Tests~/Benchmarks`, and
+  31% fewer calls of Unity and .NET functions. The biggest differences are in recursive methods, structs, dictionaries,
+  and removing items from lists and queues.
+- `Contains`, `IndexOf`, `Remove` and dictionary lookups with numbers, text, characters or your own enums search with one
+  call of `Array.IndexOf` where the SDK has it.
+- `list.IndexOf(float.NaN)` finds `NaN` when that function is used, like in C#.
+
 ### Fixed
 
 - Assigning a part of a Unity struct, such as `point.x = 5f`, could change every later `default(Vector3)` and the

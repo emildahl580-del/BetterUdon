@@ -161,25 +161,8 @@ namespace BetterUdon.Editor
             Slot grown = NewSlot(arrayType, "listGrown");
             CreateArray(grown, arrayType, newCapacity);
 
-            // Copy the live elements across.
-            Slot count = ListCount(list);
-            Slot index = NewSlot(_intType, "i");
-            Copy(IntConstant(0), index);
-
-            string loopLabel = NewLabel("copyLoop");
-            string loopEnd = NewLabel("copyEnd");
-            _asm.MarkLabel(loopLabel);
-
-            Slot inRange = EmitBinaryOperator(index, count, _intType, "op_LessThan", _boolType, null);
-            _asm.JumpIfFalse(inRange, loopEnd);
-
-            ArrayElementLValue source = new ArrayElementLValue(this, items, index, arrayType, elementType);
-            ArrayElementLValue target = new ArrayElementLValue(this, grown, index, arrayType, elementType);
-            target.Set(source.Get(true));
-
-            Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, null), index);
-            _asm.Jump(loopLabel);
-            _asm.MarkLabel(loopEnd);
+            // The old array is not used anymore, so structs move without a copy.
+            CopyReferences(items, IntConstant(0), grown, IntConstant(0), ListCount(list));
 
             SetListItems(list, grown);
             _asm.MarkLabel(noGrowLabel);
@@ -201,23 +184,7 @@ namespace BetterUdon.Editor
             Slot grown = NewSlot(arrayType, "listResized");
             CreateArray(grown, arrayType, capacity);
 
-            Slot index = NewSlot(_intType, "i");
-            Copy(IntConstant(0), index);
-            Slot items = ListItems(list);
-            string loopLabel = NewLabel("resizeCopy");
-            string endLabel = NewLabel("resizeEnd");
-            _asm.MarkLabel(loopLabel);
-            Slot inRange = EmitBinaryOperator(index, count, _intType, "op_LessThan", _boolType, null);
-            _asm.JumpIfFalse(inRange, endLabel);
-
-            ArrayElementLValue source = new ArrayElementLValue(this, items, index, arrayType, elementType);
-            ArrayElementLValue target = new ArrayElementLValue(this, grown, index, arrayType, elementType);
-            target.Set(source.Get(true));
-
-            Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, null), index);
-            _asm.Jump(loopLabel);
-            _asm.MarkLabel(endLabel);
-
+            CopyReferences(ListItems(list), IntConstant(0), grown, IntConstant(0), count);
             SetListItems(list, grown);
         }
 
@@ -255,25 +222,7 @@ namespace BetterUdon.Editor
             Slot array = NewSlot(arrayType, "toArray");
             CreateArray(array, arrayType, count);
 
-            Slot items = ListItems(list);
-            Slot index = NewSlot(_intType, "i");
-            Copy(IntConstant(0), index);
-
-            string loopLabel = NewLabel("toArrayLoop");
-            string loopEnd = NewLabel("toArrayEnd");
-            _asm.MarkLabel(loopLabel);
-
-            Slot inRange = EmitBinaryOperator(index, count, _intType, "op_LessThan", _boolType, node);
-            _asm.JumpIfFalse(inRange, loopEnd);
-
-            ArrayElementLValue source = new ArrayElementLValue(this, items, index, arrayType, elementType);
-            ArrayElementLValue target = new ArrayElementLValue(this, array, index, arrayType, elementType);
-            target.Set(source.Get(true));
-
-            Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, node), index);
-            _asm.Jump(loopLabel);
-            _asm.MarkLabel(loopEnd);
-
+            CopyItems(ListItems(list), array, count, elementType, node);
             return array;
         }
 
@@ -325,6 +274,9 @@ namespace BetterUdon.Editor
         /// </summary>
         private Slot EmitListIndexOf(Slot list, ITypeSymbol elementType, Slot value, SyntaxNode node)
         {
+            if (HasNativeSearch(elementType))
+                return EmitNativeSearch(ListItems(list), ListCount(list), elementType, value);
+
             Slot result = NewSlot(_intType, "indexOf");
             Copy(IntConstant(-1), result);
 
@@ -384,7 +336,7 @@ namespace BetterUdon.Editor
                     Slot count = ListCount(list);
                     Slot required = EmitBinaryOperator(count, IntConstant(1), _intType, "op_Addition", _intType, invocation);
                     EmitEnsureCapacity(list, elementType, required);
-                    ListElementSet(list, elementType, count, arguments[0]);
+                    Move(arguments[0], value => ListElementSet(list, elementType, count, value));
                     SetListCount(list, required);
                     return true;
                 }
@@ -397,22 +349,9 @@ namespace BetterUdon.Editor
                     EmitCheckIndex(index, count, "Index must be within the bounds of the List.", invocation);
                     EmitEnsureCapacity(list, elementType, required);
 
-                    Slot shift = NewSlot(_intType, "i");
-                    Copy(count, shift);
-
-                    string loopLabel = NewLabel("shiftLoop");
-                    string loopEnd = NewLabel("shiftEnd");
-                    _asm.MarkLabel(loopLabel);
-
-                    Slot shifting = EmitBinaryOperator(shift, index, _intType, "op_GreaterThan", _boolType, invocation);
-                    _asm.JumpIfFalse(shifting, loopEnd);
-
-                    Slot previous = EmitBinaryOperator(shift, IntConstant(1), _intType, "op_Subtraction", _intType, invocation);
-                    ListElementSet(list, elementType, shift, ListElementGet(list, elementType, previous));
-                    Copy(previous, shift);
-                    _asm.Jump(loopLabel);
-                    _asm.MarkLabel(loopEnd);
-
+                    Slot items = ListItems(list);
+                    CopyReferences(items, index, items, Calculate(index, "op_Addition", IntConstant(1), invocation),
+                        Calculate(count, "op_Subtraction", index, invocation));
                     ListElementSet(list, elementType, index, arguments[1]);
                     SetListCount(list, required);
                     return true;

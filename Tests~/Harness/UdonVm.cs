@@ -22,6 +22,12 @@ namespace BetterUdon.Tests
         private readonly Stack<int> _stack = new Stack<int>();
         private int _steps, _depth;
 
+        /// <summary>Instructions and extern calls by all programs since the counts were last cleared.</summary>
+        public static long Instructions, ExternCalls;
+
+        /// <summary>How often each instruction ran. Only kept while it is not null.</summary>
+        public static Dictionary<(UdonProgram, int), long> Profile;
+
         public UdonVm(UdonProgram program, IReadOnlyDictionary<string, object> initialValues, UdonBehaviour owner)
         {
             _program = program;
@@ -100,6 +106,10 @@ namespace BetterUdon.Tests
                 if (++_steps > StepLimit)
                     throw new UdonException("the program does not stop");
 
+                Instructions++;
+                if (Profile != null)
+                    Profile[(_program, next)] = Profile.GetValueOrDefault((_program, next)) + 1;
+
                 UdonProgram.Instruction instruction = _program.Code[next++];
 
                 switch (instruction.Op)
@@ -140,6 +150,7 @@ namespace BetterUdon.Tests
                         break;
 
                     case "EXTERN":
+                        ExternCalls++;
                         Call(instruction.Extern);
                         break;
                 }

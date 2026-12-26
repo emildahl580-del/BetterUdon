@@ -26,6 +26,7 @@
     <Compile Include="HostTests/**/*.cs" />
     <!-- Cases are compiled by the tests themselves, twice: by Roslyn and by BetterUdon. -->
     <None Include="Cases/**/*.cs" />
+    <None Include="Benchmarks/**/*.cs" />
   </ItemGroup>
   <ItemGroup>
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">

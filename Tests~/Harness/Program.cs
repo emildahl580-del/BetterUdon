@@ -31,19 +31,24 @@ namespace BetterUdon.Tests
         {
             if (args.Contains("--help") || args.Contains("-h"))
             {
-                Console.WriteLine("dotnet run --project Tests~ [-- [--list] [--asm] [text in the test name]...]");
+                Console.WriteLine("dotnet run --project Tests~ [-- [--list] [--asm] [--no-native] [text in the test name]...]");
+                Console.WriteLine("dotnet run --project Tests~ -- --benchmark [--profile] [text in the benchmark name]...");
                 return 0;
             }
 
             // The compiler knows the assemblies that are loaded, like in Unity, and this loads those of the .NET types.
             RuntimeHelpers.RunClassConstructor(typeof(ExternRegistry).TypeHandle);
 
+            BehaviourCodeGenerator.UseNativeFunctions = !args.Contains("--no-native");
             string root = typeof(Program).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a => a.Key == "TestRoot").Value;
             string[] filters = args.Where(a => !a.StartsWith("--")).ToArray();
             Stopwatch clock = Stopwatch.StartNew();
 
             try
             {
+                if (args.Contains("--benchmark"))
+                    return Benchmarks.Run(root, filters, args.Contains("--profile"));
+
                 using (Cases = new CaseLibrary(Path.Combine(root, "Cases")))
                 {
                     List<Test> tests = FindTests()
@@ -208,7 +213,7 @@ namespace BetterUdon.Tests
                 (f.Value.Count == CaseLibrary.Levels.Length ? "" : "optimization " + string.Join(", ", f.Value) + ":\n") + f.Key));
         }
 
-        private static List<string> Execute(World world, Type type, string eventName)
+        internal static List<string> Execute(World world, Type type, string eventName)
         {
             VRC.Udon.UdonBehaviour behaviour = world.Create(type);
             bool native = behaviour.Backend is NativeBackend;

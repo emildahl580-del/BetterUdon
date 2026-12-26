@@ -149,14 +149,9 @@ namespace BetterUdon.Editor
 
             Sequence target = new Sequence { Items = ListItems(list), Count = count, ElementType = elementType };
 
-            // Makes room from the end, so that no item is overwritten before it has moved.
             Slot tail = Calculate(count, "op_Subtraction", position, node);
-
-            EmitCountedLoop(tail, node, index =>
-            {
-                Slot from = Calculate(Calculate(count, "op_Subtraction", IntConstant(1), node), "op_Subtraction", index, node);
-                ItemAt(target, Calculate(from, "op_Addition", added.Count, node)).Set(ItemAt(target, from).Get(false));
-            });
+            EmitWhen(IsLess(IntConstant(0), tail, node), () =>
+                CopyReferences(target.Items, position, target.Items, Calculate(position, "op_Addition", added.Count, node), tail));
 
             EmitCopyItems(added, IntConstant(0), target, position, added.Count, node);
             SetListCount(list, required);
@@ -165,6 +160,14 @@ namespace BetterUdon.Editor
         /// <summary>Copies upwards, which also works for moving items of one array towards its start.</summary>
         private void EmitCopyItems(Sequence source, Slot sourceIndex, Sequence target, Slot targetIndex, Slot count, SyntaxNode node)
         {
+            if (!UdonTypeSystem.IsUserStruct(source.ElementType))
+            {
+                // Nothing to copy is not an error, whatever the other values are.
+                EmitWhen(IsLess(IntConstant(0), count, node), () =>
+                    CopyReferences(source.Items, sourceIndex, target.Items, targetIndex, count));
+                return;
+            }
+
             EmitCountedLoop(count, node, index =>
                 ItemAt(target, Calculate(targetIndex, "op_Addition", index, node))
                     .Set(ItemAt(source, Calculate(sourceIndex, "op_Addition", index, node)).Get(true)));
@@ -359,6 +362,13 @@ namespace BetterUdon.Editor
                 case "LastIndexOf" when argumentCount == 1:
                 {
                     Slot wanted = ConvertTo(arguments[first], elementType);
+
+                    if (method.Name == "IndexOf" && HasNativeSearch(elementType))
+                    {
+                        result = EmitNativeSearch(sequence.Items, sequence.Count, elementType, wanted);
+                        return true;
+                    }
+
                     result = EmitSearch(sequence, method.Name == "LastIndexOf",
                         item => EmitValueEquality(item, wanted, elementType, node), node);
                     return true;

@@ -11,7 +11,7 @@ namespace BetterUdon.Editor
     /// heap slots are read and written by an Udon extern. It never removes field, constant, parameter,
     /// exported or synced slots, and it never shares two slots that are live at the same time.
     /// </summary>
-    internal static class UdonAssemblyOptimizer
+    internal static partial class UdonAssemblyOptimizer
     {
         private sealed class Operation
         {
@@ -121,10 +121,15 @@ namespace BetterUdon.Editor
             {
                 PropagateReadOnlyCopies(assembly);
                 RemoveDeadCopies(assembly);
+                ShortenDataFlow(assembly);
             }
 
             if ((flags & UdonOptimizationFlags.Peephole) != 0)
+            {
+                ShortenBranches(assembly);
+                RemoveUnreachableCode(lines);
                 RemoveTrivialInstructions(lines);
+            }
 
             if ((flags & (UdonOptimizationFlags.DeadCode | UdonOptimizationFlags.CopyPropagation)) != 0)
                 RemoveUnusedSlots(assembly);
