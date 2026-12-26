@@ -175,39 +175,31 @@ namespace BetterUdon.Editor
             return null;
         }
 
+        private static readonly HashSet<int> _reportedSyncConflicts = new HashSet<int>();
+
         /// <summary>
         /// Selects the synchronisation mode the program needs. A program with synced variables uses
         /// manual sync, so values are sent by <c>RequestSerialization()</c>; interpolation can only be
-        /// done by continuous sync. Programs without synced variables keep whatever mode the
-        /// behaviour already has, because <c>SendCustomNetworkEvent</c> also needs a sync mode.
+        /// done by continuous sync. Setting the mode changes every synced behaviour on the GameObject.
         /// </summary>
         private static void ApplySyncMode(UdonBehaviour udonBehaviour, BetterUdonProgramAsset programAsset)
         {
-            VRC.SDKBase.Networking.SyncType desired;
+            List<(SyncNeed, VRC.SDKBase.Networking.SyncType)> others = udonBehaviour.GetComponents<UdonBehaviour>()
+                .Where(other => other != null && other != udonBehaviour)
+                .Select(other => (other.programSource is BetterUdonProgramAsset asset ? GetSyncNeed(asset) : SyncNeed.Any, other.SyncMethod))
+                .ToList();
 
-            switch (programAsset.SyncModeOverride)
+            VRC.SDKBase.Networking.SyncType desired =
+                BetterUdonSyncModes.Choose(GetSyncNeed(programAsset), udonBehaviour.SyncMethod, others, out bool conflict);
+
+            if (conflict)
             {
-                case 1: // None
-                    desired = VRC.SDKBase.Networking.SyncType.None;
-                    break;
+                if (_reportedSyncConflicts.Add(udonBehaviour.gameObject.GetInstanceID()))
+                    Debug.LogWarning($"[BetterUdon] '{udonBehaviour.gameObject.name}' has behaviours that need manual sync and others that need " +
+                                     "continuous sync. VRChat has one mode per GameObject: put them on different objects.", udonBehaviour.gameObject);
 
-                case 2: // NoVariableSync: network events need a mode, nothing is synced
-                case 3: // Continuous
-                    desired = VRC.SDKBase.Networking.SyncType.Continuous;
-                    break;
-
-                case 4: // Manual
-                    desired = VRC.SDKBase.Networking.SyncType.Manual;
-                    break;
-
-                default: // Any: derive from the synced fields
-                    if (!programAsset.HasSyncedVariables)
-                        return;
-
-                    desired = programAsset.SyncNeedsContinuous
-                        ? VRC.SDKBase.Networking.SyncType.Continuous
-                        : VRC.SDKBase.Networking.SyncType.Manual;
-                    break;
+                // Changing it would only take the mode away from the other one.
+                return;
             }
 
             if (udonBehaviour.SyncMethod == desired)
@@ -216,6 +208,9 @@ namespace BetterUdon.Editor
             udonBehaviour.SyncMethod = desired;
             EditorUtility.SetDirty(udonBehaviour);
         }
+
+        private static SyncNeed GetSyncNeed(BetterUdonProgramAsset asset) =>
+            BetterUdonSyncModes.GetNeed(asset.SyncModeOverride, asset.HasSyncedVariables, asset.SyncNeedsContinuous);
 
         private static readonly Dictionary<string, FieldInfo[]> _fieldCache = new Dictionary<string, FieldInfo[]>();
 

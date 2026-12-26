@@ -870,6 +870,9 @@ namespace BetterUdon.Editor
 
                     int parameterCount = arguments.Count - 2;
 
+                    if (!ValidateNetworkEvent(invocation))
+                        return null;
+
                     if (parameterCount > 8)
                     {
                         AddError("SendCustomNetworkEvent supports at most 8 parameters.", invocation);
@@ -903,7 +906,7 @@ namespace BetterUdon.Editor
                     Extern("VRCSDKBaseNetworking.__get_LocalPlayer__VRCSDKBaseVRCPlayerApi", "Networking.LocalPlayer");
 
                     Slot target = NewSlot(_model.Compilation.GetTypeByMetadataName("UnityEngine.GameObject"), "ownerTarget");
-                    _asm.Push(_thisSlot);
+                    _asm.Push(receiver);
                     _asm.Push(target);
                     Extern("UnityEngineComponent.__get_gameObject__UnityEngineGameObject", "gameObject");
 

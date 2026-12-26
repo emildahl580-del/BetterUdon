@@ -78,6 +78,8 @@ namespace VRC.Udon.EditorBindings
             new[] { "Start" }, new[] { "Update" }, new[] { "LateUpdate" }, new[] { "FixedUpdate" },
             new[] { "OnEnable" }, new[] { "OnDisable" }, new[] { "Interact" },
             new[] { "OnPlayerJoined", "player" }, new[] { "OnPlayerLeft", "player" },
+            new[] { "OnOwnershipRequest", "requester", "newOwner" }, new[] { "OnOwnershipTransferred", "player" },
+            new[] { "OnMasterTransferred", "newMaster" },
             new[] { "OnPreSerialization" }, new[] { "OnPostSerialization", "result" },
             new[] { "OnDeserialization", "result" },
         };

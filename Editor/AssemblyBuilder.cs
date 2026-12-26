@@ -27,7 +27,7 @@ namespace BetterUdon.Editor
         /// <summary>True for a compiler constant.</summary>
         public bool IsConstant;
 
-        /// <summary>True for a user field. Fields can change through the public variable table.</summary>
+        /// <summary>True for a variable that something outside the running code can change, such as a user field.</summary>
         public bool IsField;
 
         /// <summary>True for an event argument supplied by Udon.</summary>
