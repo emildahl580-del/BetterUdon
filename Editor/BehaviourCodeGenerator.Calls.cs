@@ -918,12 +918,20 @@ namespace BetterUdon.Editor
 
             // Dictionary<K,V> is lowered to [ keys, values, count ].
             if (TryGetDictionaryTypes(type, out ITypeSymbol dictionaryKeyType, out ITypeSymbol dictionaryValueType))
-                return CreateDictionary(dictionaryKeyType, dictionaryValueType,
+            {
+                Slot dictionary = CreateDictionary(dictionaryKeyType, dictionaryValueType,
                     arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+                ApplyDictionaryInitializer(dictionary, dictionaryKeyType, dictionaryValueType, initializer);
+                return dictionary;
+            }
 
             // List<T> is lowered to a two element object[] by the compiler.
             if (TryGetListElementType(type, out ITypeSymbol listElementType))
-                return CreateList(listElementType, arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+            {
+                Slot list = CreateList(listElementType, arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+                ApplySequenceInitializer(list, listElementType, initializer, false);
+                return list;
+            }
 
             // Queue<T> and Stack<T> share the same [items, count] representation.
             if (TryGetQueueElementType(type, out ITypeSymbol queueElementType))
@@ -933,7 +941,11 @@ namespace BetterUdon.Editor
                 return CreateList(stackElementType, arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
 
             if (TryGetHashSetElementType(type, out ITypeSymbol hashSetElementType))
-                return CreateList(hashSetElementType, arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+            {
+                Slot set = CreateList(hashSetElementType, arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+                ApplySequenceInitializer(set, hashSetElementType, initializer, true);
+                return set;
+            }
 
             if (UdonTypeSystem.IsUserStruct(type))
             {
@@ -984,6 +996,76 @@ namespace BetterUdon.Editor
             Extern(UdonExternSignatures.Method(constructor), $"constructor for '{type?.Name}'");
 
             return result;
+        }
+
+        /// <summary>Lowers <c>new List&lt;T&gt; { a, b }</c> and <c>new HashSet&lt;T&gt; { a, b }</c>.</summary>
+        private void ApplySequenceInitializer(Slot collection, ITypeSymbol elementType,
+            InitializerExpressionSyntax initializer, bool unique)
+        {
+            if (initializer == null)
+                return;
+
+            foreach (ExpressionSyntax expression in initializer.Expressions)
+            {
+                if (expression is AssignmentExpressionSyntax || expression is InitializerExpressionSyntax)
+                {
+                    AddError("Only element values are supported in this collection initializer.", expression);
+                    continue;
+                }
+
+                Slot value = ConvertTo(EmitCollectionArgument(expression, elementType), elementType);
+
+                if (!unique)
+                {
+                    EmitSequencePush(collection, elementType, value, expression);
+                    continue;
+                }
+
+                string endLabel = NewLabel("setInitEnd");
+                Slot index = EmitListIndexOf(collection, elementType, value, expression);
+                Slot missing = EmitBinaryOperator(index, IntConstant(0), _intType, "op_LessThan", _boolType, expression);
+                _asm.JumpIfFalse(missing, endLabel);
+                EmitSequencePush(collection, elementType, value, expression);
+                _asm.MarkLabel(endLabel);
+            }
+        }
+
+        /// <summary>Lowers <c>{ { key, value } }</c> and <c>{ [key] = value }</c>.</summary>
+        private void ApplyDictionaryInitializer(Slot dictionary, ITypeSymbol keyType, ITypeSymbol valueType,
+            InitializerExpressionSyntax initializer)
+        {
+            if (initializer == null)
+                return;
+
+            foreach (ExpressionSyntax expression in initializer.Expressions)
+            {
+                ExpressionSyntax keySyntax = null;
+                ExpressionSyntax valueSyntax = null;
+
+                if (expression is InitializerExpressionSyntax pair && pair.Expressions.Count == 2)
+                {
+                    keySyntax = pair.Expressions[0];
+                    valueSyntax = pair.Expressions[1];
+                }
+                else if (expression is AssignmentExpressionSyntax assignment &&
+                         assignment.Left is ImplicitElementAccessSyntax access &&
+                         access.ArgumentList.Arguments.Count == 1 &&
+                         !(assignment.Right is InitializerExpressionSyntax))
+                {
+                    keySyntax = access.ArgumentList.Arguments[0].Expression;
+                    valueSyntax = assignment.Right;
+                }
+
+                if (keySyntax == null)
+                {
+                    AddError("Unsupported dictionary initializer entry.", expression);
+                    continue;
+                }
+
+                Slot key = ConvertTo(EmitCollectionArgument(keySyntax, keyType), keyType);
+                Slot value = ConvertTo(EmitCollectionArgument(valueSyntax, valueType), valueType);
+                EmitDictionarySet(dictionary, keyType, valueType, key, value, expression);
+            }
         }
 
         private void ApplyInitializer(Slot target, ITypeSymbol type, InitializerExpressionSyntax initializer)
