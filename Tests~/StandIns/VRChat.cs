@@ -26,15 +26,22 @@ namespace VRC.Udon.Common
     public struct SerializationResult { public bool success; public int byteCount; }
 }
 
+namespace VRC.Udon.Common.Enums
+{
+    public enum EventTiming { Update, LateUpdate }
+}
+
 namespace VRC.Udon.Common.Interfaces
 {
+    using VRC.Udon.Common.Enums;
+
     public enum NetworkEventTarget { All, Owner }
 
     public interface IUdonEventReceiver
     {
         void SendCustomEvent(string eventName);
-        void SendCustomEventDelayedSeconds(string eventName, float delaySeconds);
-        void SendCustomEventDelayedFrames(string eventName, int delayFrames);
+        void SendCustomEventDelayedSeconds(string eventName, float delaySeconds, EventTiming eventTiming = EventTiming.Update);
+        void SendCustomEventDelayedFrames(string eventName, int delayFrames, EventTiming eventTiming = EventTiming.Update);
         object GetProgramVariable(string symbolName);
         void SetProgramVariable(string symbolName, object value);
         void RequestSerialization();
@@ -48,6 +55,7 @@ namespace VRC.Udon.Common.Interfaces
 
 namespace VRC.Udon
 {
+    using VRC.Udon.Common.Enums;
     using VRC.Udon.Common.Interfaces;
 
     /// <summary>What a stand-in <see cref="UdonBehaviour"/> runs: a Udon program, or the plain C# object.</summary>
@@ -84,9 +92,9 @@ namespace VRC.Udon
         }
 
         // There are no frames and no network here, so these calls are recorded and not carried out.
-        public void SendCustomEventDelayedSeconds(string eventName, float delaySeconds) =>
+        public void SendCustomEventDelayedSeconds(string eventName, float delaySeconds, EventTiming eventTiming = EventTiming.Update) =>
             Debug.Log("[Delayed] " + eventName + " in " + delaySeconds + " s");
-        public void SendCustomEventDelayedFrames(string eventName, int delayFrames) =>
+        public void SendCustomEventDelayedFrames(string eventName, int delayFrames, EventTiming eventTiming = EventTiming.Update) =>
             Debug.Log("[Delayed] " + eventName + " in " + delayFrames + " frames");
         public void RequestSerialization() => Debug.Log("[RequestSerialization]");
 

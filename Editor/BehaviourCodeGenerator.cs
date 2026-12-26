@@ -119,9 +119,7 @@ namespace BetterUdon.Editor
             ReadSyncModeOverride();
             ValidateSyncModeOverride();
 
-            List<IMethodSymbol> methods = _behaviourType.GetMembers().OfType<IMethodSymbol>()
-                .Where(m => !m.IsStatic && m.MethodKind == MethodKind.Ordinary && !m.IsImplicitlyDeclared)
-                .ToList();
+            List<IMethodSymbol> methods = GetEntryPointCandidates();
 
             // Recursive methods are compiled as blocks before anything can jump to them.
             PrepareRecursiveMethods(methods);
@@ -235,6 +233,36 @@ namespace BetterUdon.Editor
             }
 
             return _asm.BuildAssembly();
+        }
+
+        /// <summary>
+        /// The methods of the behaviour and its base behaviours. Unity calls the most derived version of an
+        /// event whatever its accessibility, so a method hides the ones it overrides or repeats.
+        /// </summary>
+        private List<IMethodSymbol> GetEntryPointCandidates()
+        {
+            List<IMethodSymbol> methods = new List<IMethodSymbol>();
+            HashSet<string> seen = new HashSet<string>();
+
+            for (INamedTypeSymbol current = _behaviourType;
+                 current != null && current.ToDisplayString() != BetterUdonBaseTypeName;
+                 current = current.BaseType)
+            {
+                foreach (IMethodSymbol method in current.GetMembers().OfType<IMethodSymbol>())
+                {
+                    if (method.IsStatic || method.MethodKind != MethodKind.Ordinary || method.IsImplicitlyDeclared ||
+                        method.IsAbstract || method.DeclaringSyntaxReferences.Length == 0)
+                        continue;
+
+                    bool isEvent = UdonRegistry.Instance.TryGetEvent(method.Name, out _);
+                    string parameters = string.Join(",", method.Parameters.Select(p => p.Type.ToDisplayString()));
+
+                    if (seen.Add(isEvent ? method.Name : $"{method.Name}`{method.Arity}({parameters})"))
+                        methods.Add(method);
+                }
+            }
+
+            return methods;
         }
 
         private void RegisterStructLayouts(ITypeSymbol type)
