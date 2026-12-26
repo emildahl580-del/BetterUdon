@@ -50,7 +50,7 @@ namespace BetterUdon.Tests
         }).ToArray();
 
         /// <summary>Members that the stand-ins have but Udon does not, for tests of the resulting error.</summary>
-        private static readonly HashSet<string> _notExposed = new HashSet<string> { "UnityEngineMesh.__GetVertices" };
+        private static readonly HashSet<string> _notExposed = new HashSet<string> { "UnityEngineMesh.__GetVertices", "UnityEngineGameObject.__ctor" };
 
         private static readonly Dictionary<string, Extern> _externs = new Dictionary<string, Extern>();
         private static readonly Dictionary<string, Type> _types = new Dictionary<string, Type>();
@@ -130,7 +130,7 @@ namespace BetterUdon.Tests
             foreach (ConstructorInfo constructor in type.GetConstructors())
             {
                 ParameterInfo[] parameters = constructor.GetParameters();
-                if (type.IsAbstract || type == typeof(string) || parameters.Any(p => !IsUsable(p.ParameterType)))
+                if (type.IsAbstract || type == typeof(string) || _notExposed.Contains(typeName + ".__ctor") || parameters.Any(p => !IsUsable(p.ParameterType)))
                     continue;
 
                 string names = parameters.Length == 0 ? "__" : ParameterNames(parameters);

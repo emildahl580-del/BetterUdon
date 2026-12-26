@@ -139,7 +139,6 @@ public class SeqLoops : BetterUdonBehaviour
         Stack<Vector3> stack = new Stack<Vector3>();
         stack.Push(new Vector3(1, 2, 3)); stack.Push(new Vector3(4, 5, 6));
         foreach (Vector3 x in stack) Debug.Log(x.x);
-        foreach (string name in new[] { "one", "two" }) new GameObject(name).transform.SetParent(transform);
         foreach (Transform child in transform) Debug.Log(child.name);
         Debug.Log(transform.Cast<Transform>().Count(child => child.childCount == 0));
     }
