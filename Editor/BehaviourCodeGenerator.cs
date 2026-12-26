@@ -1166,6 +1166,13 @@ namespace BetterUdon.Editor
             AddError(advice ?? $"{context}: Udon does not expose the extern '{signature}'.");
         }
 
+        /// <summary>Names the code that made the compiler fail, unless there is an error that explains it.</summary>
+        public void ReportCrash(System.Exception exception)
+        {
+            if (_diagnostics.Count == 0)
+                AddError("Compiler crashed: " + exception);
+        }
+
         private void AddError(string message, SyntaxNode node = null)
         {
             node = node ?? _currentNode;

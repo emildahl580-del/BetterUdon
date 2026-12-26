@@ -1118,7 +1118,8 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `WaitForFixedUpdate` or `WaitForEndOfFrame` | VRChat has no delayed event at those moments |
 | A `Stack<T>` or dictionary cannot be stored as `IEnumerable<T>` | Udon cannot tell at runtime which collection a variable holds |
 | An `object` that holds a struct, tuple or collection prints as `System.Object[]` | The array does not contain its C# type |
-| `==` on two `object` variables that hold numbers compares the numbers | C# compares whether they are the same box, so equal numbers are usually not `==` there. `Equals` works as in C# |
+| `==` on two `object` variables that hold numbers can give another result than in C# | It compares whether both are the same box, and Udon makes boxes at other moments. Use `Equals`, which compares the numbers |
+| A behaviour prints as an `UdonBehaviour` | Udon has one component type for all behaviours. Print `name` or `GetType().Name` |
 | No record `GetHashCode`, own `PrintMembers` or own copy constructor | Not implemented; reported as a compile error |
 | `int[,]` cannot be synced, inspected or passed to .NET methods | It is an `object[]` that only the program understands |
 | An index past the end of a row in `int[,]` is not detected | Only the array that holds all elements checks its bounds |
