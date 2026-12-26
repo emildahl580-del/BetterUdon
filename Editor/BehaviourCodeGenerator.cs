@@ -270,7 +270,7 @@ namespace BetterUdon.Editor
         /// The methods of the behaviour and its base behaviours. Unity calls the most derived version of an
         /// event whatever its accessibility, so a method hides the ones it overrides or repeats.
         /// </summary>
-        private static List<IMethodSymbol> GetEntryPointCandidates(INamedTypeSymbol behaviourType)
+        private List<IMethodSymbol> GetEntryPointCandidates(INamedTypeSymbol behaviourType)
         {
             List<IMethodSymbol> methods = new List<IMethodSymbol>();
             HashSet<string> seen = new HashSet<string>();
@@ -290,7 +290,8 @@ namespace BetterUdon.Editor
 
                     if (seen.Add(isEvent ? method.Name : $"{method.Name}`{method.Arity}({parameters})"))
                         methods.Add(method);
-                    else if (method.Name == "OnDeserialization" && methods.Any(m => m.Name == method.Name && m.Parameters.Length != method.Parameters.Length))
+                    else if (method.Name == "OnDeserialization" && SymbolEqualityComparer.Default.Equals(behaviourType, _behaviourType) &&
+                             methods.Any(m => m.Name == method.Name && m.Parameters.Length != method.Parameters.Length))
                         AddError("OnDeserialization can be written with or without the result, but not both.", method.DeclaringSyntaxReferences[0].GetSyntax());
                 }
             }

@@ -44,9 +44,6 @@
 - `OnDeserialization()` without a parameter compiles, as in UdonSharp.
 - Static synced variables, and arrays in structs of a synced array, are errors now. They compiled and did not sync.
 - Sync settings are saved in instances of prefabs.
-
-### Fixed
-
 - Network events that VRChat refuses while the world runs are errors now: to a method that does not exist, is private,
   static or returns a value, to a built-in event such as `Interact`, to a behaviour with sync mode `None`, with null for a
   number, and with a value that cannot be sent. Before, VRChat only wrote a line to its log. The checks now also cover
@@ -65,9 +62,6 @@
 - `[NetworkCallable]` on a static or abstract method is an error instead of being ignored.
 - A third argument for `SendCustomEventDelayedSeconds` and `SendCustomEventDelayedFrames` of an `UdonBehaviour` was ignored.
 - `SendCustomEvent` as a delegate is an error with advice. It compiled to a program that stopped.
-
-### Fixed
-
 - `SendCustomEvent`, `SendCustomEventDelayedSeconds` and `SendCustomEventDelayedFrames` with a name that Udon cannot call
   compiled and then silently did nothing. A method that is missing, not public, static or generic, or that has parameters
   or a return value, is now an error. `SendCustomEvent(nameof(Interact))` and other built-in events now run.
@@ -75,9 +69,6 @@
   type, are now errors. A number of another type is converted, such as an `int` for a `float` variable.
 - A method with `yield` that loops over itself used the parameters of the inner call inside that loop.
 - Local functions with `yield` that loop over themselves, or that use `yield` inside `try`, can use the variables around them.
-
-### Fixed
-
 - Coroutines that a trigger, `FixedUpdate` or anything else before `Update` started no longer wait forever.
 - `OnChange` with the name of a coroutine is an error now. It compiled, but the coroutine never ran.
 

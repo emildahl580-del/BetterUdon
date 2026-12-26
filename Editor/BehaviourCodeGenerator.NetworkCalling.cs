@@ -349,7 +349,7 @@ namespace BetterUdon.Editor
         /// Checks an event for a behaviour on this client whose name is known. Udon ignores an event that the program
         /// does not have, without a message.
         /// </summary>
-        private bool ResolveEventName(InvocationExpressionSyntax invocation, List<Slot> arguments)
+        private bool ResolveEventName(InvocationExpressionSyntax invocation, Slot[] arguments)
         {
             ArgumentSyntax argument = invocation.ArgumentList.Arguments[0];
             ITypeSymbol receiver = GetEventReceiver(invocation);
@@ -399,7 +399,7 @@ namespace BetterUdon.Editor
         /// Checks <c>GetProgramVariable</c> and <c>SetProgramVariable</c> with a known name. Udon returns null for a
         /// variable that does not exist, and stores a value of another type, which stops the other behaviour later.
         /// </summary>
-        private bool ResolveVariableName(InvocationExpressionSyntax invocation, List<Slot> arguments)
+        private bool ResolveVariableName(InvocationExpressionSyntax invocation, Slot[] arguments)
         {
             SeparatedSyntaxList<ArgumentSyntax> syntax = invocation.ArgumentList.Arguments;
             ITypeSymbol receiver = GetEventReceiver(invocation);
