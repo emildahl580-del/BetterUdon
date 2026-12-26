@@ -98,6 +98,7 @@ namespace BetterUdon.Editor
                         IParameterSymbol parameter = method.OriginalDefinition.Parameters[i];
                         Slot slot = DeclareLocal(parameter, Substitute(method.Parameters[i].Type), parameter.Name);
                         Copy(ConvertTo(parameterSlots[i], slot.Type), slot);
+                        BoxIfCaptured(parameter);
                     }
 
                     ILocalSymbol elementSymbol = GetDeclaredSymbol(forEachStatement) as ILocalSymbol;
@@ -125,6 +126,7 @@ namespace BetterUdon.Editor
 
                     _asm.MarkLabel(context.ValueLabel);
                     Copy(context.Current, element);
+                    BoxIfCaptured(elementSymbol);
 
                     _loops.Push(new LoopContext { BreakLabel = context.EndLabel, ContinueLabel = loopLabel });
                     EmitStatement(forEachStatement.Statement);
@@ -145,9 +147,10 @@ namespace BetterUdon.Editor
         private bool TryEmitIteratorArguments(IMethodSymbol method, InvocationExpressionSyntax invocation, out Slot[] arguments)
         {
             arguments = new Slot[method.Parameters.Length];
+            int lastSideEffect = LastSideEffect(invocation.ArgumentList);
 
             for (int i = 0; i < invocation.ArgumentList.Arguments.Count && i < arguments.Length; i++)
-                arguments[i] = EmitExpression(invocation.ArgumentList.Arguments[i].Expression);
+                arguments[i] = Hold(EmitExpression(invocation.ArgumentList.Arguments[i].Expression), i < lastSideEffect);
 
             for (int i = 0; i < arguments.Length; i++)
             {

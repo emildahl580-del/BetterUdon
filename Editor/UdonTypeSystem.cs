@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 
 namespace BetterUdon.Editor
@@ -84,6 +85,10 @@ namespace BetterUdon.Editor
         {
             if (type is INamedTypeSymbol named && named.IsValueType && type.TypeKind == TypeKind.Struct)
             {
+                // A tuple is a struct without a declaration and is stored the same way.
+                if (named.IsTupleType)
+                    return true;
+
                 if (named.SpecialType != SpecialType.None)
                     return false;
 
@@ -94,6 +99,19 @@ namespace BetterUdon.Editor
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// <c>T?</c> for a value type. Stored in an object slot that holds null or the boxed value.
+        /// </summary>
+        public static bool IsNullable(ITypeSymbol type, out ITypeSymbol underlying)
+        {
+            underlying = type is INamedTypeSymbol named &&
+                         named.OriginalDefinition.SpecialType == SpecialType.System_Nullable_T
+                ? named.TypeArguments[0]
+                : null;
+
+            return underlying != null;
         }
 
         /// <summary>
@@ -167,7 +185,7 @@ namespace BetterUdon.Editor
         /// </summary>
         public static string GetUdonTypeName(ITypeSymbol type)
         {
-            if (type == null)
+            if (type == null || IsNullable(type, out _))
                 return "SystemObject";
 
             if (type is IArrayTypeSymbol arrayType)
@@ -207,7 +225,8 @@ namespace BetterUdon.Editor
                 {
                     // Generics are not exposed by Udon, with the exception of the generic collection types
                     // that the runtime special cases. Best effort only.
-                    string genericName = Sanitize(named.ConstructedFrom.ToDisplayString());
+                    // Udon names them without the arity: List<int> is SystemCollectionsGenericListSystemInt32.
+                    string genericName = Sanitize(Regex.Replace(GetMetadataFullName(named), "`[0-9]+", string.Empty));
                     foreach (ITypeSymbol typeArgument in named.TypeArguments)
                         genericName += GetUdonTypeName(typeArgument);
 
@@ -230,7 +249,7 @@ namespace BetterUdon.Editor
         /// </summary>
         public static string GetStorageTypeName(ITypeSymbol type)
         {
-            if (type == null)
+            if (type == null || IsNullable(type, out _))
                 return "SystemObject";
 
             if (type.TypeKind == TypeKind.Struct || type.TypeKind == TypeKind.Enum)
@@ -426,7 +445,12 @@ namespace BetterUdon.Editor
         {
             Symbol = symbol;
 
-            foreach (IFieldSymbol field in symbol.GetMembers().OfType<IFieldSymbol>())
+            // The member list of a tuple holds each element twice, by position and by name.
+            IEnumerable<IFieldSymbol> fields = symbol.IsTupleType
+                ? symbol.TupleElements
+                : symbol.GetMembers().OfType<IFieldSymbol>();
+
+            foreach (IFieldSymbol field in fields)
             {
                 if (field.IsStatic || field.IsConst)
                     continue;
@@ -440,6 +464,10 @@ namespace BetterUdon.Editor
         {
             if (_indices.TryGetValue(field, out int index))
                 return index;
+
+            // Element names may differ between two views of the same tuple, positions do not.
+            if (Symbol.IsTupleType)
+                return Fields.FindIndex(candidate => PositionalName(candidate) == PositionalName(field));
 
             // Auto property backing fields are sometimes surfaced through the associated symbol.
             if (field.AssociatedSymbol is IPropertySymbol property)
@@ -461,6 +489,9 @@ namespace BetterUdon.Editor
 
             return -1;
         }
+
+        private static string PositionalName(IFieldSymbol element) =>
+            (element.CorrespondingTupleField ?? element).Name;
 
         public override string ToString() => Symbol.Name + " (" + Fields.Count + " fields)";
     }

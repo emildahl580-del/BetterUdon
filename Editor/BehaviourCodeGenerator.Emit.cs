@@ -241,12 +241,6 @@ namespace BetterUdon.Editor
 
         private Slot FindLocal(ISymbol symbol)
         {
-            foreach (Dictionary<ISymbol, Slot> captured in _capturedSlotMaps)
-            {
-                if (captured.TryGetValue(symbol, out Slot capturedSlot))
-                    return capturedSlot;
-            }
-
             for (int i = _scopes.Count - 1; i >= 0; i--)
             {
                 if (_scopes[i].TryGetValue(symbol, out Slot slot))
@@ -402,6 +396,9 @@ namespace BetterUdon.Editor
             if (type == null)
                 return null;
 
+            if (UdonTypeSystem.IsNullable(type, out _))
+                return null;
+
             if (UdonTypeSystem.IsUserStruct(type))
             {
                 StructLayout layout = GetStructLayout(type);
@@ -419,7 +416,7 @@ namespace BetterUdon.Editor
             {
                 // User enums are stored as their underlying integer; extern enums keep their real value.
                 if (UdonTypeSystem.IsUserEnum(type))
-                    return 0;
+                    return ConvertConstant(0, NumericStorageType(type).SpecialType);
 
                 Type enumType = UdonTypeSystem.ToSystemType(type);
                 return enumType != null ? Enum.ToObject(enumType, 0) : 0;
@@ -508,6 +505,7 @@ namespace BetterUdon.Editor
                         definition.ArgumentTypes[i] = method.Parameters[i].Type;
 
                     _scopes[_scopes.Count - 1][method.Parameters[i]] = parameterSlot;
+                    BoxIfCaptured(method.Parameters[i]);
                 }
 
                 EmitMethodBody(method, returnContext);
@@ -571,6 +569,13 @@ namespace BetterUdon.Editor
             {
                 body = constructorDeclaration.Body;
                 expressionBody = constructorDeclaration.ExpressionBody?.Expression;
+                EmitConstructorInitializer(constructorDeclaration);
+            }
+            else if (node is OperatorDeclarationSyntax || node is ConversionOperatorDeclarationSyntax)
+            {
+                BaseMethodDeclarationSyntax operatorDeclaration = (BaseMethodDeclarationSyntax)node;
+                body = operatorDeclaration.Body;
+                expressionBody = operatorDeclaration.ExpressionBody?.Expression;
             }
             else if (node is LocalFunctionStatementSyntax localFunction)
             {
@@ -582,9 +587,10 @@ namespace BetterUdon.Editor
                 body = accessorDeclaration.Body;
                 expressionBody = accessorDeclaration.ExpressionBody?.Expression;
             }
-            else if (node is PropertyDeclarationSyntax propertyDeclaration)
+            else if (node is ArrowExpressionClauseSyntax arrowClause)
             {
-                expressionBody = propertyDeclaration.ExpressionBody?.Expression;
+                // The getter of an expression bodied property.
+                expressionBody = arrowClause.Expression;
             }
             else if (node is ParenthesizedLambdaExpressionSyntax parenthesizedLambda)
             {
@@ -732,19 +738,44 @@ namespace BetterUdon.Editor
                 // reset to their default value every time the declaration is executed.
                 EmitDefaultValue(slot, type);
 
-                if (declarator.Initializer != null &&
-                    TryEmitDelegateLocalInitializer(slot, type, declarator.Initializer.Value, declarator))
-                    continue;
-
                 if (declarator.Initializer != null)
-                {
-                    Slot value = EmitExpression(declarator.Initializer.Value);
+                    EmitVariableInitializer(localSymbol, slot, declarator.Initializer.Value, declarator);
 
-                    // An error path can produce no value; the diagnostic has already been reported.
-                    if (value != null)
-                        Copy(ConvertTo(value, type), slot);
-                }
+                BoxIfCaptured(localSymbol);
             }
+        }
+
+        private void EmitVariableInitializer(ILocalSymbol local, Slot slot, ExpressionSyntax initializer, SyntaxNode node)
+        {
+            // A lambda that refers to the variable it initialises needs the box before it is created.
+            if (IsCaptured(local) && initializer.DescendantNodesAndSelf().OfType<AnonymousFunctionExpressionSyntax>().Any())
+            {
+                BoxIfCaptured(local);
+                LValue target = LocalLValue(FindLocal(local));
+
+                if (!TryEmitDelegateAssignment(target, initializer, node))
+                    SetIfPresent(target, EmitInitializerValue(initializer, slot.Type));
+
+                return;
+            }
+
+            if (!TryEmitDelegateLocalInitializer(slot, slot.Type, initializer, node))
+                SetIfPresent(new SlotLValue(this, slot), EmitInitializerValue(initializer, slot.Type));
+        }
+
+        /// <summary>An error path can produce no value; the diagnostic has already been reported.</summary>
+        private static void SetIfPresent(LValue target, Slot value)
+        {
+            if (value != null)
+                target.Set(value);
+        }
+
+        /// <summary><c>int[] a = { 1, 2 }</c> has no expression of its own, only the declared type.</summary>
+        private Slot EmitInitializerValue(ExpressionSyntax initializer, ITypeSymbol type)
+        {
+            return initializer is InitializerExpressionSyntax arrayInitializer && type is IArrayTypeSymbol
+                ? EmitArrayInitializer(arrayInitializer, type, initializer)
+                : EmitExpression(initializer);
         }
 
         private void EmitIf(IfStatementSyntax ifStatement)
@@ -828,7 +859,9 @@ namespace BetterUdon.Editor
                         EmitDefaultValue(slot, type);
 
                         if (declarator.Initializer != null)
-                            Copy(ConvertTo(EmitExpression(declarator.Initializer.Value), type), slot);
+                            EmitVariableInitializer(localSymbol, slot, declarator.Initializer.Value, declarator);
+
+                        BoxIfCaptured(localSymbol);
                     }
                 }
 
@@ -888,7 +921,8 @@ namespace BetterUdon.Editor
                 return;
             }
 
-            Slot collection = EmitExpression(forEachStatement.Expression);
+            // The loop keeps iterating the original array when its body reassigns the variable.
+            Slot collection = Hold(EmitExpression(forEachStatement.Expression));
             ILocalSymbol elementSymbol = GetDeclaredSymbol(forEachStatement) as ILocalSymbol;
 
             using (PushScope())
@@ -910,6 +944,7 @@ namespace BetterUdon.Editor
 
                 ArrayElementLValue elementAccess = new ArrayElementLValue(this, collection, index, collectionType, arrayType.ElementType);
                 Copy(elementAccess.Get(true), element);
+                BoxIfCaptured(elementSymbol);
 
                 _loops.Push(new LoopContext { BreakLabel = endLabel, ContinueLabel = incrementLabel });
                 EmitStatement(forEachStatement.Statement);
@@ -930,7 +965,7 @@ namespace BetterUdon.Editor
         /// </summary>
         private void EmitForEachList(ForEachStatementSyntax forEachStatement, ITypeSymbol elementType)
         {
-            Slot list = EmitExpression(forEachStatement.Expression);
+            Slot list = Hold(EmitExpression(forEachStatement.Expression));
             ILocalSymbol elementSymbol = GetDeclaredSymbol(forEachStatement) as ILocalSymbol;
 
             if (elementSymbol == null)
@@ -953,6 +988,7 @@ namespace BetterUdon.Editor
                 _asm.JumpIfFalse(inRange, endLabel);
 
                 Copy(ListElementGet(list, elementType, index), element);
+                BoxIfCaptured(elementSymbol);
 
                 _loops.Push(new LoopContext { BreakLabel = endLabel, ContinueLabel = incrementLabel });
                 EmitStatement(forEachStatement.Statement);
@@ -980,89 +1016,6 @@ namespace BetterUdon.Editor
             }
 
             _asm.Jump(context.EndLabel);
-        }
-
-        /// <summary>
-        /// Emits the equality test for a single switch label, including its <c>when</c> guard.
-        /// </summary>
-        private void EmitCaseTest(Slot subject, ITypeSymbol switchType, ExpressionSyntax value, WhenClauseSyntax whenClause, string sectionLabel)
-        {
-            ITypeSymbol constantType = GetType(value) ?? switchType;
-            Slot comparison = EmitBinaryOperator(subject, EmitExpression(value), constantType, "op_Equality", _boolType, value);
-            string nextLabel = NewLabel("caseNext");
-
-            _asm.JumpIfFalse(comparison, nextLabel);
-
-            if (whenClause != null)
-            {
-                Slot guard = EmitCondition(whenClause.Condition);
-                _asm.JumpIfFalse(guard, nextLabel);
-            }
-
-            _asm.Jump(sectionLabel);
-            _asm.MarkLabel(nextLabel);
-        }
-
-        private void EmitSwitch(SwitchStatementSyntax switchStatement)
-        {
-            ITypeSymbol switchType = GetType(switchStatement.Expression);
-            Slot subject = EmitExpression(switchStatement.Expression);
-            string endLabel = NewLabel("switchEnd");
-
-            List<(List<SwitchLabelSyntax> labels, int order)> sections = new List<(List<SwitchLabelSyntax>, int)>();
-            string defaultLabel = null;
-            List<(string label, SwitchSectionSyntax section)> entries = new List<(string, SwitchSectionSyntax)>();
-
-            foreach (SwitchSectionSyntax section in switchStatement.Sections)
-            {
-                string sectionLabel = NewLabel("case");
-
-                foreach (SwitchLabelSyntax label in section.Labels)
-                {
-                    if (label is DefaultSwitchLabelSyntax)
-                    {
-                        defaultLabel = sectionLabel;
-                        continue;
-                    }
-
-                    if (label is CaseSwitchLabelSyntax caseLabel)
-                    {
-                        EmitCaseTest(subject, switchType, caseLabel.Value, null, sectionLabel);
-                    }
-                    else if (label is CasePatternSwitchLabelSyntax patternLabel &&
-                             patternLabel.Pattern is ConstantPatternSyntax constantPattern)
-                    {
-                        // case 1 when condition:
-                        EmitCaseTest(subject, switchType, constantPattern.Expression, patternLabel.WhenClause, sectionLabel);
-                    }
-                    else
-                    {
-                        AddError("Only constant case labels are supported.", label);
-                    }
-                }
-
-                entries.Add((sectionLabel, section));
-            }
-
-            if (defaultLabel != null)
-                _asm.Jump(defaultLabel);
-            else
-                _asm.Jump(endLabel);
-
-            _loops.Push(new LoopContext { BreakLabel = endLabel, ContinueLabel = _loops.Count > 0 ? _loops.Peek().ContinueLabel : endLabel });
-
-            foreach ((string label, SwitchSectionSyntax section) in entries)
-            {
-                _asm.MarkLabel(label);
-                using (PushScope())
-                {
-                    foreach (StatementSyntax statement in section.Statements)
-                        EmitStatement(statement);
-                }
-            }
-
-            _loops.Pop();
-            _asm.MarkLabel(endLabel);
         }
 
         #endregion

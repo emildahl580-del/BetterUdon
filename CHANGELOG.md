@@ -1,5 +1,61 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Tuples: literals, named elements, returns, parameters, fields, equality, collections, deconstruction and swaps.
+  Structs with a `Deconstruct` method can be deconstructed too.
+- Nullable values (`int?`, `Vector3?`, your own structs and enums) with lifted operators, `??`, `??=`,
+  `HasValue`, `Value` and `GetValueOrDefault`.
+- `case > 3`, `case 1 or 2`, `case int n when ...`, `and`/`or`/`not`, `var`, tuple and property patterns with fields,
+  in `is`, `switch` statements and switch expressions alike.
+- Array initializers without `new`: `int[] a = { 1, 2 };`, for locals and fields.
+- Lambdas as return values, and the `default` literal.
+
+### Changed
+
+- Variables captured by a lambda are shared with the method, as in C#. `Action a = () => count++;` now changes
+  `count`, and every loop iteration captures its own variable. They used to be copied.
+
+### Fixed
+
+- Casting a `float` or `double` to an integer type truncates toward zero like C#; `(int)2.7f` was 3.
+- `++` and `--` on `uint`, `byte`, `sbyte`, `short`, `ushort` and `char` use correctly typed operands.
+- Collection initializers on `List<T>`, `HashSet<T>` and `Dictionary<K,V>` add their elements instead of
+  silently producing an empty collection.
+- `Next() is Foo f` calls `Next()` once instead of twice.
+- `switch` compares in the type of its value: `case 1` no longer matches `1.5f`.
+- `text is string` is false for null.
+- Auto properties used inside their own struct without `this.` compile to the struct's field.
+- `||` evaluates its right side when the left side is false. It used to jump over it unconditionally, so
+  guards such as `if (cell < 0 || occupancy[cell] != 0) return;` ignored the second condition (#3).
+- Inside a method inlined from another behaviour, members of other objects are read from those objects:
+  `transform.GetChild(i).gameObject` is the child's GameObject, not the receiver's (#4). Reading an auto
+  property of another instance of the same class also no longer returns this behaviour's own value.
+- Expression-bodied properties (`public int X => x;`) compile, both on the behaviour itself and across
+  behaviours (#1).
+- `List<T>` arguments to Unity setters such as `Mesh.SetVertices`, `SetTriangles` and `SetUVs` are passed to
+  the matching array overload. Methods without one, such as `Mesh.GetVertices(List<Vector3>)`, report a clear
+  error (#6).
+- Operands, arguments, receivers and indices are evaluated left to right and keep their value when a later
+  operand changes the variable, as in `i + Next()`, `values[i] = Next()` and `Foo(i, i++)`.
+- The value of an assignment is the assigned value; a property's getter no longer runs for `P = value`.
+- `foreach` over an array or `List<T>` keeps its collection when the body reassigns the variable.
+- Narrowing casts and `++`/`--` wrap like C# where they used to stop the program with an overflow, and casts
+  involving `char`, `decimal` and enums with another underlying type produce a value of the right type.
+- Compound assignment on types narrower than `int` computes as `int`.
+- Fields such as `public float speed = 5` start with a value of the declared type.
+- Operators and conversions declared on structs run; they had no effect before. Implicit extern conversions
+  (`Vector3` to `Vector2`, `if (someObject)`) are applied.
+- Struct constructors honour `: this(...)`, named arguments, default values and `params`, and initializers can
+  set auto properties. A struct field initializer that cannot be evaluated while compiling is now an error
+  instead of a wrong value.
+- `new Vector3 { x = 1 }` applies its initializer.
+- Interpolated strings apply alignment and format (`{value:F2}`) and unescape `{{` and `}}`.
+- `a?.b` is reset when `a` is null, and `other?.Method(...)` always targets `other`.
+- `out` and `ref` arguments of Unity and .NET calls are written back to array elements and properties.
+
 ## 2.3.0
 
 ### Added

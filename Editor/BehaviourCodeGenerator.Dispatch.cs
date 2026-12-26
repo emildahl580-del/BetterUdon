@@ -351,6 +351,9 @@ namespace BetterUdon.Editor
             ITypeSymbol sourceType = GetType(valueExpression);
             Slot value = EmitExpression(valueExpression);
 
+            if (!asExpression && UdonTypeSystem.IsNullable(sourceType, out _))
+                return EmitTypeTest(value, sourceType, targetType, node);
+
             if (targetType == null)
             {
                 AddError($"Unable to resolve the type of '{valueExpression}'.", node);
@@ -403,8 +406,10 @@ namespace BetterUdon.Editor
                 }
 
                 bool same = IsAssignableTo(sourceType, targetType);
-                if (same)
-                    Copy(asExpression ? ConvertTo(value, targetType) : ConstantSlot(_boolType, true), result);
+                if (same && asExpression)
+                    Copy(ConvertTo(value, targetType), result);
+                else if (same)
+                    Copy(EmitPatternTypeTest(value, sourceType, targetType, node), result);
 
                 return result;
             }

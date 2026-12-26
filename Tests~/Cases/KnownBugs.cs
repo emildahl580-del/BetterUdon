@@ -6,7 +6,6 @@ using BetterUdon.Testing;
 using UnityEngine;
 
 // #1
-[KnownBug("#1", "does not expose the extern 'ArrowPropertyOnThis.__get_Doubled")]
 public class ArrowPropertyOnThis : BetterUdonBehaviour
 {
     private int value = 4;
@@ -20,7 +19,6 @@ public class ArrowPropertyOwner : BetterUdonBehaviour
     public int Doubled => value * 2;
 }
 
-[KnownBug("#1", "has no body to inline")]
 public class ArrowPropertyOnOther : BetterUdonBehaviour
 {
     [SerializeField] private ArrowPropertyOwner owner;
@@ -28,7 +26,6 @@ public class ArrowPropertyOnOther : BetterUdonBehaviour
 }
 
 // #3
-[KnownBug("#3", "value(s) on the stack")]
 public class LogicalOr : BetterUdonBehaviour
 {
     public bool no, yes = true;
@@ -59,7 +56,6 @@ public class LogicalOr : BetterUdonBehaviour
     public void TestMixedWithAnd() => Debug.Log((no || yes) && (five > 9 || five < 6));
 }
 
-[KnownBug("#3", "JUMP_INDIRECT")]
 public class LogicalOrInRecursion : BetterUdonBehaviour
 {
     [RecursiveMethod]
@@ -74,7 +70,6 @@ public class LogicalOrInRecursion : BetterUdonBehaviour
 
 public struct GridTile { public int x, z, id; }
 
-[KnownBug("#3", "value(s) on the stack")]
 public class OccupancyGrid : BetterUdonBehaviour
 {
     public void TestTilesNeverShareACell()
@@ -125,10 +120,8 @@ public class ChildOwner : BetterUdonBehaviour
 public class InlinedCallWithOtherReceiver : BetterUdonBehaviour
 {
     [SerializeField] private ChildOwner target;
-    [KnownBug("#4", "Udon: [Destroy] Host.target | [Destroy] Host.target | [Destroy] Host.target")]
     public void TestDestroyChildren() => target.ClearChildren();
 
-    [KnownBug("#4", "Udon: 1")]
     public void TestFieldOfAnotherInstance()
     {
         target.next.value = 2;
@@ -137,7 +130,6 @@ public class InlinedCallWithOtherReceiver : BetterUdonBehaviour
 }
 
 // #6
-[KnownBug("#6", "SystemCollectionsGenericList<T>")]
 public class ListPassedToUnity : BetterUdonBehaviour
 {
     public void TestSetVertices()
@@ -180,13 +172,10 @@ public class CastToInt : BetterUdonBehaviour
     public float positive = 2.7f, negative = -1.5f;
     public double half = 3.5;
 
-    [KnownBug("casts from float to int round", "Udon: 3 -2")]
     public void TestFloat() => Debug.Log((int)positive + " " + (int)negative);
-    [KnownBug("casts from float to int round", "Udon: 4 4")]
     public void TestDouble() => Debug.Log((int)half + " " + (long)half);
 }
 
-[KnownBug("integer casts throw instead of wrapping", "OverflowException")]
 public class CastWraps : BetterUdonBehaviour
 {
     public int big = 300;
@@ -199,21 +188,18 @@ public class EvaluationOrder : BetterUdonBehaviour
     private int Next() { i++; return i; }
     private int Join(int a, int b) { return a * 100 + b; }
 
-    [KnownBug("operands are read too late", "Udon: 12")]
     public void TestBinary()
     {
         i = 5;
         Debug.Log(i + Next());
     }
 
-    [KnownBug("operands are read too late", "Udon: 202")]
     public void TestArguments()
     {
         int n = 1;
         Debug.Log(Join(n, ++n));
     }
 
-    [KnownBug("operands are read too late", "Udon: 0 2")]
     public void TestIndex()
     {
         int[] values = new int[4];
@@ -222,7 +208,6 @@ public class EvaluationOrder : BetterUdonBehaviour
         Debug.Log(values[0] + " " + values[2]);
     }
 
-    [KnownBug("operands are read too late", "Udon: 12")]
     public void TestCompound()
     {
         i = 5;
@@ -231,7 +216,6 @@ public class EvaluationOrder : BetterUdonBehaviour
     }
 }
 
-[KnownBug("collection initialisers are ignored", "Udon: 0")]
 public class CollectionInitialisers : BetterUdonBehaviour
 {
     public void TestList()
@@ -253,7 +237,6 @@ public class CollectionInitialisers : BetterUdonBehaviour
     }
 }
 
-[KnownBug("++ and -- on other number types add an int", "is Int32 but the variable is")]
 public class IncrementOtherTypes : BetterUdonBehaviour
 {
     private uint unsigned;
@@ -265,7 +248,6 @@ public class IncrementOtherTypes : BetterUdonBehaviour
     public void TestShort() { signed--; Debug.Log(signed); }
 }
 
-[KnownBug("++ on a char uses an operator that Udon does not have", "SystemChar.__op_Addition")]
 public class IncrementChar : BetterUdonBehaviour
 {
     public char letter = 'a';
@@ -273,7 +255,6 @@ public class IncrementChar : BetterUdonBehaviour
 }
 
 // Unity logs a warning for this and the field keeps its default value.
-[KnownBug("a field initialiser is not converted to the type of the field", "initial value of 'speed' is Int32")]
 public class IntLiteralInFloatField : BetterUdonBehaviour
 {
     public float speed = 3;
@@ -288,7 +269,6 @@ public struct Money
     public static Money operator -(Money a) => new Money(-a.amount);
 }
 
-[KnownBug("operators declared on a user struct get the wrong operands", "NullReferenceException")]
 public class StructOperators : BetterUdonBehaviour
 {
     public void TestBinary()
@@ -312,7 +292,6 @@ public class VectorScaling : BetterUdonBehaviour
     public void TestVectorTimesFloat() => Debug.Log(v * two);
 }
 
-[KnownBug("shifting anything but an int", "__op_LeftShift__SystemInt64_SystemInt64")]
 public class ShiftLong : BetterUdonBehaviour
 {
     public long one = 1;

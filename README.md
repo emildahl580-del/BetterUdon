@@ -34,8 +34,10 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
 - **Iterators**: `yield return` and `yield break`, lowered to a resumable state machine.
 - **Interfaces and inheritance**: virtual, override, abstract and interface calls for methods,
   properties and indexers, resolved against the project's closed world of behaviour types.
-- **Pattern matching**: `is` type/declaration/property patterns, switch expressions and relational
-  patterns.
+- **Pattern matching**: type, declaration, property, tuple, relational, `and`/`or`/`not` and `var`
+  patterns, in `is`, `switch` statements and switch expressions.
+- **Tuples and nullables**: named tuples, deconstruction and swaps, `int?` with lifted operators, `??`
+  and `.Value`.
 - **Cross-behaviour C#**: synchronous methods, properties, indexers and fields on another BetterUdon
   behaviour, with arguments, return values and private state behaving like normal C#.
 - **Several behaviours on one object**, including two components of the same type.
@@ -208,6 +210,7 @@ This is the practical difference, not a marketing table:
 | No cross-behaviour methods | Synchronous inlined calls with arguments and return values |
 | No multiple behaviours per object | Several behaviours, including duplicates of the same type |
 | No pattern matching | `is` patterns, property patterns, switch expressions |
+| No tuples or `int?` | Tuples, deconstruction and nullable values |
 | No `?.` / `??=` | Supported |
 | No `typeof` | Supported, including generic `typeof(T)` |
 
@@ -309,7 +312,7 @@ parameters, be called on another behaviour, or be combined with `[NetworkCallabl
 A delegate stores an invocation array of `(target, method ID, closure)` entries. `+=` and `-=` add and
 remove entries; invocation loops the entries and inlines each target synchronously. Method groups,
 capturing lambdas, multicast events and cross-behaviour targets are supported. A captured variable is
-snapshotted at delegate creation and written back after invocation, rather than being a shared alias.
+shared between the method and its lambdas, as in C#: it moves into a small heap array that both point to.
 
 ### Iterators
 
@@ -391,7 +394,10 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 - No `lock`, `unsafe`, threads or native code.
 - `record struct` needs C# 10 and list patterns need C# 11; the project compiles as C# 9, so those
   syntaxes are unavailable.
-- Captured closures snapshot values instead of sharing the original variable.
+- A delegate call reaches the targets that the compiler has already seen. Assign or subscribe above the code
+  that invokes. A delegate cannot call another delegate with the same signature.
+- `foreach (var (a, b) in ...)`, `goto case`, `throw` expressions and `is int` on an `object` are not supported.
+- Your own helper classes, plain or static, are not supported; use structs and methods on the behaviour.
 - The callable BCL/Unity surface is the set of externs exposed by the installed SDK, plus the
   collection and language intrinsics BetterUdon implements itself.
 - Generic constraint calls are limited to `IComparable<T>.CompareTo` on numeric and user-struct types.
