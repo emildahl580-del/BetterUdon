@@ -475,7 +475,7 @@ namespace BetterUdon.Editor
             // The invoked expression itself is the delegate value. For `pair.Value()` or
             // `other.Callback()` that is the whole member access, not its receiver. C# evaluates it
             // before the arguments, and a handler may change the invocation list while it runs.
-            Slot ids = Hold(forcedReceiver ?? EmitExpression(invocation.Expression));
+            Slot ids = Hold(forcedReceiver ?? EmitExpression(GetInvokedDelegate(invocation)));
 
             int lastSideEffect = LastSideEffect(invocation.ArgumentList);
             SeparatedSyntaxList<ArgumentSyntax> written = invocation.ArgumentList.Arguments;
@@ -500,6 +500,15 @@ namespace BetterUdon.Editor
             Slot result = EmitDelegateCall(signature, ids, arguments);
             WriteReferences(references, arguments);
             return result;
+        }
+
+        /// <summary>The delegate in <c>handler(1)</c> and in <c>handler.Invoke(1)</c>.</summary>
+        private ExpressionSyntax GetInvokedDelegate(InvocationExpressionSyntax invocation)
+        {
+            return invocation.Expression is MemberAccessExpressionSyntax access &&
+                   IsDelegateInvoke(GetSymbolInfo(access).Symbol as IMethodSymbol)
+                ? access.Expression
+                : invocation.Expression;
         }
 
         private DelegateDispatcher GetDelegateDispatcher(IMethodSymbol invoke)

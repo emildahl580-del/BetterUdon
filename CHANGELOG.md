@@ -78,6 +78,9 @@ Recompile afterwards with **Tools > BetterUdon > Compile All Programs**.
 - Indexers on behaviours, `List<T>.BinarySearch`, `lock`, `operator true`, `new A { [3] = 9 }` with your own indexer, and
   comparing, printing and naming the types of objects: `a.GetType() == typeof(Dog)`, `a.GetType().Name`.
 - Errors for unsupported parts of .NET and Unity name the line and what to use instead.
+- `SendCustomNetworkEvent` with five to eight parameters.
+- Programs that do not compile are reported in the Console by **Compile All Programs**, when play mode starts and in a
+  build. Before, the error was only in the inspector and the old program stayed in use without a message.
 
 ### Changed
 
@@ -93,9 +96,18 @@ Recompile afterwards with **Tools > BetterUdon > Compile All Programs**.
   long for a program of twice the size. The generated programs are the same.
 - `[RecursiveMethod]` is no longer needed for recursion. It still compiles a method once instead of at every call.
 - A struct in a variable of an interface type is a compile error.
+- The package asks for VRChat SDK - Worlds 3.8.1 or newer. It said 3.5, but does not compile with 3.8.0 and older.
+- `[BetterUdonNoExport]` works. It was ignored: the variable was still public in the Udon program. Using such a variable
+  from another behaviour, or syncing it, is a compile error now.
+- **Run Diagnostics** covers every behaviour in the project. It only looked in `Assets/BetterUdonTests`. **Setup Test
+  Scene** is gone from the menu, because it was for developing BetterUdon and saved the open scene.
 
 ### Fixed
 
+- `handler.Invoke(1)` calls the delegate or event, like `handler(1)`. Only `handler?.Invoke(1)` compiled.
+- Two behaviours with the same name in different namespaces get a program each. They shared one, so one of them ran the
+  other's code.
+- Changing a variable with several objects selected updates the Udon variables of all of them, not only the first.
 - `list.Add(value)` and other members of generic .NET types inside a generic method. They stopped the program.
 - `new T()` runs the constructor and starting values of your own class.
 - `Equals` of your own structs is used by collections, `Contains`, `IndexOf` and `object.Equals`. They compared every field.
