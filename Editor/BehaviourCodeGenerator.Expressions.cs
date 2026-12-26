@@ -177,9 +177,6 @@ namespace BetterUdon.Editor
                     return NewSlot(Substitute(GetTypeInfo(throwExpression).ConvertedType) ?? _objectType, "thrown");
 
                 case CheckedExpressionSyntax checkedExpression:
-                    if (checkedExpression.IsKind(SyntaxKind.CheckedExpression))
-                        AddError("'checked' is not supported: Udon does not detect overflow.", checkedExpression);
-
                     return EmitExpression(checkedExpression.Expression);
 
 
@@ -738,6 +735,9 @@ namespace BetterUdon.Editor
             if (IsUserDefinedMethod(operatorMethod))
                 return InlineMethod(operatorMethod, null, new List<Slot> { operand }, node);
 
+            if (operatorMethod.Name == "op_UnaryNegation" && IsWhole(operandType) && IsChecked(node))
+                return EmitCheckedOperator(ZeroFor(operandType), operand, operandType, "op_Subtraction");
+
             if (operatorMethod.Name == "op_OnesComplement")
                 return EmitComplement(operand, operandType, node);
 
@@ -774,7 +774,7 @@ namespace BetterUdon.Editor
                 if (GetSymbolInfo(node).Symbol is IMethodSymbol liftedOperator && IsUserDefinedMethod(liftedOperator))
                     newValue = EmitLiftedUserOperator(liftedOperator, new List<Slot> { oldValue }, node);
                 else
-                    newValue = ConvertTo(EmitLiftedOperator(oldValue, OneFor(promoted), promoted, liftedName, promoted, node), type, false);
+                    newValue = ConvertResult(EmitLiftedOperator(oldValue, OneFor(promoted), promoted, liftedName, promoted, node), type, node);
             }
             else if (GetSymbolInfo(node).Symbol is IMethodSymbol userOperator && IsUserDefinedMethod(userOperator))
             {
@@ -790,7 +790,7 @@ namespace BetterUdon.Editor
                     ? "op_Addition"
                     : "op_Subtraction";
 
-                newValue = ConvertTo(EmitBinaryOperator(oldValue, one, operandType, operatorName, operandType, node), type, false);
+                newValue = ConvertResult(EmitBinaryOperator(oldValue, one, operandType, operatorName, operandType, node), type, node);
             }
 
             string joinLabel = NewLabel("incJoin");
@@ -951,7 +951,7 @@ namespace BetterUdon.Editor
                 newValue = EmitBinaryOperator(current, rightValue, target.Type, opName, target.Type, assignment);
             }
 
-            return EmitStore(target, newValue, assignment);
+            return EmitStore(target, MayOverflowOnStore(assignment) ? ConvertResult(newValue, target.Type, assignment) : newValue, assignment);
         }
 
         /// <summary>

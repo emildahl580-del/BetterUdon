@@ -188,7 +188,7 @@ namespace BetterUdon.Editor
 
             return element =>
             {
-                Copy(ConvertTo(element, slot.Type, false), slot);
+                Copy(ConvertResult(element, slot.Type, node), slot);
                 BoxIfCaptured(local);
             };
         }

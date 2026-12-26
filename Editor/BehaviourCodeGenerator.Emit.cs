@@ -830,9 +830,6 @@ namespace BetterUdon.Editor
                     break;
 
                 case CheckedStatementSyntax checkedStatement:
-                    if (checkedStatement.Keyword.IsKind(SyntaxKind.CheckedKeyword))
-                        AddError("'checked' is not supported: Udon does not detect overflow.", checkedStatement);
-
                     EmitBlock(checkedStatement.Block);
                     break;
 
