@@ -133,6 +133,11 @@ Recompile afterwards with **Tools > BetterUdon > Compile All Programs**.
 - `base[i]` in an indexer of your own class is the indexer of the base class. The program did not stop.
 - A behaviour can have a private variable, auto property or overridden auto property with the same name as one in its base
   behaviour.
+- `(Item)value` copies a struct of your own out of an `object`. Changing the result changed the object too.
+- `this = value` in a struct method changes the struct when it is an array element, a part of another struct or object, or a
+  variable of another behaviour. The change was lost.
+- A struct method that changes its struct works on a copy for `readonly` fields, properties and `in` parameters, as in C#.
+  `Position.Move()` changed the property itself. A getter or indexer that changes its struct does so for variables.
 - `enemy.LastHit.damage` compiles when `LastHit` is a property of another behaviour with only a getter.
 - `[NonSerialized] public` and `public readonly` variables start with the value from the code and are not shown in the
   inspector. Any initializer works for them.

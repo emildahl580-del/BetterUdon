@@ -179,7 +179,7 @@ namespace BetterUdon.Editor
                 if (invocation.Expression is MemberAccessExpressionSyntax memberAccess)
                     instance = method.ReturnsVoid && !IsUserDefinedMethod(method)
                         ? EmitExternReceiver(memberAccess.Expression, method.ContainingType, lastSideEffect >= 0, out changedContainer)
-                        : EmitStructContainer(memberAccess.Expression, method.ContainingType);
+                        : EmitMethodReceiver(memberAccess.Expression, method);
                 else
                     instance = _thisSlot;
 

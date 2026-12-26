@@ -189,7 +189,12 @@ namespace BetterUdon.Editor
             else
                 EmitCheckCast(value, type, cast);
 
+            bool isUnboxed = UdonTypeSystem.IsUserStruct(type) && !UdonTypeSystem.IsUserStruct(value.Type);
             value = ConvertTo(value, type);
+
+            // The object keeps its own copy of the struct.
+            if (isUnboxed)
+                return CloneStruct(Rebox(value, type));
 
             // An own enum in an object is a number, and only its type tells the name.
             return UdonTypeSystem.IsUserEnum(type) && value.Type?.SpecialType == SpecialType.System_Object ? Rebox(value, type) : value;
