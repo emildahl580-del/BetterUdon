@@ -19,6 +19,6 @@
     "changelogUrl": "https://github.com/emildahl580-del/BetterUdon/blob/v3.0.0/CHANGELOG.md",
     "licensesUrl": "https://github.com/emildahl580-del/BetterUdon/blob/v3.0.0/LICENSE.md",
     "vpmDependencies": {
-        "com.vrchat.worlds": ">=3.5.0"
+        "com.vrchat.worlds": ">=3.8.1"
     }
 }

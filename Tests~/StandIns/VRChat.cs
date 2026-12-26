@@ -50,6 +50,10 @@ namespace VRC.Udon.Common.Interfaces
         void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1);
         void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2);
         void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3);
+        void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4);
+        void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5);
+        void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5, object parameter6);
+        void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5, object parameter6, object parameter7);
     }
 }
 
@@ -103,6 +107,10 @@ namespace VRC.Udon
         public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1) => Send(target, eventName, parameter0, parameter1);
         public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2) => Send(target, eventName, parameter0, parameter1, parameter2);
         public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3) => Send(target, eventName, parameter0, parameter1, parameter2, parameter3);
+        public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4) => Send(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4);
+        public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5) => Send(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4, parameter5);
+        public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5, object parameter6) => Send(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4, parameter5, parameter6);
+        public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5, object parameter6, object parameter7) => Send(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4, parameter5, parameter6, parameter7);
 
         private static void Send(NetworkEventTarget target, string eventName, params object[] parameters) =>
             Debug.Log("[NetworkEvent] " + target + " " + eventName + "(" +

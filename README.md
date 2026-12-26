@@ -109,7 +109,7 @@ public class Backpack : BetterUdonBehaviour
     {
         items.Add(item);
         counts[item.name] = counts.ContainsKey(item.name) ? counts[item.name] + 1 : 1;
-        ItemAdded(item);
+        ItemAdded?.Invoke(item);
     }
 
     public Item Best()
@@ -144,10 +144,10 @@ public class Backpack : BetterUdonBehaviour
 
 The details that matter:
 
-- `Item` is a struct, so `best`, `item` and `bag[0]` are independent values. Copying one never aliases
+- `Item` is a struct, so `best`, `item` and `items[0]` are independent values. Copying one never aliases
   another.
 - `List<Item>` and `Dictionary<string, int>` work without boxing wrappers or manual array bookkeeping.
-- `ItemAdded(item)` is a multicast event. With one subscriber, ten, or none, it behaves like C#.
+- `ItemAdded` is a multicast event. `?.Invoke` calls one subscriber, ten, or none, as in C#.
 - `Rarity` uses a switch expression and relational patterns.
 - `coins` is a synced public field. `RequestSerialization()` is the only network call in the example.
 - `Start` creates the collections. `private List<Item> items = new List<Item>();` works too, for variables that
@@ -155,7 +155,12 @@ The details that matter:
 
 ## Install
 
-BetterUdon is a Unity package. `main` is the 3.x line; use a pinned tag if you want a fixed point.
+BetterUdon needs Unity 2022.3 and the **VRChat SDK - Worlds 3.8.1 or newer**, in a world project made with the VRChat
+Creator Companion. Unity's Package Manager does not check the SDK version: with an older SDK the Console shows compile
+errors about `UdonNetworkCalling`. Update the SDK in the Creator Companion first.
+
+The git install needs [Git](https://git-scm.com/) on your computer. `main` is the 3.x line; use a pinned tag if you want
+a fixed point.
 
 1. Open **Window > Package Manager**.
 2. Press **+** → **Add package from git URL…**
@@ -173,18 +178,26 @@ BetterUdon is a Unity package. `main` is the 3.x line; use a pinned tag if you w
    https://github.com/emildahl580-del/BetterUdon.git#v3.0.0
    ```
 
-Requires **VRChat SDK – Worlds 3.5 or newer**. The package declares `com.vrchat.worlds` as a
-`vpmDependencies` entry, so VCC and Unity's package manager understand the requirement.
-
 ### Other installs
 
 - **Local clone** — `git clone https://github.com/emildahl580-del/BetterUdon.git Packages/com.betterudon`.
 - **Zip** — take `BetterUdon-3.0.0.zip` from the
-  [releases page](https://github.com/emildahl580-del/BetterUdon/releases) and extract it into `Packages/`.
+  [releases page](https://github.com/emildahl580-del/BetterUdon/releases) and extract it into `Packages/`, so that
+  `Packages/com.betterudon/package.json` exists.
 - **Copy** — copy the package folder into your project's `Packages/` directory.
 
-Package Manager keeps the checkout under `Library/PackageCache`. Use **Update** in the package's
-context menu, or change the tag in `Packages/manifest.json` to move between releases.
+Use one of these routes, not two: a folder in `Packages/` wins over a git URL.
+
+## Update
+
+1. Back up or commit your project, and read **Changed** for the new version in the [changelog](CHANGELOG.md).
+2. Replace the package. Your behaviours, their values and the programs in `Assets/BetterUdonPrograms` stay.
+   - **Git URL** — add the URL with the new tag again, or change the tag in `Packages/manifest.json`. Without a tag, press
+     **Update** in Package Manager.
+   - **Folder** — close Unity, delete `Packages/com.betterudon` and extract the new zip. For a clone, run `git pull`.
+3. Run `Tools > BetterUdon > Compile All Programs`, also when nothing looks wrong. Programs of different versions
+   cannot always work together, and a build does not recompile prefabs that are not in the scene.
+4. Look at the Console. A program that does not compile is reported there, and keeps its old version until you fix it.
 
 ## Getting started
 
@@ -199,7 +212,7 @@ that fills from green to red as the program approaches BetterUdon's own budgets 
 instruction words and generic instantiations. Those are guidance values, not hard Udon limits.
 
 `Tools > BetterUdon > Run Diagnostics` compiles every behaviour and writes the generated assembly,
-diagnostics, entry points and heap values to `Library/BetterUdonReport.txt`.
+errors, entry points and initial heap values to `Library/BetterUdonReport.txt`.
 
 ## What UdonSharp cannot do
 
@@ -348,8 +361,8 @@ methods can have a body. Virtual and interface methods can be generic and take `
 ### Cross-behaviour calls
 
 With a reference to another BetterUdon behaviour, fields, properties, indexers and methods behave like
-C#. The callee body is inlined against the receiver, so calls are synchronous. `SendCustomEvent` remains
-available when you actually want asynchronous dispatch.
+C#. The callee body is inlined against the receiver, so calls are synchronous. `SendCustomEvent` calls an event
+by name, and `SendCustomEventDelayedSeconds` and `SendCustomEventDelayedFrames` run one later.
 
 `Instantiate` also understands behaviour references:
 
@@ -438,7 +451,8 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 - `ToLookup`, comparers and `IEnumerator` variables are not supported. `Sum` does not notice overflow, and `Zip` reads
   the second collection completely before it starts.
 - A `Stack<T>`, a dictionary, and its `Keys` and `Values` cannot be stored as `IEnumerable<T>`. Use `.ToList()`.
-- Finalizers are not supported on your own classes. A struct cannot be stored as an interface that a class
+- Calling a delegate or event that is null does nothing, where C# throws an exception.
+- Finalizers of your own classes never run. A struct cannot be stored as an interface that a class
   implements too.
 - Objects are created by the program: the inspector cannot show them and they cannot be synced. They can be
   passed to other behaviours, including their events and delegates.

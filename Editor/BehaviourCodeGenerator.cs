@@ -503,7 +503,7 @@ namespace BetterUdon.Editor
 
         private static bool IsExported(IFieldSymbol field)
         {
-            if (HasAttribute(field, "BetterUdon.BetterUdonNoExport"))
+            if (HasAttribute(field, "BetterUdon.BetterUdonNoExportAttribute"))
                 return false;
 
             // Auto property backing fields are not Unity serialised, so they cannot be edited through

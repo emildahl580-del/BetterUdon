@@ -624,7 +624,7 @@ point to. A new one is created each time the declaration runs, so each loop iter
 ```csharp
 public event Action<Item> ItemAdded;
 
-ItemAdded(item);   // safe with zero, one or many subscribers
+ItemAdded?.Invoke(item);   // zero, one or many subscribers
 ```
 
 Cross-behaviour method groups are supported: the entry stores the target behaviour and invokes the
@@ -762,8 +762,8 @@ Supported:
   `SetProgramVariable` resolve against the receiver;
 - typed `GetComponent<T>()` using the hidden type marker.
 
-A call is synchronous because the code is inlined. `SendCustomEvent` remains the asynchronous option
-when the target must run on its own schedule.
+A call is synchronous because the code is inlined. `SendCustomEvent` is synchronous too: it runs the event of that name
+before the next statement. Use `SendCustomEventDelayedSeconds` or `SendCustomEventDelayedFrames` to run one later.
 
 `GetComponentInChildren` / `GetComponentInParent` are not supported for behaviour types because Udon
 cannot search by behaviour type; pass the `GameObject` and call `GetComponent` on it.
@@ -948,8 +948,8 @@ private inspector reference such as
 works exactly like a public field. `[HideInInspector]`, `[BetterUdonNoExport]`, auto-property backings
 and `List<T>` fields are not exported.
 
-`Tools > BetterUdon > Run Diagnostics` compiles every behaviour and writes the assembly, diagnostics,
-entry points and heap values to `Library/BetterUdonReport.txt`.
+`Tools > BetterUdon > Run Diagnostics` compiles every behaviour and writes the assembly, errors,
+entry points and initial heap values to `Library/BetterUdonReport.txt`.
 
 ---
 
@@ -959,9 +959,8 @@ Every extern signature is checked against the installed SDK's node definitions. 
 is also serialized and deserialized once with Udon's serializer before it is stored. That turns the
 serializer's silent symbol-table loss into a compile error.
 
-BetterUdon is developed against an executable specification: language, struct, networking,
-cross-behaviour, recursion, collection, iterator, delegate and pattern suites run inside the editor
-against the real VM.
+`dotnet run --project Tests~` runs the regression tests without Unity: each case runs as ordinary C# and as a compiled
+program, and both have to log the same. `Tests~/README.md` explains what that does not prove.
 
 ---
 
@@ -989,6 +988,8 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `unsafe`, threads or native code | Not exposed by Udon. `lock` runs its body, because nothing else runs at the same time |
 | No struct in a variable of an interface type | An interface can only hold classes and behaviours, which know their type at runtime |
 | Changing a list during `foreach` over it is not detected | A check would slow down every loop |
+| Calling a null delegate or event does nothing, where C# throws | The call loops over the handlers, and there are none |
+| Finalizers never run | Udon does not tell when an object is no longer used |
 | Casts between behaviours are not checked | A wrong cast gives a behaviour of the wrong type; use `is` or `as` |
 | No `record struct` | Requires C# 10; the project compiles as C# 9 |
 | No list patterns | Require C# 11; the project compiles as C# 9 |
@@ -1028,8 +1029,7 @@ Additional authoring notes:
   expression and run before the first event that the behaviour receives, so not while its GameObject is inactive;
 - auto property and collection backings are not Unity-serializable;
 - Unity object references are not baked into program assets; Udon fills them from public variables;
-- a custom event raised from `Start` is dropped until `Start` completes;
-- `SendCustomEvent` dispatch is asynchronous.
+- `SendCustomEvent` runs the event at once, also from `Start`.
 
 ---
 

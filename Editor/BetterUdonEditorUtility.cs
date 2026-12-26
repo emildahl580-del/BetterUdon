@@ -28,6 +28,15 @@ namespace BetterUdon.Editor
             string path = GetProgramAssetPath(behaviourType);
             BetterUdonProgramAsset asset = AssetDatabase.LoadAssetAtPath<BetterUdonProgramAsset>(path);
 
+            // Another namespace can have a behaviour with the same name, which needs a program of its own.
+            Type owner = asset != null && asset.sourceScript != null ? asset.sourceScript.GetClass() : null;
+
+            if (owner != null && owner != behaviourType && owner.Name == behaviourType.Name)
+            {
+                path = $"{ProgramAssetFolder}/{behaviourType.FullName}.asset";
+                asset = AssetDatabase.LoadAssetAtPath<BetterUdonProgramAsset>(path);
+            }
+
             if (asset != null || !createIfMissing)
                 return asset;
 
@@ -455,6 +464,30 @@ namespace BetterUdon.Editor
             }
 
             AssetDatabase.SaveAssets();
+        }
+
+        /// <summary>
+        /// Logs every program that did not compile, with a link to its asset. Udon keeps running the last version
+        /// that did compile, so without a message an error looks like a change that has no effect.
+        /// </summary>
+        public static int ReportErrors()
+        {
+            int count = 0;
+
+            foreach (string guid in AssetDatabase.FindAssets("t:BetterUdonProgramAsset"))
+            {
+                BetterUdonProgramAsset asset = AssetDatabase.LoadAssetAtPath<BetterUdonProgramAsset>(AssetDatabase.GUIDToAssetPath(guid));
+
+                // An asset whose script was deleted is only a leftover.
+                if (asset == null || asset.sourceScript == null || string.IsNullOrEmpty(asset.AssemblyError))
+                    continue;
+
+                count++;
+                Debug.LogError($"[BetterUdon] '{asset.name}' does not compile. Its last working program, if there is one, " +
+                               $"stays in use.\n{asset.AssemblyError}", asset);
+            }
+
+            return count;
         }
 
         /// <summary>
