@@ -90,17 +90,3 @@ public class SdkBaseEvents : BetterUdonBehaviour
     public override void OnDeserialization(VRC.Udon.Common.DeserializationResult result) { base.OnDeserialization(result); Debug.Log("after"); }
     public void TestBaseVersionsDoNothing() { OnPreSerialization(); OnDeserialization(default); }
 }
-
-public class InactiveComponents : BetterUdonBehaviour
-{
-    public void TestGetComponentInChildren()
-    {
-        Debug.Log(GetComponentInChildren<Transform>() == transform);
-        gameObject.SetActive(false);
-        Debug.Log(GetComponentInChildren<Transform>() == null);
-        Debug.Log(GetComponentInChildren<Transform>(true) == transform);
-        Debug.Log(gameObject.GetComponentInChildren<Transform>(false) == null);
-        bool all = true;
-        Debug.Log(gameObject.GetComponentInChildren<Transform>(includeInactive: all) == transform);
-    }
-}

@@ -446,7 +446,7 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | `a[^1]`, `a[1..3]` | length minus index, `Array.Copy` or `Substring` |
 | `value is int` on an `object` | `Type.IsInstanceOfType` |
 | `typeof(T)` | `System.Type` heap constant |
-| `GetComponent<T>()` | Udon `SystemType` overload / marker lookup for behaviours |
+| `GetComponent<T>()`, `GetComponentsInChildren<T>()` and the other variants | Udon `SystemType` overload / marker lookup for behaviours |
 | `base.Method()` | inlined like a local method |
 | Methods that call themselves, `[RecursiveMethod]` | jumpable block with software frames |
 | Generic methods and structs | monomorphised |
@@ -877,8 +877,9 @@ Supported:
 A call is synchronous because the code is inlined. `SendCustomEvent` is synchronous too: it runs the event of that name
 before the next statement. Use `SendCustomEventDelayedSeconds` or `SendCustomEventDelayedFrames` to run one later.
 
-`GetComponentInChildren` / `GetComponentInParent` are not supported for behaviour types because Udon
-cannot search by behaviour type; pass the `GameObject` and call `GetComponent` on it.
+`GetComponentInChildren`, `GetComponentInParent`, `GetComponents`, `GetComponentsInChildren` and `GetComponentsInParent`
+find behaviours too, also by a base type. Udon cannot search by behaviour type, so they look at every `UdonBehaviour` they
+find. Keep the result in a variable instead of searching in `Update`. The versions that fill a `List<T>` are not supported.
 
 ### 12.1 Instantiate and Destroy
 

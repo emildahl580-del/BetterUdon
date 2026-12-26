@@ -81,6 +81,9 @@
 - `OnJointBreak` and `OnJointBreak2D` receive their argument.
 - `foreach` over `PlayerData.GetKeys` works.
 - `GetComponentInChildren<T>(true)` and `GetComponentInParent<T>(true)` include inactive objects.
+- `GetComponents<T>`, `GetComponentsInChildren<T>` and `GetComponentsInParent<T>` compile. They and the versions for one
+  component also find your own behaviours.
+- `GetComponent<T>` with a base behaviour finds the behaviours that inherit from it. It returned null.
 - Members of `VRCPickup`, `VRCStation` and the video players that come from their base classes, `==` between two
   `DataToken`, and `base.OnDeserialization(...)` compile.
 - Scripts that call functions with `out` arguments, such as `TryGetValue` of a `DataDictionary`, are optimized too.

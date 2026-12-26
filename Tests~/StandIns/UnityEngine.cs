@@ -36,10 +36,27 @@ namespace UnityEngine
         public T GetComponent<T>() => _gameObject.GetComponent<T>();
         public Component GetComponent(Type type) => _gameObject.GetComponent(type);
         public Component[] GetComponents(Type type) => _gameObject.GetComponents(type);
+        public T[] GetComponents<T>() => _gameObject.GetComponents<T>();
         public T GetComponentInChildren<T>() => _gameObject.GetComponentInChildren<T>();
         public T GetComponentInChildren<T>(bool includeInactive) => _gameObject.GetComponentInChildren<T>(includeInactive);
         public Component GetComponentInChildren(Type type) => _gameObject.GetComponentInChildren(type);
         public Component GetComponentInChildren(Type type, bool includeInactive) => _gameObject.GetComponentInChildren(type, includeInactive);
+        public T GetComponentInParent<T>() => _gameObject.GetComponentInParent<T>();
+        public T GetComponentInParent<T>(bool includeInactive) => _gameObject.GetComponentInParent<T>(includeInactive);
+        public Component GetComponentInParent(Type type) => _gameObject.GetComponentInParent(type);
+        public Component GetComponentInParent(Type type, bool includeInactive) => _gameObject.GetComponentInParent(type, includeInactive);
+        public T[] GetComponentsInChildren<T>() => _gameObject.GetComponentsInChildren<T>();
+        public T[] GetComponentsInChildren<T>(bool includeInactive) => _gameObject.GetComponentsInChildren<T>(includeInactive);
+
+        /// <summary>Not in <c>ExternRegistry</c>, so using it has to be a compile error.</summary>
+        public void GetComponentsInChildren<T>(bool includeInactive, List<T> results) => results.AddRange(GetComponentsInChildren<T>(includeInactive));
+
+        public Component[] GetComponentsInChildren(Type type) => _gameObject.GetComponentsInChildren(type);
+        public Component[] GetComponentsInChildren(Type type, bool includeInactive) => _gameObject.GetComponentsInChildren(type, includeInactive);
+        public T[] GetComponentsInParent<T>() => _gameObject.GetComponentsInParent<T>();
+        public T[] GetComponentsInParent<T>(bool includeInactive) => _gameObject.GetComponentsInParent<T>(includeInactive);
+        public Component[] GetComponentsInParent(Type type) => _gameObject.GetComponentsInParent(type);
+        public Component[] GetComponentsInParent(Type type, bool includeInactive) => _gameObject.GetComponentsInParent(type, includeInactive);
 
         internal virtual void ActiveChanged(bool active) { }
 
@@ -104,11 +121,43 @@ namespace UnityEngine
         public Component GetComponent(Type type) => _components.FirstOrDefault(type.IsInstanceOfType);
         public Component[] GetComponents(Type type) => _components.Where(type.IsInstanceOfType).ToArray();
 
-        // There are no children here. Like Unity, an inactive object finds itself only with includeInactive.
+        public T[] GetComponents<T>() => _components.OfType<T>().ToArray();
+
+        // Unity skips inactive objects without includeInactive, but GetComponentInChildren always looks at the object itself.
         public T GetComponentInChildren<T>() => GetComponentInChildren<T>(false);
-        public T GetComponentInChildren<T>(bool includeInactive) => includeInactive || activeSelf ? GetComponent<T>() : default;
+        public T GetComponentInChildren<T>(bool includeInactive) => GetComponents<T>().Concat(GetComponentsInChildren<T>(includeInactive)).FirstOrDefault();
         public Component GetComponentInChildren(Type type) => GetComponentInChildren(type, false);
-        public Component GetComponentInChildren(Type type, bool includeInactive) => includeInactive || activeSelf ? GetComponent(type) : null;
+        public Component GetComponentInChildren(Type type, bool includeInactive) => GetComponents(type).Concat(GetComponentsInChildren(type, includeInactive)).FirstOrDefault();
+        public T GetComponentInParent<T>() => GetComponentInParent<T>(false);
+        public T GetComponentInParent<T>(bool includeInactive) => GetComponentsInParent<T>(includeInactive).FirstOrDefault();
+        public Component GetComponentInParent(Type type) => GetComponentInParent(type, false);
+        public Component GetComponentInParent(Type type, bool includeInactive) => GetComponentsInParent(type, includeInactive).FirstOrDefault();
+        public T[] GetComponentsInChildren<T>() => GetComponentsInChildren<T>(false);
+        public T[] GetComponentsInChildren<T>(bool includeInactive) => Descendants(includeInactive).SelectMany(o => o.GetComponents<T>()).ToArray();
+        public Component[] GetComponentsInChildren(Type type) => GetComponentsInChildren(type, false);
+        public Component[] GetComponentsInChildren(Type type, bool includeInactive) => Descendants(includeInactive).SelectMany(o => o.GetComponents(type)).ToArray();
+        public T[] GetComponentsInParent<T>() => GetComponentsInParent<T>(false);
+        public T[] GetComponentsInParent<T>(bool includeInactive) => Ancestors(includeInactive).SelectMany(o => o.GetComponents<T>()).ToArray();
+        public Component[] GetComponentsInParent(Type type) => GetComponentsInParent(type, false);
+        public Component[] GetComponentsInParent(Type type, bool includeInactive) => Ancestors(includeInactive).SelectMany(o => o.GetComponents(type)).ToArray();
+
+        private IEnumerable<GameObject> Descendants(bool includeInactive)
+        {
+            if (!includeInactive && !activeInHierarchy)
+                return new GameObject[0];
+
+            IEnumerable<Transform> children = Enumerable.Range(0, transform.childCount).Select(transform.GetChild);
+            return new[] { this }.Concat(children.SelectMany(child => child.gameObject.Descendants(includeInactive)));
+        }
+
+        private IEnumerable<GameObject> Ancestors(bool includeInactive)
+        {
+            for (Transform current = transform; current != null; current = current.parent)
+            {
+                if (includeInactive || current.gameObject.activeInHierarchy)
+                    yield return current.gameObject;
+            }
+        }
 
         internal void Add(Component component)
         {

@@ -11,7 +11,7 @@ namespace BetterUdon.Tests
         [HostTest]
         public static void ArgumentsArriveUnderTheNamesThatUdonBehaviourUses()
         {
-            System.Type type = Program.Cases.Behaviours.Single(t => t.Name == "EventArguments");
+            System.Type type = Program.Cases.Behaviours.Single(t => t.Name == "EventMethodArguments");
 
             foreach (UdonOptimizationFlags level in CaseLibrary.Levels)
             {

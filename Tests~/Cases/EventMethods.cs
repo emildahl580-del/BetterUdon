@@ -6,7 +6,7 @@ using VRC.SDKBase;
 
 // Methods that Unity or VRChat calls. Udon says nothing about a name or an argument that it does not know.
 
-public class EventArguments : BetterUdonBehaviour
+public class EventMethodArguments : BetterUdonBehaviour
 {
     private void OnJointBreak(float breakForce) => Debug.Log("broke at " + breakForce);
     private void OnJointBreak2D(Joint2D brokenJoint) => Debug.Log("broke " + (brokenJoint != null));
