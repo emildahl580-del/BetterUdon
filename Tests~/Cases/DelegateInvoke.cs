@@ -96,7 +96,10 @@ public class HiddenVariables : BetterUdonBehaviour
     }
 
     public void TestEightParameters() =>
-        SendCustomNetworkEvent(NetworkEventTarget.All, nameof(Raise), 1, 2, 3, 4, 5, 6, 7, count + 1);
+        SendCustomNetworkEvent(NetworkEventTarget.All, nameof(RaiseBy), 1, 2, 3, 4, 5, 6, 7, count + 1);
+
+    [VRC.SDK3.UdonNetworkCalling.NetworkCallable]
+    public void RaiseBy(int a, int b, int c, int d, int e, int f, int g, int h) => Debug.Log(a + b + c + d + e + f + g + h);
 
     private int count = 7;
 }
@@ -119,8 +122,15 @@ public class ReadsHiddenVariable : BetterUdonBehaviour
     private void Start() => Debug.Log(other.hidden);
 }
 
-[ExpectCompileError("is not an exported inspector field")]
+/// <summary>Like a private variable: the inspector cannot show it, but the network can write it.</summary>
 public class SyncsHiddenVariable : BetterUdonBehaviour
 {
-    [BetterUdonSynced, BetterUdonNoExport] public int hidden;
+    [BetterUdonSynced, BetterUdonNoExport] public int hidden = 3;
+
+    public void TestStillWorks()
+    {
+        hidden++;
+        RequestSerialization();
+        Debug.Log(hidden);
+    }
 }
