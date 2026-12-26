@@ -144,7 +144,8 @@ namespace BetterUdon.Editor
         /// Builds the extern for a C# operator. Udon only has binary operators, so unary operators
         /// repeat the operand.
         /// </summary>
-        public static string BuiltinOperator(ITypeSymbol containingType, string roslynName, ITypeSymbol operandType, ITypeSymbol returnType, bool unary)
+        public static string BuiltinOperator(ITypeSymbol containingType, string roslynName, ITypeSymbol operandType, ITypeSymbol returnType, bool unary,
+            ITypeSymbol rightType = null)
         {
             if (containingType == null || operandType == null || returnType == null)
                 return null;
@@ -164,21 +165,46 @@ namespace BetterUdon.Editor
             // SystemInt32.__op_UnaryMinus__SystemInt32__SystemInt32
             // The shift count is always an int, whatever is being shifted.
             bool isShift = roslynName == "op_LeftShift" || roslynName == "op_RightShift";
-            string rightName = isShift ? "SystemInt32" : operandName;
+            string rightName = isShift ? "SystemInt32"
+                : rightType != null ? UdonTypeSystem.GetUdonTypeName(rightType) : operandName;
             string paramStr = unary ? $"__{operandName}" : $"__{operandName}_{rightName}";
             string returnStr = "__" + UdonTypeSystem.GetUdonTypeName(returnType);
 
             return $"{typeName}.__{udonName}{paramStr}{returnStr}";
         }
 
+        /// <summary>
+        /// Builds the extern for an operator that C# predefines or that an Udon type declares. Udon renames
+        /// the operators of the primitive types (op_Multiply is op_Multiplication there), but takes those
+        /// that a type declares itself, such as Vector3 * float, under their C# name.
+        /// </summary>
         public static string Operator(IMethodSymbol operatorMethod)
+        {
+            string parameters = string.Join("_", operatorMethod.Parameters.Select(p => UdonTypeSystem.GetUdonTypeName(p.Type)));
+            string declared = $"{GetContainingTypeName(operatorMethod.ContainingType)}.__{operatorMethod.Name}__{parameters}" +
+                              $"__{UdonTypeSystem.GetUdonTypeName(operatorMethod.ReturnType)}";
+            string renamed = RenamedOperator(operatorMethod);
+
+            string preferred = operatorMethod.MethodKind == MethodKind.UserDefinedOperator ? declared : renamed;
+            string other = preferred == declared ? renamed : declared;
+
+            // The declaring type decides, but not every type follows the rule (decimal is predefined in C#
+            // and an ordinary struct to Udon), so the installed SDK has the last word.
+            return other != null && (preferred == null || !UdonRegistry.Instance.HasExtern(preferred)) &&
+                   UdonRegistry.Instance.HasExtern(other)
+                ? other
+                : preferred;
+        }
+
+        private static string RenamedOperator(IMethodSymbol operatorMethod)
         {
             return BuiltinOperator(
                 operatorMethod.ContainingType,
                 operatorMethod.Name,
                 operatorMethod.Parameters.Length > 0 ? operatorMethod.Parameters[0].Type : operatorMethod.ReturnType,
                 operatorMethod.ReturnType,
-                operatorMethod.Parameters.Length == 1);
+                operatorMethod.Parameters.Length == 1,
+                operatorMethod.Parameters.Length > 1 ? operatorMethod.Parameters[1].Type : null);
         }
 
         private static string TranslateOperatorName(string roslynName, ITypeSymbol returnType)

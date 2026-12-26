@@ -4,6 +4,8 @@
 
 ### Added
 
+- Static helper classes: methods, `[RecursiveMethod]`, extension methods, properties, fields and events. Static
+  variables of behaviours and structs work too. Each behaviour has its own copy of a static variable.
 - Tuples: literals, named elements, returns, parameters, fields, equality, collections, deconstruction and swaps.
   Structs with a `Deconstruct` method can be deconstructed too.
 - Nullable values (`int?`, `Vector3?`, your own structs and enums) with lifted operators, `??`, `??=`,
@@ -15,6 +17,8 @@
 
 ### Changed
 
+- Delegate targets are compiled once per signature instead of at every call, and programs with recursion or
+  delegates are optimized like others. Both need far fewer instructions and heap slots.
 - Variables captured by a lambda are shared with the method, as in C#. `Action a = () => count++;` now changes
   `count`, and every loop iteration captures its own variable. They used to be copied.
 
@@ -22,6 +26,12 @@
 
 - In editor play mode, Unity events run only in the Udon program and no longer also on the C# component, so
   `Start` and `Update` run once, as in a built world (#5).
+- Delegate calls reach targets that are assigned further down in the program. They used to be skipped silently.
+- A delegate can call another one with the same signature, or itself. Lambdas work inside generic methods.
+- Locals keep their value when a method starts another event of its behaviour, for example with
+  `SendCustomEvent`. With slot reuse on, that event could overwrite them.
+- A `[RecursiveMethod]` can pass its own parameters in another order, as in `Swap(n - 1, b, a)`.
+- Auto properties of a behaviour start with their initializer: `public int Lives { get; set; } = 3;` was 0.
 - Casting a `float` or `double` to an integer type truncates toward zero like C#; `(int)2.7f` was 3.
 - `++` and `--` on `uint`, `byte`, `sbyte`, `short`, `ushort` and `char` use correctly typed operands.
 - Collection initializers on `List<T>`, `HashSet<T>` and `Dictionary<K,V>` add their elements instead of
@@ -57,6 +67,8 @@
 - Interpolated strings apply alignment and format (`{value:F2}`) and unescape `{{` and `}}`.
 - `a?.b` is reset when `a` is null, and `other?.Method(...)` always targets `other`.
 - `out` and `ref` arguments of Unity and .NET calls are written back to array elements and properties.
+- Operators with two different operand types, such as `Vector3 * float`, compile.
+- Arrays of behaviours (`public MyBehaviour[] others`) use a type that Udon has.
 
 ## 2.3.0
 

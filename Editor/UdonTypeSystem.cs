@@ -169,6 +169,20 @@ namespace BetterUdon.Editor
             return false;
         }
 
+        /// <summary>
+        /// A class that ends up as an UdonBehaviour, so the class itself does not exist in Udon.
+        /// </summary>
+        public static bool IsBehaviour(ITypeSymbol type)
+        {
+            for (INamedTypeSymbol current = type as INamedTypeSymbol; current != null; current = current.BaseType)
+            {
+                if (_remappedTypeNames.ContainsKey(GetMetadataFullName(current)))
+                    return true;
+            }
+
+            return false;
+        }
+
         public static ITypeSymbol GetEffectiveType(ITypeSymbol type)
         {
             if (type == null)
@@ -193,6 +207,11 @@ namespace BetterUdon.Editor
                 if (arrayType.ElementType is IArrayTypeSymbol ||
                     IsUserStruct(arrayType.ElementType) ||
                     arrayType.ElementType.TypeKind == TypeKind.Delegate)
+                    return "SystemObjectArray";
+
+                // Udon has no array type for a behaviour class, and inspector references are stored in
+                // an object[] as well.
+                if (IsBehaviour(arrayType.ElementType))
                     return "SystemObjectArray";
 
                 return GetUdonTypeName(arrayType.ElementType) + "Array";

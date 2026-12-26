@@ -6,16 +6,43 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace BetterUdon.Editor
 {
     /// <summary>
-    /// A deliberately small delegate subset: project method groups bound to Action/Func-style delegates
-    /// on this behaviour. The delegate slot stores a method ID (0 means null); invoking it switches on
-    /// that ID and inlines the target method. Lambdas, closures, events, multi-subscriber invocation
-    /// lists and cross-behaviour delegates are not implemented yet.
+    /// Delegates and events. A delegate is an array of <c>[ target, handler ID, closure ]</c> entries.
+    ///
+    /// Every signature has one dispatcher, a callable block that walks the entries and runs the handler
+    /// with that ID. Its handlers are added after everything else has been compiled, so a call reaches the
+    /// ones that are assigned further down in the program too.
     /// </summary>
     internal sealed partial class BehaviourCodeGenerator
     {
-        private readonly Dictionary<IMethodSymbol, int> _delegateMethodIds =
+        private sealed class DelegateHandler
+        {
+            public int Id;
+            public IMethodSymbol Method;
+            public string Signature;
+
+            /// <summary>What the type parameters around a lambda stand for, or null.</summary>
+            public Dictionary<ITypeParameterSymbol, ITypeSymbol> TypeArguments;
+        }
+
+        private sealed class DelegateDispatcher
+        {
+            public CallableBlock Block;
+            public string Signature;
+            public Slot Id;
+            public Slot Target;
+            public Slot Closure;
+            public string NextLabel;
+            public int SharedLocals;
+            public int HandlersCompiled;
+            public readonly List<AssemblyBuilder.Line> Code = new List<AssemblyBuilder.Line>();
+            public readonly List<AssemblyBuilder.Line> Epilogue = new List<AssemblyBuilder.Line>();
+        }
+
+        private readonly Dictionary<string, DelegateHandler> _delegateHandlerKeys = new Dictionary<string, DelegateHandler>();
+        private readonly Dictionary<IMethodSymbol, int> _delegateMethodNumbers =
             new Dictionary<IMethodSymbol, int>(SymbolEqualityComparer.Default);
-        private readonly List<IMethodSymbol> _delegateMethods = new List<IMethodSymbol>();
+        private readonly List<DelegateHandler> _delegateHandlers = new List<DelegateHandler>();
+        private readonly List<DelegateDispatcher> _delegateDispatchers = new List<DelegateDispatcher>();
         private readonly Dictionary<IMethodSymbol, List<ISymbol>> _lambdaCaptures =
             new Dictionary<IMethodSymbol, List<ISymbol>>(SymbolEqualityComparer.Default);
 
@@ -134,7 +161,7 @@ namespace BetterUdon.Editor
 
             if ((!isLambda && method.MethodKind != MethodKind.Ordinary) || method.IsGenericMethod ||
                 method.Parameters.Length != invoke.Parameters.Length ||
-                !SymbolEqualityComparer.Default.Equals(method.ReturnType, invoke.ReturnType))
+                !SymbolEqualityComparer.Default.Equals(Substitute(method.ReturnType), Substitute(invoke.ReturnType)))
             {
                 AddError($"Delegate target '{method.Name}' does not match the delegate signature.", node);
                 return false;
@@ -146,14 +173,14 @@ namespace BetterUdon.Editor
                 IParameterSymbol actual = method.Parameters[i];
 
                 if (expected.RefKind != RefKind.None || actual.RefKind != RefKind.None ||
-                    !SymbolEqualityComparer.Default.Equals(expected.Type, actual.Type))
+                    !SymbolEqualityComparer.Default.Equals(Substitute(expected.Type), Substitute(actual.Type)))
                 {
                     AddError($"Delegate target '{method.Name}' does not match parameter '{expected.Name}'.", node);
                     return false;
                 }
             }
 
-            if (method.IsStatic)
+            if (HasNoInstance(method))
                 return true;
 
             if (method.ContainingType == null || !DerivesFromBetterUdon(method.ContainingType))
@@ -180,15 +207,77 @@ namespace BetterUdon.Editor
             return false;
         }
 
+        /// <summary>
+        /// True for a static method, and for a lambda written in a static member. Roslyn does not mark
+        /// such a lambda as static.
+        /// </summary>
+        private static bool HasNoInstance(IMethodSymbol method)
+        {
+            ISymbol member = method;
+
+            while (!member.IsStatic && member is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction })
+                member = member.ContainingSymbol;
+
+            return member.IsStatic;
+        }
+
         private int GetDelegateMethodId(IMethodSymbol method)
         {
-            if (_delegateMethodIds.TryGetValue(method, out int id))
-                return id;
+            if (!_delegateMethodNumbers.TryGetValue(method, out int number))
+            {
+                number = _delegateMethodNumbers.Count;
+                _delegateMethodNumbers.Add(method, number);
+            }
 
-            id = _delegateMethods.Count + 1;
-            _delegateMethodIds[method] = id;
-            _delegateMethods.Add(method);
-            return id;
+            // A lambda in a generic method is a different handler for each set of type arguments.
+            Dictionary<ITypeParameterSymbol, ITypeSymbol> typeArguments = null;
+            string key = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+            foreach (ITypeParameterSymbol parameter in GetTypeParametersAround(method))
+            {
+                typeArguments = typeArguments ??
+                    new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
+                typeArguments[parameter] = Substitute(parameter);
+                key += "|" + typeArguments[parameter].ToDisplayString();
+            }
+
+            if (_delegateHandlerKeys.TryGetValue(key, out DelegateHandler handler))
+                return handler.Id;
+
+            handler = new DelegateHandler
+            {
+                Id = _delegateHandlers.Count + 1,
+                Method = method,
+                Signature = DescribeSignature(method),
+                TypeArguments = typeArguments,
+            };
+
+            _delegateHandlers.Add(handler);
+            _delegateHandlerKeys.Add(key, handler);
+            return handler.Id;
+        }
+
+        private static IEnumerable<ITypeParameterSymbol> GetTypeParametersAround(IMethodSymbol method)
+        {
+            if (method.MethodKind != MethodKind.AnonymousFunction)
+                yield break;
+
+            for (ISymbol symbol = method.ContainingSymbol; symbol != null; symbol = symbol.ContainingSymbol)
+            {
+                IEnumerable<ITypeParameterSymbol> parameters =
+                    symbol is IMethodSymbol containingMethod ? containingMethod.TypeParameters :
+                    symbol is INamedTypeSymbol containingType ? containingType.TypeParameters :
+                    Enumerable.Empty<ITypeParameterSymbol>();
+
+                foreach (ITypeParameterSymbol parameter in parameters)
+                    yield return parameter;
+            }
+        }
+
+        private string DescribeSignature(IMethodSymbol method)
+        {
+            return Substitute(method.ReturnType).ToDisplayString() + "(" +
+                   string.Join(",", method.Parameters.Select(parameter => Substitute(parameter.Type).ToDisplayString())) + ")";
         }
 
         private Slot CreateDelegateEntry(Slot target, int methodId, Slot closure = null)
@@ -484,75 +573,172 @@ namespace BetterUdon.Editor
             if (ids == null)
                 return null;
 
-            Slot result = signature.ReturnsVoid ? null : NewSlot(signature.ReturnType, "delegateResult");
-            if (result != null)
-                EmitDefaultValue(result, signature.ReturnType);
+            arguments.Insert(0, ids);
+            return EmitBlockCall(GetDelegateDispatcher(signature).Block, arguments);
+        }
 
-            string endLabel = NewLabel("delegateEnd");
+        private DelegateDispatcher GetDelegateDispatcher(IMethodSymbol invoke)
+        {
+            string signature = DescribeSignature(invoke);
+            DelegateDispatcher dispatcher = _delegateDispatchers.FirstOrDefault(d => d.Signature == signature);
+
+            if (dispatcher != null)
+                return dispatcher;
+
+            dispatcher = new DelegateDispatcher { Signature = signature, Block = new CallableBlock() };
+            _delegateDispatchers.Add(dispatcher);
+
+            CallableBlock previousBlock = _currentBlock;
+            CallableBlock block = dispatcher.Block;
+
+            _currentBlock = null;
+            block.Label = NewLabel("delegateDispatch");
+            block.ReturnAddress = NewSlot(_uintType, "delegateReturnAddress");
+            block.ParameterSlots.Add(NewSlot(_objectArrayType, "delegateEntriesParam"));
+
+            foreach (IParameterSymbol parameter in invoke.Parameters)
+                block.ParameterSlots.Add(NewSlot(parameter.Type, "delegateParam"));
+
+            if (!invoke.ReturnsVoid)
+                block.ReturnSlot = NewSlot(invoke.ReturnType, "delegateResult");
+
+            _currentBlock = block;
+
+            int start = _asm.Lines.Count;
+            EmitDispatcherLoop(dispatcher, invoke, out string endLabel, out string loopLabel, out Slot index);
+            dispatcher.Code.AddRange(TakeLines(start));
+
+            start = _asm.Lines.Count;
+            _asm.MarkLabel(dispatcher.NextLabel);
+            Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, null), index);
+            _asm.Jump(loopLabel);
+            _asm.MarkLabel(endLabel);
+            _asm.JumpIndirect(block.ReturnAddress, block.ReturnLabels);
+            dispatcher.Epilogue.AddRange(TakeLines(start));
+
+            dispatcher.SharedLocals = block.Locals.Count;
+            _currentBlock = previousBlock;
+            return dispatcher;
+        }
+
+        /// <summary>Walks the entries and reads the ID, target and closure of each one.</summary>
+        private void EmitDispatcherLoop(DelegateDispatcher dispatcher, IMethodSymbol invoke, out string endLabel,
+            out string loopLabel, out Slot index)
+        {
+            CallableBlock block = dispatcher.Block;
+            Slot entries = block.ParameterSlots[0];
+
+            endLabel = NewLabel("delegateEnd");
+            loopLabel = NewLabel("delegateLoop");
+            dispatcher.NextLabel = NewLabel("delegateNext");
+
+            _asm.MarkLabel(block.Label);
+
+            if (block.ReturnSlot != null)
+                EmitDefaultValue(block.ReturnSlot, invoke.ReturnType);
+
             string notNullLabel = NewLabel("delegateNotNull");
-            Slot isNull = EmitBinaryOperator(ids, ConstantSlot(_objectType, null), _objectType,
-                "op_Equality", _boolType, invocation);
+            Slot isNull = EmitBinaryOperator(entries, ConstantSlot(_objectType, null), _objectType,
+                "op_Equality", _boolType, null);
             _asm.JumpIfFalse(isNull, notNullLabel);
             _asm.Jump(endLabel);
             _asm.MarkLabel(notNullLabel);
 
-            Slot length = ArrayLength(ids);
-            Slot index = NewSlot(_intType, "delegateIndex");
+            Slot length = ArrayLength(entries);
+            index = NewSlot(_intType, "delegateIndex");
             Copy(IntConstant(0), index);
 
-            string loopLabel = NewLabel("delegateLoop");
-            string incrementLabel = NewLabel("delegateIncrement");
             _asm.MarkLabel(loopLabel);
-            Slot inRange = EmitBinaryOperator(index, length, _intType, "op_LessThan", _boolType, invocation);
+            Slot inRange = EmitBinaryOperator(index, length, _intType, "op_LessThan", _boolType, null);
             _asm.JumpIfFalse(inRange, endLabel);
 
-            ArrayElementLValue entryElement = new ArrayElementLValue(this, ids, index, _objectArrayType, _objectType);
-            Slot entry = entryElement.Get(false);
+            Slot entry = new ArrayElementLValue(this, entries, index, _objectArrayType, _objectType).Get(false);
 
-            Slot target = NewSlot(_objectType, "delegateTarget");
-            PushObjectArrayIndex(entry, 0, target);
+            dispatcher.Target = NewSlot(_objectType, "delegateTarget");
+            PushObjectArrayIndex(entry, 0, dispatcher.Target);
 
-            Slot id = NewSlot(_intType, "delegateMethodId");
-            PushObjectArrayIndex(entry, 1, id);
+            dispatcher.Id = NewSlot(_intType, "delegateMethodId");
+            PushObjectArrayIndex(entry, 1, dispatcher.Id);
 
-            Slot closure = NewSlot(_objectType, "delegateClosure");
-            PushObjectArrayIndex(entry, 2, closure);
+            dispatcher.Closure = NewSlot(_objectType, "delegateClosure");
+            PushObjectArrayIndex(entry, 2, dispatcher.Closure);
+        }
 
-            string nextLabel = NewLabel("delegateNext");
+        /// <summary>Compiles the handlers that dispatchers do not have yet. False when there were none.</summary>
+        private bool EmitPendingDelegateHandlers()
+        {
+            bool any = false;
 
-            foreach (IMethodSymbol method in _delegateMethods.ToList())
+            for (int i = 0; i < _delegateDispatchers.Count; i++)
             {
-                if (method.Parameters.Length != signature.Parameters.Length ||
-                    !SymbolEqualityComparer.Default.Equals(method.ReturnType, signature.ReturnType))
-                    continue;
+                DelegateDispatcher dispatcher = _delegateDispatchers[i];
 
-                Slot matches = EmitBinaryOperator(id, IntConstant(GetDelegateMethodId(method)),
-                    _intType, "op_Equality", _boolType, invocation);
-                string notThisLabel = NewLabel("delegateNotThis");
-                _asm.JumpIfFalse(matches, notThisLabel);
-
-                Slot value;
-
-                using (PushCapturedScope(method, closure))
+                while (dispatcher.HandlersCompiled < _delegateHandlers.Count)
                 {
-                    value = method.IsStatic
-                        ? InlineMethod(method, null, arguments, invocation)
-                        : InlineRemoteMethod(method, target, arguments, invocation);
+                    DelegateHandler handler = _delegateHandlers[dispatcher.HandlersCompiled++];
+
+                    if (handler.Signature != dispatcher.Signature)
+                        continue;
+
+                    EmitDelegateHandler(dispatcher, handler);
+                    any = true;
                 }
-
-                if (result != null && value != null)
-                    Copy(ConvertTo(value, result.Type), result);
-
-                _asm.Jump(nextLabel);
-                _asm.MarkLabel(notThisLabel);
             }
 
-            _asm.MarkLabel(nextLabel);
-            _asm.MarkLabel(incrementLabel);
-            Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, invocation), index);
-            _asm.Jump(loopLabel);
-            _asm.MarkLabel(endLabel);
-            return result;
+            return any;
+        }
+
+        private void EmitDelegateHandler(DelegateDispatcher dispatcher, DelegateHandler handler)
+        {
+            CallableBlock block = dispatcher.Block;
+            IMethodSymbol method = handler.Method;
+            SyntaxNode node = method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+            int start = _asm.Lines.Count;
+
+            _currentBlock = block;
+
+            if (handler.TypeArguments != null)
+                _typeParameterMaps.Add(handler.TypeArguments);
+
+            string notThisLabel = NewLabel("delegateNotThis");
+            Slot matches = EmitBinaryOperator(dispatcher.Id, IntConstant(handler.Id), _intType, "op_Equality", _boolType, node);
+            _asm.JumpIfFalse(matches, notThisLabel);
+
+            List<Slot> arguments = block.ParameterSlots.Skip(1).ToList();
+            Slot value;
+
+            using (PushCapturedScope(method, dispatcher.Closure))
+            {
+                if (IsRecursiveMethod(method) && HasNoInstance(method))
+                    value = EmitRecursiveCall(method, arguments, node);
+                else if (HasNoInstance(method))
+                    value = InlineMethod(method, null, arguments, node);
+                else
+                    value = InlineRemoteMethod(method, dispatcher.Target, arguments, node);
+            }
+
+            if (block.ReturnSlot != null && value != null)
+                Copy(ConvertTo(value, block.ReturnSlot.Type), block.ReturnSlot);
+
+            _asm.Jump(dispatcher.NextLabel);
+            _asm.MarkLabel(notThisLabel);
+
+            if (handler.TypeArguments != null)
+                PopTypeParameterMap();
+
+            // Only one handler runs at a time, so a call in the next one does not have to save these.
+            block.Locals.RemoveRange(dispatcher.SharedLocals, block.Locals.Count - dispatcher.SharedLocals);
+            _currentBlock = null;
+            dispatcher.Code.AddRange(TakeLines(start));
+        }
+
+        private void FinishDelegateDispatchers()
+        {
+            foreach (DelegateDispatcher dispatcher in _delegateDispatchers)
+            {
+                _asm.Lines.AddRange(dispatcher.Code);
+                _asm.Lines.AddRange(dispatcher.Epilogue);
+            }
         }
     }
 }

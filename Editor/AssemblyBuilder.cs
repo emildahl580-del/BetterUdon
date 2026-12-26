@@ -85,6 +85,9 @@ namespace BetterUdon.Editor
             /// </summary>
             public int[] ByRefInputs;
 
+            /// <summary>For a JUMP_INDIRECT, every label it can go to.</summary>
+            public List<string> IndirectTargets;
+
             // Label.
             public string Label;
             public bool EmitLabel;
@@ -174,17 +177,14 @@ namespace BetterUdon.Editor
             AddInstruction("JUMP_IF_FALSE", null, SizeJumpIfFalse, label);
         }
 
-        public void JumpIndirect(Slot addressSlot) =>
-            AddInstruction("JUMP_INDIRECT", addressSlot.Name, SizeJumpIndirect);
-
         /// <summary>
-        /// Copies the value whose address is on top of the evaluation stack into <paramref name="target"/>.
-        /// Used to receive the return address of a recursive call.
+        /// Jumps to the address in a slot. <paramref name="targets"/> are all labels it can hold; calls that
+        /// are compiled later may still add to the list.
         /// </summary>
-        public void CopyFromTop(Slot target)
+        public void JumpIndirect(Slot addressSlot, List<string> targets)
         {
-            Push(target);
-            AddInstruction("COPY", null, SizeCopy);
+            AddInstruction("JUMP_INDIRECT", addressSlot.Name, SizeJumpIndirect);
+            _lines[_lines.Count - 1].IndirectTargets = targets;
         }
 
         public void Extern(string signature)

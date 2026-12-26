@@ -284,7 +284,6 @@ public class StructOperators : BetterUdonBehaviour
     }
 }
 
-[KnownBug("operators with two different operand types get a wrong extern name", "__op_Multiplication__UnityEngineVector3_UnityEngineVector3")]
 public class VectorScaling : BetterUdonBehaviour
 {
     public Vector3 v = new Vector3(1, 2, 3);
@@ -298,7 +297,6 @@ public class ShiftLong : BetterUdonBehaviour
     public void TestLeftShift() => Debug.Log(one << 40);
 }
 
-[KnownBug("arrays of behaviours are declared with a type that Udon does not have", "unknown Udon type 'ChildOwnerArray'")]
 public class ArrayOfBehaviours : BetterUdonBehaviour
 {
     [Use(typeof(ChildOwner), typeof(ChildOwner))] public ChildOwner[] owners;

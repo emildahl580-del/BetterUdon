@@ -6,44 +6,63 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace BetterUdon.Editor
 {
     /// <summary>
-    /// Recursion support.
+    /// Callable blocks: code that is compiled once and called, instead of being inlined.
     ///
-    /// A method marked <c>[RecursiveMethod]</c> is compiled once as a labelled block instead of being
-    /// inlined. A call pushes the return address onto Udon's evaluation stack, jumps to the block, and
-    /// the block returns with <c>JUMP_INDIRECT</c>. Re-entering the same block would overwrite the
-    /// caller's locals, so the slots allocated so far in the block are saved on a manual heap stack
-    /// before a recursive call and restored after it returns.
+    /// Methods marked <c>[RecursiveMethod]</c> and the delegate dispatchers are blocks. A call stores the
+    /// arguments and the return address in the block's slots and jumps; the block returns with
+    /// <c>JUMP_INDIRECT</c>. Re-entering a block would overwrite its locals, so a call from inside a block
+    /// saves the slots allocated so far on a manual heap stack and restores them afterwards. That is only
+    /// needed when the called block can lead back to the caller, which is known once everything has been
+    /// compiled; the other saves are removed again.
     /// </summary>
     internal sealed partial class BehaviourCodeGenerator
     {
-        private sealed class RecursiveMethodInfo
+        private sealed class CallableBlock
         {
-            public IMethodSymbol Method;
             public string Label;
             public Slot ReturnSlot;
+            public Slot ReturnAddress;
             public readonly List<Slot> ParameterSlots = new List<Slot>();
-            public int FrameStart;
-            public int FrameEnd;
+
+            /// <summary>Slots allocated while the block was compiled.</summary>
+            public readonly List<Slot> Locals = new List<Slot>();
+
+            /// <summary>Where the block can return to, for the optimizer.</summary>
+            public readonly List<string> ReturnLabels = new List<string>();
+
             public bool Emitted;
         }
 
-        private readonly Dictionary<IMethodSymbol, RecursiveMethodInfo> _recursiveMethods =
-            new Dictionary<IMethodSymbol, RecursiveMethodInfo>(SymbolEqualityComparer.Default);
+        /// <summary>A call from one block to another, with the code that saves and restores the caller.</summary>
+        private sealed class NestedCall
+        {
+            public CallableBlock Caller;
+            public CallableBlock Callee;
+            public readonly List<AssemblyBuilder.Line> FrameCode = new List<AssemblyBuilder.Line>();
+        }
+
+        private readonly Dictionary<IMethodSymbol, CallableBlock> _recursiveMethods =
+            new Dictionary<IMethodSymbol, CallableBlock>(SymbolEqualityComparer.Default);
+
+        /// <summary>Static recursive methods that were called but not compiled yet.</summary>
+        private readonly Queue<IMethodSymbol> _pendingRecursiveBlocks = new Queue<IMethodSymbol>();
+
+        private readonly List<NestedCall> _nestedCalls = new List<NestedCall>();
 
         private Slot _recStack;
         private Slot _recStackAddress;
-        private IMethodSymbol _currentRecursiveBlock;
+        private CallableBlock _currentBlock;
 
         private static bool IsRecursiveMethod(IMethodSymbol method)
         {
             return method.GetAttributes().Any(a => a.AttributeClass?.Name == "RecursiveMethodAttribute");
         }
 
-        private RecursiveMethodInfo GetRecursiveInfo(IMethodSymbol method)
+        private CallableBlock GetRecursiveInfo(IMethodSymbol method)
         {
-            if (!_recursiveMethods.TryGetValue(method, out RecursiveMethodInfo info))
+            if (!_recursiveMethods.TryGetValue(method, out CallableBlock info))
             {
-                info = new RecursiveMethodInfo { Method = method };
+                info = new CallableBlock();
                 _recursiveMethods.Add(method, info);
             }
 
@@ -55,11 +74,16 @@ namespace BetterUdon.Editor
             if (_recStack != null)
                 return;
 
+            CallableBlock current = _currentBlock;
+            _currentBlock = null;
+
             _recStack = NewSlot(_model.Compilation.CreateArrayTypeSymbol(_objectType), "recStack");
             _recStack.InitialValue = new object[128];
 
             _recStackAddress = NewSlot(_intType, "recStackAddress");
             _recStackAddress.InitialValue = 0;
+
+            _currentBlock = current;
         }
 
         /// <summary>Assigns labels to every recursive method before any code is emitted.</summary>
@@ -67,40 +91,44 @@ namespace BetterUdon.Editor
         {
             List<IMethodSymbol> recursive = methods.Where(IsRecursiveMethod).ToList();
 
-            if (recursive.Count == 0)
-                return;
-
-            EnsureRecursiveStack();
-
             foreach (IMethodSymbol method in recursive)
+                PrepareRecursiveMethod(method);
+        }
+
+        private void PrepareRecursiveMethod(IMethodSymbol method)
+        {
+            if (method.IsGenericMethod || method.ContainingType.IsGenericType)
             {
-                if (method.IsGenericMethod)
-                {
-                    AddError($"'{method.Name}' cannot be a [RecursiveMethod] because generic methods are not supported.",
-                        method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
-                    continue;
-                }
-
-                RecursiveMethodInfo info = GetRecursiveInfo(method);
-                info.Label = "__method_" + UdonTypeSystem.Sanitize(method.Name) + "_" + (_labelCounter++);
-
-                // Parameters and the return slot are part of the method's frame, but they have to
-                // exist before any block is emitted: a mutually recursive call can target a method
-                // whose block has not been compiled yet.
-                foreach (IParameterSymbol parameter in method.Parameters)
-                {
-                    if (parameter.RefKind != RefKind.None)
-                    {
-                        AddError($"'{method.Name}' is recursive, so its parameters cannot be ref/out/in.",
-                            method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
-                    }
-
-                    info.ParameterSlots.Add(NewSlot(parameter.Type, "recParam"));
-                }
-
-                if (!method.ReturnsVoid)
-                    info.ReturnSlot = NewSlot(method.ReturnType, "recRet");
+                AddError($"'{method.Name}' cannot be a [RecursiveMethod] because generic methods are not supported.",
+                    method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
+                return;
             }
+
+            CallableBlock info = GetRecursiveInfo(method);
+            CallableBlock current = _currentBlock;
+            _currentBlock = null;
+
+            info.Label = "__method_" + UdonTypeSystem.Sanitize(method.Name) + "_" + (_labelCounter++);
+            info.ReturnAddress = NewSlot(_uintType, "recReturnAddress");
+
+            // Parameters and the return slot are part of the method's frame, but they have to
+            // exist before any block is emitted: a mutually recursive call can target a method
+            // whose block has not been compiled yet.
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                if (parameter.RefKind != RefKind.None)
+                {
+                    AddError($"'{method.Name}' is recursive, so its parameters cannot be ref/out/in.",
+                        method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
+                }
+
+                info.ParameterSlots.Add(NewSlot(parameter.Type, "recParam"));
+            }
+
+            if (!method.ReturnsVoid)
+                info.ReturnSlot = NewSlot(method.ReturnType, "recRet");
+
+            _currentBlock = current;
         }
 
         private void EmitRecursiveMethodBlocks(List<IMethodSymbol> methods)
@@ -112,7 +140,7 @@ namespace BetterUdon.Editor
         /// <summary>Compiles the method body once, as a block reached by <c>JUMP</c>.</summary>
         private void EmitRecursiveBlock(IMethodSymbol method)
         {
-            RecursiveMethodInfo info = GetRecursiveInfo(method);
+            CallableBlock info = GetRecursiveInfo(method);
 
             if (info.Emitted)
                 return;
@@ -120,7 +148,8 @@ namespace BetterUdon.Editor
             info.Emitted = true;
             _asm.MarkLabel(info.Label);
 
-            info.FrameStart = _asm.Slots.Count;
+            CallableBlock previousBlock = _currentBlock;
+            _currentBlock = info;
 
             ReturnContext returnContext = new ReturnContext { EndLabel = NewLabel("recEnd") };
 
@@ -132,9 +161,6 @@ namespace BetterUdon.Editor
                 // must already hold a valid (default) value rather than null.
                 EmitDefaultValue(info.ReturnSlot, method.ReturnType);
             }
-
-            IMethodSymbol previousBlock = _currentRecursiveBlock;
-            _currentRecursiveBlock = method;
 
             try
             {
@@ -151,17 +177,11 @@ namespace BetterUdon.Editor
             }
             finally
             {
-                _currentRecursiveBlock = previousBlock;
+                _currentBlock = previousBlock;
             }
 
             _asm.MarkLabel(returnContext.EndLabel);
-
-            // The caller pushed the return address; copy it out of the evaluation stack and jump back.
-            Slot returnAddress = NewSlot(_uintType, "recReturnAddress");
-            _asm.CopyFromTop(returnAddress);
-            _asm.JumpIndirect(returnAddress);
-
-            info.FrameEnd = _asm.Slots.Count;
+            _asm.JumpIndirect(info.ReturnAddress, info.ReturnLabels);
         }
 
         /// <summary>
@@ -171,84 +191,159 @@ namespace BetterUdon.Editor
         /// </summary>
         private Slot EmitRecursiveCall(IMethodSymbol method, List<Slot> arguments, SyntaxNode node)
         {
-            RecursiveMethodInfo info = GetRecursiveInfo(method);
+            CallableBlock info = GetRecursiveInfo(method);
+
+            // Static methods can be declared anywhere, so they are found by their first call.
+            if (method.IsStatic && string.IsNullOrEmpty(info.Label))
+            {
+                PrepareRecursiveMethod(method);
+
+                if (!string.IsNullOrEmpty(info.Label))
+                    _pendingRecursiveBlocks.Enqueue(method);
+            }
 
             if (string.IsNullOrEmpty(info.Label))
             {
                 AddError($"'{method.Name}' is marked [RecursiveMethod] but cannot be compiled as a recursive " +
-                         "method here. Recursive methods must be non-static, non-generic methods declared on " +
+                         "method here. Recursive methods must be non-generic, and either static or declared on " +
                          "the behaviour itself.", node);
                 return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
             }
 
-            RecursiveMethodInfo caller = _currentRecursiveBlock != null
-                ? GetRecursiveInfo(_currentRecursiveBlock)
-                : null;
+            return EmitBlockCall(info, arguments);
+        }
+
+        private Slot EmitBlockCall(CallableBlock block, List<Slot> arguments)
+        {
+            CallableBlock caller = _currentBlock;
+            NestedCall nested = null;
+            List<Slot> frame = null;
 
             // Everything the caller's block has used so far is live at this point and has to survive
-            // re-entry. Parameters and the return slot belong to the frame even though they were
-            // allocated up front.
-            List<Slot> frame = null;
+            // re-entry. Parameters, the return slot and the return address belong to the frame even though
+            // they were allocated up front.
             if (caller != null)
             {
-                frame = new List<Slot>();
+                frame = new List<Slot> { caller.ReturnAddress };
 
                 if (caller.ReturnSlot != null)
                     frame.Add(caller.ReturnSlot);
 
                 frame.AddRange(caller.ParameterSlots);
-                frame.AddRange(_asm.Slots.Skip(caller.FrameStart).Take(_asm.Slots.Count - caller.FrameStart));
+                frame.AddRange(caller.Locals);
 
+                nested = new NestedCall { Caller = caller, Callee = block };
+                _nestedCalls.Add(nested);
+
+                EnsureRecursiveStack();
+                int start = BeginFrameCode();
                 EmitEnsureStackCapacity(frame.Count + 1);
 
                 foreach (Slot slot in frame)
                     EmitPushFrameValue(slot);
+
+                EndFrameCode(nested, start);
             }
 
-            if (!BindRecursiveParameters(info, arguments, node))
-            {
-                EmitRestoreFrame(frame);
-                return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
-            }
+            // An argument can be a parameter of the same block, so all of them are read before any is written.
+            List<Slot> values = new List<Slot>();
+
+            for (int i = 0; i < block.ParameterSlots.Count && i < arguments.Count; i++)
+                values.Add(Hold(ConvertTo(arguments[i], block.ParameterSlots[i].Type), caller == block));
+
+            for (int i = 0; i < values.Count; i++)
+                Copy(values[i], block.ParameterSlots[i]);
 
             string returnLabel = NewLabel("recCallReturn");
-            Slot address = NewSlot(_uintType, "recCallAddress");
+            Slot address = _asm.AddSlot("__returnTo_" + _slotCounter++, "SystemUInt32", _uintType);
             address.AddressLabel = returnLabel;
+            block.ReturnLabels.Add(returnLabel);
 
-            _asm.Push(address);
-            _asm.Jump(info.Label);
+            Copy(address, block.ReturnAddress);
+            _asm.Jump(block.Label);
             _asm.MarkLabel(returnLabel);
 
             // Read the result before restoring the frame: a self-call's return slot is part of it.
             Slot result = null;
-            if (!method.ReturnsVoid)
+            if (block.ReturnSlot != null)
             {
-                result = NewSlot(method.ReturnType, "recResult");
-                Copy(info.ReturnSlot, result);
+                result = NewSlot(block.ReturnSlot.Type, "recResult");
+                Copy(block.ReturnSlot, result);
             }
 
-            EmitRestoreFrame(frame);
+            if (frame != null)
+            {
+                int start = BeginFrameCode();
+
+                for (int i = frame.Count - 1; i >= 0; i--)
+                    Copy(EmitPopFrameValue(frame[i].Type), frame[i]);
+
+                EndFrameCode(nested, start);
+            }
+
             return result;
         }
 
-        private void EmitRestoreFrame(List<Slot> frame)
+        /// <summary>The temporaries that move a frame do not belong to the frame.</summary>
+        private int BeginFrameCode()
         {
-            if (frame == null)
-                return;
-
-            for (int i = frame.Count - 1; i >= 0; i--)
-                Copy(EmitPopFrameValue(frame[i].Type), frame[i]);
+            _currentBlock = null;
+            return _asm.Lines.Count;
         }
 
-        private bool BindRecursiveParameters(RecursiveMethodInfo info, List<Slot> arguments, SyntaxNode node)
+        private void EndFrameCode(NestedCall nested, int start)
         {
-            if (arguments.Count != info.ParameterSlots.Count)
-                return true;
+            _currentBlock = nested.Caller;
+            nested.FrameCode.AddRange(_asm.Lines.Skip(start));
+        }
 
-            for (int i = 0; i < info.ParameterSlots.Count; i++)
-                Copy(ConvertTo(arguments[i], info.ParameterSlots[i].Type), info.ParameterSlots[i]);
+        /// <summary>Drops the saves around calls that cannot lead back to the block they are in.</summary>
+        private void RemoveUnneededFrames()
+        {
+            if (_nestedCalls.Count == 0)
+                return;
 
-            return true;
+            ILookup<CallableBlock, CallableBlock> callees = _nestedCalls.ToLookup(call => call.Caller, call => call.Callee);
+            Dictionary<CallableBlock, HashSet<CallableBlock>> reachable = new Dictionary<CallableBlock, HashSet<CallableBlock>>();
+            bool anyFrame = false;
+
+            foreach (NestedCall call in _nestedCalls)
+            {
+                if (!reachable.TryGetValue(call.Callee, out HashSet<CallableBlock> reached))
+                {
+                    reached = new HashSet<CallableBlock> { call.Callee };
+                    Queue<CallableBlock> open = new Queue<CallableBlock>(reached);
+
+                    while (open.Count > 0)
+                    {
+                        foreach (CallableBlock next in callees[open.Dequeue()])
+                        {
+                            if (reached.Add(next))
+                                open.Enqueue(next);
+                        }
+                    }
+
+                    reachable.Add(call.Callee, reached);
+                }
+
+                if (reached.Contains(call.Caller))
+                {
+                    anyFrame = true;
+                    continue;
+                }
+
+                foreach (AssemblyBuilder.Line line in call.FrameCode)
+                    line.Removed = true;
+            }
+
+            _asm.Lines.RemoveAll(line => line.Removed);
+
+            if (!anyFrame)
+            {
+                _asm.MutableSlots.RemoveAll(slot => slot == _recStack || slot == _recStackAddress);
+                _recStack = null;
+                _recStackAddress = null;
+            }
         }
 
         private void EmitPushFrameValue(Slot value)
@@ -327,15 +422,9 @@ namespace BetterUdon.Editor
         /// <summary>Raises a recursive method as an entry point (trampoline into its block).</summary>
         private void EmitRecursiveEntryPointTrampoline(IMethodSymbol method)
         {
-            RecursiveMethodInfo info = GetRecursiveInfo(method);
+            CallableBlock info = GetRecursiveInfo(method);
 
-            string returnLabel = NewLabel("recEntryReturn");
-            Slot address = NewSlot(_uintType, "recEntryAddress");
-            address.AddressLabel = returnLabel;
-
-            _asm.Push(address);
-            _asm.Jump(info.Label);
-            _asm.MarkLabel(returnLabel);
+            EmitBlockCall(info, new List<Slot>());
             Halt();
         }
     }

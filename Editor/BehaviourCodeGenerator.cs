@@ -193,6 +193,8 @@ namespace BetterUdon.Editor
                 _exportedEntryPoints.Add("_onEnable");
             }
 
+            EmitDeferredCode();
+
             // Continuous sync cannot carry arrays.
             if (SyncNeedsContinuous)
             {
@@ -211,6 +213,7 @@ namespace BetterUdon.Editor
 
             UnoptimizedSlotCount = _asm.Slots.Count;
             _asm.Optimize(_optimizationFlags);
+            ProtectFromNestedEvents();
 
             if (_asm.Slots.Count > BetterUdonComplexity.SlotBudget)
             {
@@ -736,6 +739,7 @@ namespace BetterUdon.Editor
             string name = "__" + UdonTypeSystem.Sanitize(hint ?? "tmp") + "_" + (_slotCounter++);
             Slot slot = _asm.AddSlot(name, UdonTypeSystem.GetStorageTypeName(type), type);
             slot.Reusable = true;
+            _currentBlock?.Locals.Add(slot);
             return slot;
         }
 

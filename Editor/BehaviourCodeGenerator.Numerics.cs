@@ -286,8 +286,7 @@ namespace BetterUdon.Editor
             ITypeSymbol leftType = Substitute(operatorMethod.Parameters[0].Type);
             ITypeSymbol rightType = Substitute(operatorMethod.Parameters[1].Type);
 
-            string signature = UdonExternSignatures.BuiltinOperator(operatorMethod.ContainingType, operatorMethod.Name,
-                leftType, operatorMethod.ReturnType, false);
+            string signature = UdonExternSignatures.Operator(operatorMethod);
 
             Slot result = NewSlot(operatorMethod.ReturnType, "binop");
             _asm.Push(ConvertTo(left, leftType));
