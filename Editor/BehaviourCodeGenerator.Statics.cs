@@ -14,7 +14,7 @@ namespace BetterUdon.Editor
     ///
     /// Initializers that are known while compiling become initial heap values. When a type has one that
     /// is not (<c>new List&lt;int&gt;()</c>), it and the initializers below it run once, before the first
-    /// entry point that the behaviour receives.
+    /// entry point that the behaviour receives. Variables of the behaviour itself use the same mechanism.
     /// </summary>
     internal sealed partial class BehaviourCodeGenerator
     {
@@ -136,6 +136,30 @@ namespace BetterUdon.Editor
             return result;
         }
 
+        private readonly StaticType _behaviourFields = new StaticType();
+
+        /// <summary>
+        /// A variable of the behaviour can be initialized in the program too, unless its value comes from
+        /// the inspector or the network, which would be overwritten.
+        /// </summary>
+        private bool InitializeInProgram(IFieldSymbol field, bool isSetFromOutside)
+        {
+            if (isSetFromOutside || GetFieldInitializer(field) == null || IsKnownWhileCompiling(field))
+                return false;
+
+            _behaviourFields.RuntimeFields.Add(field);
+            return true;
+        }
+
+        private void EmitBehaviourFieldInitializers()
+        {
+            if (_behaviourFields.RuntimeFields.Count == 0)
+                return;
+
+            _runtimeStaticTypes.Add(_behaviourFields);
+            EmitStaticInitializers(_behaviourFields);
+        }
+
         private bool IsKnownWhileCompiling(IFieldSymbol field)
         {
             int diagnostics = _diagnostics.Count;
@@ -211,7 +235,9 @@ namespace BetterUdon.Editor
                 {
                     foreach (IFieldSymbol field in type.RuntimeFields)
                     {
-                        TryGetStaticSlot(field, out Slot slot);
+                        if (!_fieldSlots.TryGetValue(field, out Slot slot))
+                            TryGetStaticSlot(field, out slot);
+
                         ExpressionSyntax initializer = GetFieldInitializer(field);
 
                         if (!TryEmitDelegateLocalInitializer(slot, slot.Type, initializer, initializer))

@@ -29,9 +29,8 @@ Make generic code compile once per concrete instantiation.
 - [x] `default(T)`, `new T()`, `typeof(T)`, `T[]`, `List<T>` and `ref`/`out T` inside generic bodies.
 - [x] Generic structs: layout and field access per `Struct<T>` instantiation.
 - [x] Generic constraints that only need type substitution (`where T : struct`, `class`, `new()`).
-- [~] Constraints that require interface member calls. Numeric and user-struct
-      `IComparable<T>.CompareTo` are lowered/inlined; other constrained interface calls are still
-      pending.
+- [x] Constraints that require interface member calls, when the type argument is a struct or class of the
+      project. `IComparable<T>.CompareTo` also works on numbers.
 - [x] Deduplication policy: reference-type instantiations are not shared; call-site inlining is
       retained, with a hard code-size guard below.
 - [x] Code-size guard: programs over 20,000 slots or 256 generic instantiations report a compile
@@ -54,8 +53,7 @@ Use the fact that all project types are visible at compile time.
 - [x] Cross-behaviour delegate targets.
 - [x] Lambdas and closures. A captured variable lives in a one element `object[]` that the method
       and its lambdas share, created each time its declaration runs.
-- [ ] Delegate calls that are emitted before their target is registered skip it, and a delegate cannot
-      call another one with the same signature. Both need callable method blocks instead of inlining.
+- [x] Delegate calls reach targets that are registered later, through one callable block per signature.
 - [x] `is` / `as` / casts against known BetterUdon types and interfaces (BCL runtime type tests remain limited).
 - [x] Diagnostics for open-world or missing implementations.
 - [x] Virtual/interface properties.
@@ -64,6 +62,14 @@ Use the fact that all project types are visible at compile time.
       get and set, virtual indexer, parameterless and typed Action/Func method groups, multicast and
       events, null delegates, non-capturing/capturing lambdas, cross-behaviour delegates and `is`/`as`.
 - [ ] Tests: struct implementation, null target.
+
+## 3b. Objects of the project's own classes
+
+- [x] Static members, compiled per behaviour.
+- [x] `new`, constructors, field initializers, methods, properties, events, operators, generic classes,
+      `[RecursiveMethod]`, delegates to methods, `ToString` and `Equals`, `is`/`as` from `object`.
+- [ ] Inheritance, `virtual`/`abstract` and interfaces. Every object already starts with its class name for this.
+- [—] Inspector editing and syncing of objects.
 
 ## 4. Collections
 

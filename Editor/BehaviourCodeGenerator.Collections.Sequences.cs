@@ -59,10 +59,7 @@ namespace BetterUdon.Editor
             if (method.IsStatic || !TryGetHashSetElementType(method.ContainingType, out ITypeSymbol elementType))
                 return false;
 
-            if (!(invocation.Expression is MemberAccessExpressionSyntax memberAccess))
-                return false;
-
-            Slot set = EmitCallReceiver(memberAccess.Expression, invocation);
+            Slot set = EmitCallReceiver(invocation);
             if (set == null)
                 return false;
 
@@ -173,10 +170,7 @@ namespace BetterUdon.Editor
             if (method.IsStatic || (queue ? !isQueue : !isStack))
                 return false;
 
-            if (!(invocation.Expression is MemberAccessExpressionSyntax memberAccess))
-                return false;
-
-            Slot collection = EmitCallReceiver(memberAccess.Expression, invocation);
+            Slot collection = EmitCallReceiver(invocation);
             if (collection == null)
                 return false;
 

@@ -51,9 +51,6 @@ namespace BetterUdon.Editor
                    !UdonTypeSystem.IsExternAssembly(method.ContainingAssembly);
         }
 
-        private Slot _forcedReceiver;
-        private bool _hasForcedReceiver;
-
         private void BindExtensionReceiver(IMethodSymbol method, InvocationExpressionSyntax invocation, Slot forcedReceiver,
             bool hold, Slot[] bound, LValue[] refTargets)
         {
@@ -77,12 +74,9 @@ namespace BetterUdon.Editor
 
         private Slot EmitInvocation(InvocationExpressionSyntax invocation)
         {
-            // The receiver of 'a?.M()' belongs to this call only, not to calls inside its arguments or
-            // its inlined body.
-            Slot forcedReceiver = _forcedReceiver;
-            bool hasForcedReceiver = _hasForcedReceiver;
-            _forcedReceiver = null;
-            _hasForcedReceiver = false;
+            // 'a?.M()' is called on the value of 'a', which has been evaluated already.
+            bool hasForcedReceiver = invocation.Expression is MemberBindingExpressionSyntax;
+            Slot forcedReceiver = hasForcedReceiver ? _conditionalReceiver : null;
 
             IMethodSymbol method = GetSymbolInfo(invocation).Symbol as IMethodSymbol;
             if (method == null)
@@ -152,8 +146,13 @@ namespace BetterUdon.Editor
                 }
             }
 
+            if (method.ContainingType?.SpecialType == SpecialType.System_Object && !method.IsStatic &&
+                TryEmitObjectMember(method, invocation, hasForcedReceiver ? forcedReceiver : null, out Slot objectResult))
+                return objectResult;
+
             List<Slot> arguments = new List<Slot>(invocation.ArgumentList.Arguments.Count);
             Slot instance = null;
+            LValue changedContainer = null;
 
             int lastSideEffect = LastSideEffect(invocation.ArgumentList);
 
@@ -163,10 +162,13 @@ namespace BetterUdon.Editor
             }
             else if (!method.IsStatic && method.ContainingType != null && GetFullName(method.ContainingType) != "BetterUdon.BetterUdonBehaviour")
             {
+                // 'points[i].Normalize()' changes the element.
                 if (invocation.Expression is MemberAccessExpressionSyntax memberAccess)
-                    instance = EmitStructContainer(memberAccess.Expression, method.ContainingType);
+                    instance = method.ReturnsVoid && !IsUserDefinedMethod(method)
+                        ? EmitExternReceiver(memberAccess.Expression, method.ContainingType, lastSideEffect >= 0, out changedContainer)
+                        : EmitStructContainer(memberAccess.Expression, method.ContainingType);
                 else
-                    instance = MaybeCloneStruct(_thisSlot);
+                    instance = _thisSlot;
 
                 instance = Hold(instance, lastSideEffect >= 0);
             }
@@ -300,13 +302,15 @@ namespace BetterUdon.Editor
 
             if (isUserMethod && IsRecursiveMethod(method))
             {
-                if (instance != null && !IsThisReceiver(invocation))
+                bool onObject = instance != null && UdonTypeSystem.IsUserClass(method.ContainingType);
+
+                if (instance != null && !onObject && !IsThisReceiver(invocation))
                 {
                     AddError($"'{method.Name}' is recursive, so it cannot be called on another behaviour.", invocation);
                     return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
                 }
 
-                return EmitRecursiveCall(method, arguments, invocation);
+                return EmitRecursiveCall(method, onObject ? instance : null, arguments, invocation);
             }
 
             if (isUserMethod)
@@ -322,7 +326,7 @@ namespace BetterUdon.Editor
                                   (!IsThisReceiver(invocation) || (InRemoteBody && IsRemoteMemberOf(method)));
 
                 if (!remoteCall && !method.IsStatic && !IsOwnOrBaseType(containingType) &&
-                    containingType.TypeKind != TypeKind.Struct)
+                    !UdonTypeSystem.HasLayout(containingType))
                 {
                     AddError(DescribeUnsupportedCrossBehaviourCall(method), invocation);
                     return NewSlot(method.ReturnType, "bad");
@@ -389,7 +393,11 @@ namespace BetterUdon.Editor
                 // A list argument was already replaced by an array of its elements.
                 bool converted = byReference || IsListType(method.Parameters[i].Type, out _);
 
-                _asm.Push(converted ? arguments[i] : ConvertTo(arguments[i], method.Parameters[i].Type));
+                // Unity would print the array behind the object.
+                bool isLogged = UdonTypeSystem.IsUserClass(arguments[i]?.Type) && GetFullName(method.ContainingType) == "UnityEngine.Debug";
+
+                _asm.Push(converted ? arguments[i]
+                    : ConvertTo(isLogged ? EmitObjectToString(arguments[i], invocation) : arguments[i], method.Parameters[i].Type));
                 operandIndex++;
             }
 
@@ -400,6 +408,8 @@ namespace BetterUdon.Editor
                 Extern(signature, $"call to '{method.Name}'", byRefInputs.ToArray());
             else
                 Extern(signature, $"call to '{method.Name}'");
+
+            changedContainer?.Set(instance);
 
             // A plain variable was written in place; anything else was passed as a temporary.
             for (int i = 0; i < refTargets.Length; i++)
@@ -783,7 +793,7 @@ namespace BetterUdon.Editor
 
             if (invocation.Expression is MemberAccessExpressionSyntax receiverAccess)
             {
-                Slot target = EmitCallReceiver(receiverAccess.Expression, invocation);
+                Slot target = EmitCallReceiver(invocation);
 
                 if (target != null)
                     receiver = target;
@@ -941,7 +951,10 @@ namespace BetterUdon.Editor
 
                 if (_methodsInProgress.Contains(method))
                 {
-                    AddError($"'{method.Name}' is recursive. Mark it with [RecursiveMethod] so it can be compiled " +
+                    AddError(method.MethodKind == MethodKind.Constructor
+                        ? $"The constructor of '{method.ContainingType.Name}' creates another '{method.ContainingType.Name}', which is " +
+                          "not supported. Create it outside the constructor."
+                        : $"'{method.Name}' is recursive. Mark it with [RecursiveMethod] so it can be compiled " +
                              "as a callable block.", node);
                     return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
                 }
@@ -979,8 +992,14 @@ namespace BetterUdon.Editor
 
                         if (instance != null)
                         {
+                            ITypeSymbol instanceType = Substitute(method.ContainingType);
+
+                            // The method can assign the variable that the object was called through.
+                            if (UdonTypeSystem.IsUserClass(instanceType) && instance != _thisSlot)
+                                instance = Rebox(instance, instanceType);
+
                             _thisSlot = instance;
-                            _thisIsStruct = UdonTypeSystem.IsUserStruct(Substitute(method.ContainingType));
+                            _thisIsStruct = UdonTypeSystem.HasLayout(instanceType);
                         }
                         else if (_thisIsStruct && method.IsStatic)
                         {
@@ -1057,6 +1076,9 @@ namespace BetterUdon.Editor
                 Copy(arguments.Count > 0 ? ConvertTo(arguments[0], type) : ConstantSlot(_objectType, null), nullable);
                 return nullable;
             }
+
+            if (UdonTypeSystem.IsUserClass(type))
+                return EmitClassCreation((INamedTypeSymbol)type, constructor, arguments, initializer, creationExpression);
 
             if (UdonTypeSystem.IsUserStruct(type))
             {
@@ -1221,7 +1243,7 @@ namespace BetterUdon.Editor
             {
                 if (!(expression is AssignmentExpressionSyntax assignment) || assignment.Right is InitializerExpressionSyntax)
                 {
-                    AddError("This initializer entry is not supported. Assign it after creating the struct.", expression);
+                    AddError("This initializer entry is not supported. Assign it after creating the object.", expression);
                     continue;
                 }
 
@@ -1432,7 +1454,7 @@ namespace BetterUdon.Editor
 
                 if (sizeConstant.HasValue && sizeConstant.Value is int size && GetType(arrayCreation) is IArrayTypeSymbol sizedArrayType)
                 {
-                    bool storedAsObject = UdonTypeSystem.IsUserStruct(sizedArrayType.ElementType) ||
+                    bool storedAsObject = UdonTypeSystem.HasLayout(sizedArrayType.ElementType) ||
                                           UdonTypeSystem.IsBehaviour(sizedArrayType.ElementType);
                     Type elementType = storedAsObject ? null : UdonTypeSystem.ToSystemType(sizedArrayType.ElementType);
                     Array array = elementType != null ? Array.CreateInstance(elementType, size) : new object[size];
@@ -1681,7 +1703,7 @@ namespace BetterUdon.Editor
         {
             ITypeSymbol elementType = (arrayType as IArrayTypeSymbol)?.ElementType;
             bool elementIsStruct = UdonTypeSystem.IsUserStruct(elementType);
-            Type systemType = elementIsStruct ? null : UdonTypeSystem.ToSystemType(elementType);
+            Type systemType = UdonTypeSystem.HasLayout(elementType) ? null : UdonTypeSystem.ToSystemType(elementType);
 
             Array array = systemType != null
                 ? Array.CreateInstance(systemType, initializer.Expressions.Count)

@@ -233,6 +233,10 @@ namespace BetterUdon.Editor
 
             foreach (KeyValuePair<ITypeSymbol, StructLayout> pair in generator.StructLayouts)
             {
+                // The inspector never shows an object of a class.
+                if (UdonTypeSystem.IsUserClass(pair.Key))
+                    continue;
+
                 BetterUdonStructTypeInfo info = new BetterUdonStructTypeInfo
                 {
                     typeName = UdonTypeSystem.ToSystemType(pair.Key)?.AssemblyQualifiedName,

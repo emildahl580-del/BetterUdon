@@ -25,7 +25,7 @@ namespace BetterUdon.Editor
 
             if (!IsNumericType(type))
             {
-                if (type is INamedTypeSymbol named && UdonTypeSystem.IsUserStruct(type))
+                if (type is INamedTypeSymbol named && UdonTypeSystem.HasLayout(type))
                 {
                     foreach (INamedTypeSymbol interfaceType in named.AllInterfaces)
                     {

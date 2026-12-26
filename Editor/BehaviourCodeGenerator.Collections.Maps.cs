@@ -712,10 +712,7 @@ namespace BetterUdon.Editor
                 !TryGetDictionaryTypes(method.ContainingType, out ITypeSymbol keyType, out ITypeSymbol valueType))
                 return false;
 
-            if (!(invocation.Expression is MemberAccessExpressionSyntax memberAccess))
-                return false;
-
-            Slot dictionary = EmitCallReceiver(memberAccess.Expression, invocation);
+            Slot dictionary = EmitCallReceiver(invocation);
             if (dictionary == null)
                 return false;
 

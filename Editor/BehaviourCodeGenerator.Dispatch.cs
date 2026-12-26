@@ -40,7 +40,7 @@ namespace BetterUdon.Editor
             if (!(method.ContainingType is INamedTypeSymbol containing))
                 return false;
 
-            if (containing.TypeKind == TypeKind.Struct)
+            if (containing.TypeKind == TypeKind.Struct || UdonTypeSystem.IsUserClass(containing))
                 return false;
 
             // base.Method() is a statically bound call, not virtual dispatch.
@@ -62,6 +62,9 @@ namespace BetterUdon.Editor
 
         private Slot EmitClosedWorldDispatch(IMethodSymbol method, Slot instance, List<Slot> arguments, SyntaxNode node)
         {
+            if (TryFindImplementation(method, instance, out IMethodSymbol implementation))
+                return InlineMethod(implementation, instance, arguments, node);
+
             if (method.Parameters.Any(p => p.RefKind != RefKind.None))
             {
                 AddError($"'{method.Name}' is virtual or an interface method and has ref/out/in parameters. " +
@@ -119,7 +122,7 @@ namespace BetterUdon.Editor
                 !(property.ContainingType is INamedTypeSymbol containing))
                 return false;
 
-            if (containing.TypeKind == TypeKind.Struct)
+            if (containing.TypeKind == TypeKind.Struct || UdonTypeSystem.IsUserClass(containing))
                 return false;
 
             if (receiver is BaseExpressionSyntax)
@@ -139,6 +142,11 @@ namespace BetterUdon.Editor
         private Slot EmitClosedWorldPropertyGet(IPropertySymbol property, Slot receiver, SyntaxNode node,
             IReadOnlyList<Slot> indexArguments = null)
         {
+            if (indexArguments == null && TryFindImplementation(property, receiver, out IPropertySymbol implementation))
+            {
+                return MaybeCloneStruct(ObjectPropertyLValue(receiver, implementation, node).Get(true));
+            }
+
             List<PropertyDispatchTarget> targets = GetPropertyDispatchTargets(property);
 
             if (targets.Count == 0)
@@ -200,6 +208,12 @@ namespace BetterUdon.Editor
         private void EmitClosedWorldPropertySet(IPropertySymbol property, Slot receiver, Slot value, SyntaxNode node,
             IReadOnlyList<Slot> indexArguments = null)
         {
+            if (indexArguments == null && TryFindImplementation(property, receiver, out IPropertySymbol implementation))
+            {
+                ObjectPropertyLValue(receiver, implementation, node).Set(value);
+                return;
+            }
+
             List<PropertyDispatchTarget> targets = GetPropertyDispatchTargets(property);
 
             if (targets.Count == 0)
@@ -381,6 +395,20 @@ namespace BetterUdon.Editor
                 return result;
             }
 
+            if (UdonTypeSystem.IsUserClass(targetType))
+            {
+                Slot matches = EmitClassTest(value, sourceType, targetType, node);
+
+                if (!asExpression)
+                    return matches;
+
+                string mismatchLabel = NewLabel("asClassEnd");
+                _asm.JumpIfFalse(matches, mismatchLabel);
+                Copy(value, result);
+                _asm.MarkLabel(mismatchLabel);
+                return result;
+            }
+
             if (UdonTypeSystem.IsUserStruct(targetType))
             {
                 if (asExpression)
@@ -394,7 +422,7 @@ namespace BetterUdon.Editor
                 return result;
             }
 
-            bool isBehaviourType = targetType.TypeKind == TypeKind.Interface ||
+            bool isBehaviourType = targetType.TypeKind == TypeKind.Interface && !UdonTypeSystem.IsUserClass(sourceType) ||
                                    DerivesFromBetterUdon(targetType);
 
             if (!isBehaviourType)

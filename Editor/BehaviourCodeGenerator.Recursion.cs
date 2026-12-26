@@ -44,7 +44,7 @@ namespace BetterUdon.Editor
         private readonly Dictionary<IMethodSymbol, CallableBlock> _recursiveMethods =
             new Dictionary<IMethodSymbol, CallableBlock>(SymbolEqualityComparer.Default);
 
-        /// <summary>Static recursive methods that were called but not compiled yet.</summary>
+        /// <summary>Recursive methods of other types that were called but not compiled yet.</summary>
         private readonly Queue<IMethodSymbol> _pendingRecursiveBlocks = new Queue<IMethodSymbol>();
 
         private readonly List<NestedCall> _nestedCalls = new List<NestedCall>();
@@ -114,6 +114,9 @@ namespace BetterUdon.Editor
             // Parameters and the return slot are part of the method's frame, but they have to
             // exist before any block is emitted: a mutually recursive call can target a method
             // whose block has not been compiled yet.
+            if (UdonTypeSystem.IsUserClass(method.ContainingType) && !method.IsStatic)
+                info.ParameterSlots.Add(NewSlot(method.ContainingType, "recThis"));
+
             foreach (IParameterSymbol parameter in method.Parameters)
             {
                 if (parameter.RefKind != RefKind.None)
@@ -149,7 +152,16 @@ namespace BetterUdon.Editor
             _asm.MarkLabel(info.Label);
 
             CallableBlock previousBlock = _currentBlock;
+            Slot previousThis = _thisSlot;
+            bool previousThisIsStruct = _thisIsStruct;
+            int firstParameter = info.ParameterSlots.Count - method.Parameters.Length;
             _currentBlock = info;
+
+            if (firstParameter > 0)
+            {
+                _thisSlot = info.ParameterSlots[0];
+                _thisIsStruct = true;
+            }
 
             ReturnContext returnContext = new ReturnContext { EndLabel = NewLabel("recEnd") };
 
@@ -168,7 +180,7 @@ namespace BetterUdon.Editor
                 {
                     for (int i = 0; i < method.Parameters.Length; i++)
                     {
-                        _scopes[_scopes.Count - 1][method.Parameters[i]] = info.ParameterSlots[i];
+                        _scopes[_scopes.Count - 1][method.Parameters[i]] = info.ParameterSlots[firstParameter + i];
                         BoxIfCaptured(method.Parameters[i]);
                     }
 
@@ -177,6 +189,8 @@ namespace BetterUdon.Editor
             }
             finally
             {
+                _thisSlot = previousThis;
+                _thisIsStruct = previousThisIsStruct;
                 _currentBlock = previousBlock;
             }
 
@@ -189,12 +203,13 @@ namespace BetterUdon.Editor
         /// block; in the latter case the caller's live frame is saved and restored around the call, so
         /// direct and mutual recursion share the same mechanism.
         /// </summary>
-        private Slot EmitRecursiveCall(IMethodSymbol method, List<Slot> arguments, SyntaxNode node)
+        /// <param name="instance">The object whose class declares the method, null for a static or own method.</param>
+        private Slot EmitRecursiveCall(IMethodSymbol method, Slot instance, List<Slot> arguments, SyntaxNode node)
         {
             CallableBlock info = GetRecursiveInfo(method);
 
-            // Static methods can be declared anywhere, so they are found by their first call.
-            if (method.IsStatic && string.IsNullOrEmpty(info.Label))
+            // Methods of other types are found by their first call.
+            if ((method.IsStatic || instance != null) && string.IsNullOrEmpty(info.Label))
             {
                 PrepareRecursiveMethod(method);
 
@@ -206,9 +221,12 @@ namespace BetterUdon.Editor
             {
                 AddError($"'{method.Name}' is marked [RecursiveMethod] but cannot be compiled as a recursive " +
                          "method here. Recursive methods must be non-generic, and either static or declared on " +
-                         "the behaviour itself.", node);
+                         "the behaviour itself or on a class.", node);
                 return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
             }
+
+            if (instance != null)
+                arguments = arguments.Prepend(instance).ToList();
 
             return EmitBlockCall(info, arguments);
         }

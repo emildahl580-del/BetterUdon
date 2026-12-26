@@ -152,7 +152,7 @@ namespace BetterUdon.Editor
             {
                 parts = elements.Select(element => ReadStructField(value, value.Type, element)).ToList();
             }
-            else if (IsUserDefinedMethod(info.Method) && UdonTypeSystem.IsUserStruct(value.Type) && !info.Method.IsStatic)
+            else if (IsUserDefinedMethod(info.Method) && UdonTypeSystem.HasLayout(value.Type) && !info.Method.IsStatic)
             {
                 InlineMethod(info.Method, value, new List<Slot>(), node, out parts);
             }

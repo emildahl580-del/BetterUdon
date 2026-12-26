@@ -399,6 +399,7 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | Named / optional / `params` | argument-to-parameter binding, constants, packing |
 | Local functions | inlined; captures resolve to enclosing slots |
 | Tuples | `object[]`, like a struct |
+| Objects of your own classes | `object[]` with the class name, the fields and the events; never copied, methods inlined |
 | `T?` | object slot holding null or the boxed value; operators test for null first |
 | Auto properties | backing field slot |
 | Properties with bodies | accessor bodies inlined on get and set |
@@ -889,19 +890,23 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `try` / `catch` / `throw` | The VM halts on an exception and has no unwinding |
 | No `async` / `await` / coroutines / manual `IEnumerator` | No scheduler or coroutine runtime is provided |
 | No runtime generic construction | Udon cannot instantiate a generic type at runtime |
-| No generic classes or generic behaviour components | Unity component types cannot be generic |
+| No generic behaviour components | Unity component types cannot be generic |
 | No `lock`, `unsafe`, threads or native code | Not exposed by Udon |
 | No `record struct` | Requires C# 10; the project compiles as C# 9 |
 | No list patterns | Require C# 11; the project compiles as C# 9 |
 | Static variables are per behaviour | Udon programs cannot share memory, so `Score.Total` is separate in each behaviour |
 | No static constructors | Use initializers on the static variables |
-| No objects of your own classes | `new Enemy()` is not compiled; static members of any class are. Use structs |
+| No inheritance or interfaces between your own classes | Not implemented yet; behaviours have both |
+| Objects cannot be synced or edited in the inspector | An object is an `object[]` that only the program understands |
+| Delegates of an object work in one behaviour | A delegate holds the number of a method in the program that assigned it |
+| A null object is not always noticed | A method called on null only stops the program when it uses a field |
 | BCL surface is limited | Only SDK externs and implemented intrinsics are callable |
 | No open-world type checks | Dispatch and `is`/`as` use the project's closed-world type table |
 
 Additional authoring notes:
 
-- field initialisers must be compile-time constants; create collections in `Start`;
+- initialisers of synced and inspector variables must be compile-time constants. Other initialisers can be any
+  expression and run before the first event that the behaviour receives, so not while its GameObject is inactive;
 - auto property and collection backings are not Unity-serializable;
 - Unity object references are not baked into program assets; Udon fills them from public variables;
 - a custom event raised from `Start` is dropped until `Start` completes;

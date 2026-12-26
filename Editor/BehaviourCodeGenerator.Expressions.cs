@@ -96,6 +96,17 @@ namespace BetterUdon.Editor
 
             switch (expression)
             {
+                // A method name on its own, such as 'return OnHit;'.
+                case SimpleNameSyntax _:
+                case MemberAccessExpressionSyntax _:
+                    if (GetSymbolInfo(expression).Symbol is IMethodSymbol &&
+                        TryEmitDelegateValue(expression, Substitute(GetTypeInfo(expression).ConvertedType), expression, out Slot methodGroup))
+                        return methodGroup;
+                    break;
+            }
+
+            switch (expression)
+            {
                 case IdentifierNameSyntax identifier:
                     return EmitIdentifier(identifier);
 
@@ -169,6 +180,11 @@ namespace BetterUdon.Editor
 
                 case ConditionalAccessExpressionSyntax conditionalAccess:
                     return EmitConditionalAccess(conditionalAccess);
+
+                case MemberBindingExpressionSyntax _:
+                case ElementBindingExpressionSyntax _:
+                    return EmitConditionalAccessValue(expression, _conditionalReceiver,
+                        expression.FirstAncestorOrSelf<ConditionalAccessExpressionSyntax>());
             }
 
             AddError($"Unsupported expression '{expression.Kind()}'.", expression);
@@ -194,6 +210,9 @@ namespace BetterUdon.Editor
 
             if (symbol is IEventSymbol eventSymbol && _fieldSlots.TryGetValue(eventSymbol, out Slot eventSlot))
                 return eventSlot;
+
+            if (symbol is IEventSymbol objectEvent && TryGetObjectEvent(objectEvent, _thisSlot, false, out LValue eventLValue))
+                return eventLValue.Get(true);
 
             if (symbol is IFieldSymbol field)
             {
@@ -280,6 +299,10 @@ namespace BetterUdon.Editor
                 _fieldSlots.TryGetValue(eventSymbol, out Slot eventSlot))
                 return eventSlot;
 
+            if (symbol is IEventSymbol objectEvent &&
+                TryGetObjectEvent(objectEvent, EmitExpression(receiverSyntax), false, out LValue eventLValue))
+                return eventLValue.Get(true);
+
             if (symbol is IFieldSymbol field)
             {
                 // Inside an inlined remote body every member of 'this' belongs to the receiver.
@@ -289,7 +312,7 @@ namespace BetterUdon.Editor
                 if (_fieldSlots.TryGetValue(field, out Slot fieldSlot) && IsBehaviourReceiver(receiverSyntax))
                     return MaybeCloneStruct(fieldSlot);
 
-                if (UdonTypeSystem.IsUserStruct(Substitute(field.ContainingType)))
+                if (UdonTypeSystem.HasLayout(Substitute(field.ContainingType)))
                 {
                     ITypeSymbol structType = Substitute(field.ContainingType);
                     Slot container = EmitStructContainer(receiverSyntax, structType);
@@ -359,24 +382,8 @@ namespace BetterUdon.Editor
                     return NewSlot(property.Type, "bad");
                 }
 
-                // List<T>.Count / .Capacity
-                if (TryGetListElementType(property.ContainingType, out ITypeSymbol listElementType))
-                    return EmitListProperty(memberAccess, property, EmitExpression(receiverSyntax), listElementType);
-
-                if (TryGetQueueElementType(property.ContainingType, out ITypeSymbol queueElementType))
-                    return EmitSequenceProperty(memberAccess, property, EmitExpression(receiverSyntax), queueElementType);
-
-                if (TryGetStackElementType(property.ContainingType, out ITypeSymbol stackElementType))
-                    return EmitSequenceProperty(memberAccess, property, EmitExpression(receiverSyntax), stackElementType);
-
-                if (TryGetHashSetElementType(property.ContainingType, out ITypeSymbol hashSetElementType))
-                    return EmitSequenceProperty(memberAccess, property, EmitExpression(receiverSyntax), hashSetElementType);
-
-                if (TryGetDictionaryTypes(property.ContainingType, out _, out _))
-                    return EmitDictionaryProperty(memberAccess, property, EmitExpression(receiverSyntax));
-
-                if (TryGetDictionaryCollectionTypes(property.ContainingType, out _, out _, out _))
-                    return EmitDictionaryCollectionProperty(memberAccess, property, EmitExpression(receiverSyntax));
+                if (IsCollectionProperty(property))
+                    return EmitCollectionProperty(EmitExpression(receiverSyntax), property, memberAccess);
 
                 // Properties that declare their own accessor body are inlined like methods.
                 if (GetBackingField(property) == null && AccessorHasBody(property.GetMethod))
@@ -385,7 +392,7 @@ namespace BetterUdon.Editor
                     return MaybeCloneStruct(InlineMethod(property.GetMethod, accessorInstance, new List<Slot>(), memberAccess));
                 }
 
-                if (UdonTypeSystem.IsUserStruct(Substitute(property.ContainingType)))
+                if (UdonTypeSystem.HasLayout(Substitute(property.ContainingType)))
                 {
                     if (!TryGetBackingField(property, out _))
                     {
@@ -894,6 +901,9 @@ namespace BetterUdon.Editor
         /// <c>a?.b</c> and <c>a?.M()</c>. The member is only evaluated when the receiver is not null,
         /// and the result stays at its default otherwise.
         /// </summary>
+        /// <summary>The value that <c>.b</c> and <c>.M()</c> belong to while the part after <c>a?</c> is evaluated.</summary>
+        private Slot _conditionalReceiver;
+
         private Slot EmitConditionalAccess(ConditionalAccessExpressionSyntax conditionalAccess)
         {
             ITypeSymbol resultType = GetType(conditionalAccess);
@@ -911,7 +921,13 @@ namespace BetterUdon.Editor
             Slot notNull = EmitBinaryOperator(receiver, ConstantSlot(_objectType, null), _objectType, "op_Inequality", _boolType, conditionalAccess);
             _asm.JumpIfFalse(notNull, endLabel);
 
+            if (UdonTypeSystem.IsNullable(receiver.Type, out ITypeSymbol underlying))
+                receiver = ConvertTo(receiver, underlying, false);
+
+            Slot previousReceiver = _conditionalReceiver;
+            _conditionalReceiver = receiver;
             Slot value = EmitConditionalAccessValue(conditionalAccess.WhenNotNull, receiver, conditionalAccess);
+            _conditionalReceiver = previousReceiver;
 
             if (result != null && value != null)
                 Copy(ConvertTo(value, resultType), result);
@@ -933,29 +949,20 @@ namespace BetterUdon.Editor
 
                 if (symbol is IFieldSymbol field)
                 {
+                    if (UdonTypeSystem.HasLayout(receiver.Type))
+                        return MaybeCloneStruct(ReadStructField(receiver, receiver.Type, field));
+
                     if (DerivesFromBetterUdon(field.ContainingType))
                         return EmitReadBehaviourField(receiver, field, conditionalAccess);
 
                     return ReadExternMember(receiver, UdonExternSignatures.FieldGet(field), field.Type, conditionalAccess);
                 }
 
+                if (symbol is IEventSymbol eventSymbol && TryGetObjectEvent(eventSymbol, receiver, false, out LValue eventLValue))
+                    return eventLValue.Get(true);
+
                 AddError($"Unable to resolve '{memberBinding}' after '?.'.", conditionalAccess);
                 return NewSlot(_objectType, "bad");
-            }
-
-            if (whenNotNull is InvocationExpressionSyntax invocation)
-            {
-                try
-                {
-                    _forcedReceiver = receiver;
-                    _hasForcedReceiver = true;
-                    return EmitInvocation(invocation);
-                }
-                finally
-                {
-                    _forcedReceiver = null;
-                    _hasForcedReceiver = false;
-                }
             }
 
             if (whenNotNull is ElementBindingExpressionSyntax)
@@ -964,8 +971,8 @@ namespace BetterUdon.Editor
                 return NewSlot(_objectType, "bad");
             }
 
-            AddError($"Unsupported conditional access '{whenNotNull.Kind()}'.", conditionalAccess);
-            return NewSlot(_objectType, "bad");
+            // 'a?.M()', 'a?.b.c' and 'a?.b?.c' lead back here through the '.b' at their start.
+            return EmitExpression(whenNotNull);
         }
 
         private ITypeSymbol _systemTypeSymbolCache;
@@ -1044,6 +1051,13 @@ namespace BetterUdon.Editor
                     ? EmitIsNotNull(value, node)
                     : ConstantSlot(_boolType, false);
 
+            if (UdonTypeSystem.IsUserClass(targetType))
+                return EmitClassTest(value, sourceType, targetType, node);
+
+            // Every type that an object of a class can be tested for is known here.
+            if (UdonTypeSystem.IsUserClass(sourceType) && targetType.TypeKind == TypeKind.Interface)
+                return ConstantSlot(_boolType, IsAssignableTo(sourceType, targetType));
+
             if (UdonTypeSystem.IsUserStruct(targetType))
                 return ConstantSlot(_boolType, SymbolEqualityComparer.Default.Equals(sourceType, targetType));
 
@@ -1083,29 +1097,53 @@ namespace BetterUdon.Editor
             return result;
         }
 
+        /// <summary>Count and similar properties of the collections that the compiler lowers itself.</summary>
+        private bool IsCollectionProperty(IPropertySymbol property)
+        {
+            ITypeSymbol type = property.ContainingType;
+
+            return TryGetListElementType(type, out _) || TryGetQueueElementType(type, out _) ||
+                   TryGetStackElementType(type, out _) || TryGetHashSetElementType(type, out _) ||
+                   TryGetDictionaryTypes(type, out _, out _) || TryGetDictionaryCollectionTypes(type, out _, out _, out _);
+        }
+
+        private Slot EmitCollectionProperty(Slot collection, IPropertySymbol property, SyntaxNode node)
+        {
+            ITypeSymbol type = property.ContainingType;
+
+            if (TryGetListElementType(type, out ITypeSymbol elementType))
+                return EmitListProperty(node, property, collection, elementType);
+
+            if (TryGetDictionaryTypes(type, out _, out _))
+                return EmitDictionaryProperty(node, property, collection);
+
+            if (TryGetDictionaryCollectionTypes(type, out _, out _, out _))
+                return EmitDictionaryCollectionProperty(node, property, collection);
+
+            if (!TryGetQueueElementType(type, out elementType) && !TryGetStackElementType(type, out elementType))
+                TryGetHashSetElementType(type, out elementType);
+
+            return EmitSequenceProperty(node, property, collection, elementType);
+        }
+
         private Slot EmitPropertyFromSlot(Slot receiver, IPropertySymbol property, SyntaxNode node)
         {
             ITypeSymbol receiverType = receiver.Type;
 
-            if (UdonTypeSystem.IsUserStruct(receiverType))
+            if (IsCollectionProperty(property))
+                return EmitCollectionProperty(receiver, property, node);
+
+            if (UdonTypeSystem.HasLayout(receiverType))
             {
-                IFieldSymbol backing = GetBackingField(property);
-                if (backing != null)
-                {
-                    StructLayout layout = GetStructLayout(receiverType);
-                    int index = layout?.GetIndex(backing) ?? -1;
-                    Slot result = NewSlot(property.Type, "propertyPatternValue");
-                    if (index >= 0)
-                        PushObjectArrayIndex(receiver, index, result);
-                    return MaybeCloneStruct(result);
-                }
+                if (GetBackingField(property) != null || AccessorHasBody(property.GetMethod))
+                    return MaybeCloneStruct(ObjectPropertyLValue(receiver, property, node).Get(true));
 
-                if (property.GetMethod != null && AccessorHasBody(property.GetMethod))
-                    return MaybeCloneStruct(InlineMethod(property.GetMethod, receiver, new List<Slot>(), node));
-
-                AddError($"Struct property '{property.Name}' has no body to evaluate in a pattern.", node);
+                AddError($"Property '{property.Name}' has no body to evaluate here.", node);
                 return NewSlot(property.Type, "bad");
             }
+
+            if (receiverType is IArrayTypeSymbol && property.Name == "Length")
+                return ArrayLength(receiver);
 
             if (property.ContainingType?.TypeKind == TypeKind.Interface ||
                 (property.IsVirtual || property.IsAbstract || property.IsOverride) && !property.IsSealed)
@@ -1285,6 +1323,9 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
+                    if (symbol is IEventSymbol objectEvent && TryGetObjectEvent(objectEvent, _thisSlot, false, out lvalue))
+                        return true;
+
                     if (symbol is IFieldSymbol remoteField && IsRemoteMemberOf(remoteField))
                     {
                         IFieldSymbol captured = remoteField;
@@ -1449,6 +1490,10 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
+                    if (symbol is IEventSymbol objectEvent &&
+                        TryGetObjectEvent(objectEvent, EmitExpression(memberAccess.Expression), hold, out lvalue))
+                        return true;
+
                     if (symbol is IFieldSymbol field)
                     {
                         if (!field.IsStatic && IsBehaviourReceiver(memberAccess.Expression) && IsRemoteMemberOf(field))
@@ -1468,7 +1513,7 @@ namespace BetterUdon.Editor
                             return true;
                         }
 
-                        if (UdonTypeSystem.IsUserStruct(Substitute(field.ContainingType)))
+                        if (UdonTypeSystem.HasLayout(Substitute(field.ContainingType)))
                         {
                             ITypeSymbol structType = Substitute(field.ContainingType);
                             StructLayout layout = GetStructLayout(structType);
@@ -1476,12 +1521,13 @@ namespace BetterUdon.Editor
                             if (index < 0)
                                 return false;
 
-                            Slot container = EmitStructContainer(memberAccess.Expression, structType);
+                            Slot container = Hold(EmitStructContainer(memberAccess.Expression, structType), hold);
                             lvalue = new StructFieldLValue(this, container, index, Substitute(field.Type));
                             return true;
                         }
 
                         bool isStatic = field.IsStatic;
+                        LValue structLocation = null;
 
                         if (!isStatic && DerivesFromBetterUdon(field.ContainingType))
                         {
@@ -1493,9 +1539,13 @@ namespace BetterUdon.Editor
                             return true;
                         }
 
-                        Slot instance = isStatic ? null : EmitExpression(memberAccess.Expression);
+                        Slot instance = isStatic ? null : EmitExternReceiver(memberAccess.Expression, field.ContainingType, hold, out structLocation);
                         lvalue = new ExternMemberLValue(this, instance,
                             UdonExternSignatures.FieldGet(field), UdonExternSignatures.FieldSet(field), field.Type);
+
+                        if (structLocation != null)
+                            lvalue = new NestedMemberLValue(this, structLocation, instance, lvalue, hold);
+
                         return true;
                     }
 
@@ -1588,7 +1638,7 @@ namespace BetterUdon.Editor
                         {
                             Slot accessorReceiver = property.IsStatic
                                 ? null
-                                : EmitStructContainer(memberAccess.Expression, property.ContainingType);
+                                : Hold(EmitStructContainer(memberAccess.Expression, property.ContainingType), hold);
 
                             IPropertySymbol capturedProperty = property;
                             MemberAccessExpressionSyntax capturedSyntax = memberAccess;
@@ -1619,7 +1669,7 @@ namespace BetterUdon.Editor
                             return true;
                         }
 
-                        if (UdonTypeSystem.IsUserStruct(Substitute(property.ContainingType)))
+                        if (UdonTypeSystem.HasLayout(Substitute(property.ContainingType)))
                         {
                             IFieldSymbol backing = GetBackingField(property);
                             if (backing == null)
@@ -1631,7 +1681,7 @@ namespace BetterUdon.Editor
                             if (index < 0)
                                 return false;
 
-                            Slot container = EmitStructContainer(memberAccess.Expression, structType);
+                            Slot container = Hold(EmitStructContainer(memberAccess.Expression, structType), hold);
                             lvalue = new StructFieldLValue(this, container, index, Substitute(property.Type));
                             return true;
                         }
@@ -1640,9 +1690,14 @@ namespace BetterUdon.Editor
                             return false;
 
                         bool isStatic = property.IsStatic;
-                        Slot instance = isStatic ? null : EmitExpression(memberAccess.Expression);
+                        LValue structLocation = null;
+                        Slot instance = isStatic ? null : EmitExternReceiver(memberAccess.Expression, property.ContainingType, hold, out structLocation);
                         lvalue = new ExternMemberLValue(this, instance,
                             UdonExternSignatures.PropertyGet(property), UdonExternSignatures.PropertySet(property), property.Type);
+
+                        if (structLocation != null)
+                            lvalue = new NestedMemberLValue(this, structLocation, instance, lvalue, hold);
+
                         return true;
                     }
 
@@ -1651,6 +1706,41 @@ namespace BetterUdon.Editor
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// The object or Unity struct whose member is used. <paramref name="container"/> is set when the slot
+        /// only holds a copy of a struct that is stored elsewhere.
+        /// </summary>
+        private Slot EmitExternReceiver(ExpressionSyntax receiver, ITypeSymbol type, bool hold, out LValue container)
+        {
+            container = null;
+
+            if (type.IsValueType && IsStoredInside(receiver))
+                container = EmitHeldLValue(receiver, hold);
+
+            return container?.Get(false) ?? EmitExpression(receiver);
+        }
+
+        /// <summary>
+        /// True for an array element, and for a variable of an object, a struct or another behaviour. Values
+        /// from properties, methods and lists are copies in C# too.
+        /// </summary>
+        private bool IsStoredInside(ExpressionSyntax expression)
+        {
+            expression = Unwrap(expression);
+
+            if (expression is ElementAccessExpressionSyntax element)
+                return GetType(element.Expression) is IArrayTypeSymbol;
+
+            ISymbol symbol = GetSymbolInfo(expression).Symbol;
+
+            if (symbol is ILocalSymbol || symbol is IParameterSymbol)
+                return IsCaptured(symbol);
+
+            return symbol is IFieldSymbol { IsStatic: false, IsReadOnly: false } field &&
+                   (IsRemoteMemberOf(field) || !_fieldSlots.ContainsKey(field) ||
+                    expression is MemberAccessExpressionSyntax access && !IsBehaviourReceiver(access.Expression));
         }
 
         private bool TryGetStructThisField(IFieldSymbol field, out int index)

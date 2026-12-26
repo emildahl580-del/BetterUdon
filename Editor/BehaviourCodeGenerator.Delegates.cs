@@ -183,24 +183,25 @@ namespace BetterUdon.Editor
             if (HasNoInstance(method))
                 return true;
 
-            if (method.ContainingType == null || !DerivesFromBetterUdon(method.ContainingType))
+            bool isObject = UdonTypeSystem.IsUserClass(method.ContainingType);
+
+            if (!isObject && !DerivesFromBetterUdon(method.ContainingType))
             {
-                AddError($"Delegate target '{method.Name}' must belong to a BetterUdon behaviour.", node);
+                AddError($"Delegate target '{method.Name}' must belong to a BetterUdon behaviour or a class.", node);
                 return false;
             }
 
-            if (IsOwnOrBaseType(method.ContainingType))
-            {
-                target = _thisSlot;
-                return true;
-            }
-
-            if (value is MemberAccessExpressionSyntax memberAccess && !(memberAccess.Expression is BaseExpressionSyntax))
+            if (value is MemberAccessExpressionSyntax memberAccess && !IsBehaviourReceiver(memberAccess.Expression))
             {
                 target = EmitExpression(memberAccess.Expression);
 
                 if (target != null)
                     return true;
+            }
+            else if (isObject || IsOwnOrBaseType(method.ContainingType) || IsRemoteMemberOf(method))
+            {
+                target = _thisSlot;
+                return true;
             }
 
             AddError($"Delegate target '{method.Name}' needs a behaviour reference.", node);
@@ -223,13 +224,20 @@ namespace BetterUdon.Editor
 
         private int GetDelegateMethodId(IMethodSymbol method)
         {
+            string signature = DescribeSignature(method);
+            INamedTypeSymbol containingType = method.ContainingType;
+            bool isGenericMember = method.MethodKind == MethodKind.Ordinary && containingType.IsGenericType;
+
+            if (isGenericMember)
+                method = method.OriginalDefinition;
+
             if (!_delegateMethodNumbers.TryGetValue(method, out int number))
             {
                 number = _delegateMethodNumbers.Count;
                 _delegateMethodNumbers.Add(method, number);
             }
 
-            // A lambda in a generic method is a different handler for each set of type arguments.
+            // Code in a generic method or type is a different handler for each set of type arguments.
             Dictionary<ITypeParameterSymbol, ITypeSymbol> typeArguments = null;
             string key = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -237,7 +245,7 @@ namespace BetterUdon.Editor
             {
                 typeArguments = typeArguments ??
                     new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default);
-                typeArguments[parameter] = Substitute(parameter);
+                typeArguments[parameter] = Substitute(isGenericMember ? containingType.TypeArguments[parameter.Ordinal] : parameter);
                 key += "|" + typeArguments[parameter].ToDisplayString();
             }
 
@@ -248,7 +256,7 @@ namespace BetterUdon.Editor
             {
                 Id = _delegateHandlers.Count + 1,
                 Method = method,
-                Signature = DescribeSignature(method),
+                Signature = signature,
                 TypeArguments = typeArguments,
             };
 
@@ -259,9 +267,6 @@ namespace BetterUdon.Editor
 
         private static IEnumerable<ITypeParameterSymbol> GetTypeParametersAround(IMethodSymbol method)
         {
-            if (method.MethodKind != MethodKind.AnonymousFunction)
-                yield break;
-
             for (ISymbol symbol = method.ContainingSymbol; symbol != null; symbol = symbol.ContainingSymbol)
             {
                 IEnumerable<ITypeParameterSymbol> parameters =
@@ -709,10 +714,13 @@ namespace BetterUdon.Editor
 
             using (PushCapturedScope(method, dispatcher.Closure))
             {
-                if (IsRecursiveMethod(method) && HasNoInstance(method))
-                    value = EmitRecursiveCall(method, arguments, node);
-                else if (HasNoInstance(method))
-                    value = InlineMethod(method, null, arguments, node);
+                Slot target = HasNoInstance(method) ? null : dispatcher.Target;
+                bool isInlined = target == null || UdonTypeSystem.IsUserClass(method.ContainingType);
+
+                if (isInlined && IsRecursiveMethod(method))
+                    value = EmitRecursiveCall(method, target, arguments, node);
+                else if (isInlined)
+                    value = InlineMethod(method, target, arguments, node);
                 else
                     value = InlineRemoteMethod(method, dispatcher.Target, arguments, node);
             }

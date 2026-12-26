@@ -14,6 +14,8 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
 
 - **Structs with real value semantics**: constructors, fields, mutating methods, nesting, arrays and
   member-wise equality.
+- **Objects of your own classes**: `new Enemy()` with constructors, methods, properties and events, shared by
+  reference and stored in variables, collections and other behaviours.
 - **Collections**: `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `KeyValuePair`,
   `Keys`/`Values`, `foreach`, capacity and `TrimExcess`.
 - **Generics**: generic methods and generic structs, monomorphised per instantiation, including
@@ -136,7 +138,8 @@ The details that matter:
 - `ItemAdded(item)` is a multicast event. With one subscriber, ten, or none, it behaves like C#.
 - `Rarity` uses a switch expression and relational patterns.
 - `coins` is a synced public field. `RequestSerialization()` is the only network call in the example.
-- `Start` creates the collections because C# field initialisers must be compile-time constants on Udon.
+- `Start` creates the collections. `private List<Item> items = new List<Item>();` works too, for variables that
+  are neither synced nor shown in the inspector.
 
 ## Install
 
@@ -199,6 +202,7 @@ This is the practical difference, not a marketing table:
 | UdonSharp restriction | BetterUdon |
 | --- | --- |
 | No user-defined structs | Structs with constructors, mutating methods, nesting and value semantics |
+| No objects of your own classes | `new Enemy()` with constructors, methods, properties and events, shared by reference |
 | No collections | `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `Queue<T>`, `Stack<T>` |
 | No generics | Generic methods and generic structs, monomorphised |
 | No recursion | Direct and mutual recursion through `[RecursiveMethod]` |
@@ -391,7 +395,7 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 
 - No `try` / `catch` / `throw`: Udon halts a behaviour on an exception and does not unwind.
 - No `async` / `await`, coroutine scheduling or manual `IEnumerator` objects.
-- No runtime generics, generic classes or generic behaviour components.
+- No runtime generics or generic behaviour components.
 - No `lock`, `unsafe`, threads or native code.
 - `record struct` needs C# 10 and list patterns need C# 11; the project compiles as C# 9, so those
   syntaxes are unavailable.
@@ -399,12 +403,15 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 - Static helper classes work: methods, extension methods, properties, fields and events. **Each behaviour has its
   own copy of a static variable**, because Udon programs cannot share memory. To share a value, keep it on one
   behaviour and reference that. Static constructors and static variables of generic types are not supported.
-- Objects of your own plain classes (`new Enemy()`) are not supported; use structs.
+- Your own plain classes cannot inherit from each other or be used through an interface yet. Records, indexers and
+  finalizers are not supported. A method that calls itself, on this or another object, needs `[RecursiveMethod]`.
+- Objects are created by the program: the inspector cannot show them and they cannot be synced. They can be
+  passed to other behaviours, but a delegate or event of an object only works in the behaviour that assigned it.
 - The callable BCL/Unity surface is the set of externs exposed by the installed SDK, plus the
   collection and language intrinsics BetterUdon implements itself.
-- Generic constraint calls are limited to `IComparable<T>.CompareTo` on numeric and user-struct types.
-- Auto-property and collection fields are heap variables with non-serialisable backings; create
-  collections in `Start` and treat inspector values as defaults.
+- Generic constraint calls work on your own structs and classes, and as `IComparable<T>.CompareTo` on numbers.
+- Auto-property and collection fields are heap variables with non-serialisable backings, so the inspector does not
+  show them. An initializer such as `= new List<int>()` runs before the first event the behaviour receives.
 - BetterUdon's compiler guard rejects programs over 20,000 heap slots or 256 generic instantiations.
   The inspector warning also includes a 50,000 instruction-word guidance budget. These are BetterUdon
   guardrails, not Udon limits.

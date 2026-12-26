@@ -115,6 +115,7 @@ namespace BetterUdon.Editor
             CreateRootSlots();
             CreateFieldSlots();
             CreateEventSlots();
+            EmitBehaviourFieldInitializers();
             ReadSyncModeOverride();
             ValidateSyncModeOverride();
 
@@ -184,6 +185,17 @@ namespace BetterUdon.Editor
                              "synchronises a struct. Structs use manual sync, which cannot interpolate values.",
                              _interpolatedSyncField.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
                 }
+            }
+
+            // Other behaviours may use the variables before this one has received an event of its own.
+            foreach (string name in new[] { "_onEnable", "_start" })
+            {
+                if (_behaviourFields.RuntimeFields.Count == 0 || _exportedEntryPoints.Contains(name))
+                    continue;
+
+                _asm.MarkEntryPoint(name);
+                _exportedEntryPoints.Add(name);
+                Halt();
             }
 
             if (_exportedEntryPoints.Count == 0)
@@ -330,7 +342,9 @@ namespace BetterUdon.Editor
                 slot.Exported = exported;
                 slot.IsField = true;
                 slot.SyncMode = structSync ? null : syncMode;
-                slot.InitialValue = EvaluateFieldInitializer(field);
+                slot.InitialValue = InitializeInProgram(field, exported || syncMode != null)
+                    ? GetDefaultValue(field.Type)
+                    : EvaluateFieldInitializer(field);
 
                 _fieldSlots.Add(field, slot);
 
@@ -479,6 +493,10 @@ namespace BetterUdon.Editor
 
             if (field.Type is IArrayTypeSymbol delegateArray &&
                 delegateArray.ElementType.TypeKind == TypeKind.Delegate)
+                return false;
+
+            // Objects are created by the program. The inspector cannot make one.
+            if (HoldsObjects(field.Type))
                 return false;
 
             if (field.DeclaredAccessibility != Accessibility.Public &&
@@ -866,6 +884,15 @@ namespace BetterUdon.Editor
 
             if (IsNumeric(sourceType) && IsNumeric(targetType))
                 return EmitNumericConversion(value, sourceType, targetType);
+
+            if (UdonTypeSystem.IsUserClass(sourceType))
+            {
+                if (targetType.SpecialType == SpecialType.System_String)
+                    return EmitObjectToString(value, null);
+
+                if (targetType.TypeKind == TypeKind.Interface)
+                    AddError($"'{sourceType.Name}' is used as '{targetType.Name}'. Interfaces of your own classes are not supported yet.");
+            }
 
             if (IsReferenceType(sourceType) && IsReferenceType(targetType))
                 return value;

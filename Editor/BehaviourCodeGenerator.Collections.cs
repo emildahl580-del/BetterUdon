@@ -289,6 +289,16 @@ namespace BetterUdon.Editor
             if (UdonTypeSystem.IsUserStruct(type))
                 return EmitStructEquality(left, right, type, false, node);
 
+            if (UdonTypeSystem.IsUserClass(type))
+                return EmitObjectEquality(left, right, (INamedTypeSymbol)type, node);
+
+            // Text and boxed values are compared by content, so two references can be equal.
+            if (type?.SpecialType == SpecialType.System_String)
+                return EmitBinaryOperator(left, right, _stringType, "op_Equality", _boolType, node);
+
+            if (type?.SpecialType == SpecialType.System_Object)
+                return EmitBoxedEquals(left, right);
+
             if (type != null && (type.IsReferenceType || type.TypeKind == TypeKind.Interface))
                 return EmitBinaryOperator(left, right, _objectType, "op_Equality", _boolType, node);
 
@@ -345,10 +355,7 @@ namespace BetterUdon.Editor
             if (method.IsStatic || !TryGetListElementType(method.ContainingType, out ITypeSymbol elementType))
                 return false;
 
-            if (!(invocation.Expression is MemberAccessExpressionSyntax memberAccess))
-                return false;
-
-            Slot list = EmitCallReceiver(memberAccess.Expression, invocation);
+            Slot list = EmitCallReceiver(invocation);
 
             if (list == null)
                 return false;
