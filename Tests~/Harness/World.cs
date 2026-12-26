@@ -18,7 +18,20 @@ namespace BetterUdon.Tests
         public NativeBackend(BetterUdonBehaviour target) { _target = target; }
 
         public bool HasEvent(string eventName) => FindEvent(eventName) != null;
-        public void RunEvent(string eventName) => World.Unwrap(() => FindEvent(eventName).Invoke(_target, null));
+
+        /// <summary>Like Unity, an exception ends the event and is logged as an error.</summary>
+        public void RunEvent(string eventName)
+        {
+            try
+            {
+                World.Unwrap(() => FindEvent(eventName).Invoke(_target, null));
+            }
+            catch (Exception e) when (!(e is UdonException))
+            {
+                UnityEngine.Debug.LogError(e.GetType().Name + ": " + e.Message);
+            }
+        }
+
         public bool HasVariable(string symbolName) => World.FindField(_target.GetType(), symbolName) != null;
         public object GetVariable(string symbolName) => World.FindField(_target.GetType(), symbolName).GetValue(_target);
         public void SetVariable(string symbolName, object value) => World.FindField(_target.GetType(), symbolName).SetValue(_target, value);

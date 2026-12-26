@@ -81,7 +81,7 @@ namespace BetterUdon.Tests
             }
 
             // A compiler crash is reported once, under the name of the file.
-            return results.FirstOrDefault(r => r.ClassName == type.Name) ?? results.Single();
+            return results.FirstOrDefault(r => r.ClassName == type.Name) ?? results.Last();
         }
 
         public void Dispose() => Directory.Delete(_workspace, true);

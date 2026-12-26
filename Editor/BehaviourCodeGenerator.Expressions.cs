@@ -120,6 +120,11 @@ namespace BetterUdon.Editor
                 case BinaryExpressionSyntax binary:
                     return EmitBinary(binary);
 
+                case RangeExpressionSyntax _:
+                case PrefixUnaryExpressionSyntax index when index.IsKind(SyntaxKind.IndexExpression):
+                    AddError("'^' and '..' are only supported directly inside '[...]' of an array, a list or a string.", expression);
+                    return NewSlot(GetType(expression) ?? _objectType, "bad");
+
                 case PrefixUnaryExpressionSyntax prefix:
                     return EmitUnary(prefix, prefix.Operand, true);
 
@@ -151,7 +156,18 @@ namespace BetterUdon.Editor
                     return EmitTuple(tuple);
 
                 case ElementAccessExpressionSyntax elementAccess:
-                    return EmitLValue(elementAccess)?.Get(true);
+                    return TryEmitRange(elementAccess, out Slot range) ? range : EmitElementRead(elementAccess);
+
+                case ThrowExpressionSyntax throwExpression:
+                    EmitThrow(throwExpression.Expression, throwExpression);
+                    return NewSlot(Substitute(GetTypeInfo(throwExpression).ConvertedType) ?? _objectType, "thrown");
+
+                case CheckedExpressionSyntax checkedExpression:
+                    if (checkedExpression.IsKind(SyntaxKind.CheckedExpression))
+                        AddError("'checked' is not supported: Udon does not detect overflow.", checkedExpression);
+
+                    return EmitExpression(checkedExpression.Expression);
+
 
                 case CastExpressionSyntax cast:
                 {
@@ -979,11 +995,8 @@ namespace BetterUdon.Editor
                 return NewSlot(_objectType, "bad");
             }
 
-            if (whenNotNull is ElementBindingExpressionSyntax)
-            {
-                AddError("'?[...]' is not supported by the BetterUdon compiler, use an explicit null check.", conditionalAccess);
-                return NewSlot(_objectType, "bad");
-            }
+            if (whenNotNull is ElementBindingExpressionSyntax elementBinding)
+                return EmitElementRead(elementBinding);
 
             // 'a?.M()', 'a?.b.c' and 'a?.b?.c' lead back here through the '.b' at their start.
             return EmitExpression(whenNotNull);
@@ -1067,6 +1080,10 @@ namespace BetterUdon.Editor
 
             if (TryEmitObjectTypeTest(value, sourceType, targetType, node, out Slot objectResult))
                 return objectResult;
+
+            if (targetType.SpecialType != SpecialType.System_Object && targetType.TypeKind != TypeKind.Interface &&
+                !DerivesFromBetterUdon(targetType) && NeedsRuntimeTypeTest(sourceType, targetType))
+                return EmitRuntimeTypeTest(value, targetType, node);
 
             if (UdonTypeSystem.IsUserStruct(targetType))
                 return ConstantSlot(_boolType, SymbolEqualityComparer.Default.Equals(sourceType, targetType));
@@ -1240,7 +1257,12 @@ namespace BetterUdon.Editor
                 }
                 else if (content is InterpolationSyntax interpolation)
                 {
-                    Slot value = EmitPrintable(EmitExpression(interpolation.Expression), interpolation);
+                    Slot value = EmitExpression(interpolation.Expression);
+
+                    if (UdonTypeSystem.IsUserEnum(value?.Type) && interpolation.FormatClause != null)
+                        AddError("Formats for enum values are not supported. Convert the value to int first.", interpolation);
+
+                    value = EmitPrintable(value, interpolation);
 
                     // Converting an object is a cast, which would leave a number a number.
                     if (value?.Type?.SpecialType == SpecialType.System_Object && interpolation.FormatClause == null)
@@ -1454,19 +1476,29 @@ namespace BetterUdon.Editor
                     return false;
                 }
 
-                case ElementAccessExpressionSyntax elementAccess:
+                case ElementAccessExpressionSyntax _:
+                case ElementBindingExpressionSyntax _:
                 {
-                    ITypeSymbol containerType = GetType(elementAccess.Expression);
-                    int lastSideEffect = LastSideEffect(elementAccess.ArgumentList);
+                    // The container of '?[...]' has been evaluated by the '?'.
+                    ExpressionSyntax containerSyntax = (expression as ElementAccessExpressionSyntax)?.Expression;
+                    BracketedArgumentListSyntax argumentList = (expression as ElementAccessExpressionSyntax)?.ArgumentList ??
+                                                               ((ElementBindingExpressionSyntax)expression).ArgumentList;
+                    ExpressionSyntax elementAccess = expression;
+                    Slot boundContainer = _conditionalReceiver;
+                    ITypeSymbol containerType = containerSyntax != null ? GetType(containerSyntax) : boundContainer.Type;
+                    Func<Slot> emitContainer = () => containerSyntax != null ? EmitExpression(containerSyntax) : boundContainer;
+                    int lastSideEffect = LastSideEffect(argumentList);
                     bool holdContainer = hold || lastSideEffect >= 0;
 
                     IPropertySymbol indexerProperty = GetSymbolInfo(elementAccess).Symbol as IPropertySymbol;
                     if (indexerProperty != null && indexerProperty.IsIndexer &&
                         (UdonTypeSystem.HasLayout(Substitute(indexerProperty.ContainingType)) ||
-                         NeedsClosedWorldPropertyDispatch(indexerProperty, elementAccess.Expression)))
+                         NeedsClosedWorldPropertyDispatch(indexerProperty, containerSyntax)))
                     {
-                        Slot indexerReceiver = Hold(EmitStructContainer(elementAccess.Expression, indexerProperty.ContainingType), holdContainer);
-                        List<Slot> indexerArguments = elementAccess.ArgumentList.Arguments
+                        Slot indexerReceiver = Hold(containerSyntax != null
+                            ? EmitStructContainer(containerSyntax, indexerProperty.ContainingType)
+                            : boundContainer, holdContainer);
+                        List<Slot> indexerArguments = argumentList.Arguments
                             .Select((argument, i) => Hold(EmitExpression(argument.Expression), hold || i < lastSideEffect))
                             .ToList();
 
@@ -1480,8 +1512,8 @@ namespace BetterUdon.Editor
 
                     if (TryGetListElementType(containerType, out ITypeSymbol listElementType))
                     {
-                        Slot listSlot = Hold(EmitExpression(elementAccess.Expression), holdContainer);
-                        Slot indexSlot = Hold(ConvertTo(EmitExpression(elementAccess.ArgumentList.Arguments[0].Expression), _intType), hold);
+                        Slot listSlot = Hold(emitContainer(), holdContainer);
+                        Slot indexSlot = Hold(EmitIndex(argumentList.Arguments[0].Expression, () => ListCount(listSlot)), hold);
 
                         lvalue = new CallbackLValue(listElementType,
                             clone => ListElementGet(listSlot, listElementType, indexSlot),
@@ -1491,8 +1523,8 @@ namespace BetterUdon.Editor
 
                     if (TryGetDictionaryTypes(containerType, out ITypeSymbol dictionaryKeyType, out ITypeSymbol dictionaryValueType))
                     {
-                        Slot dictionarySlot = Hold(EmitExpression(elementAccess.Expression), holdContainer);
-                        Slot keySlot = Hold(ConvertTo(EmitExpression(elementAccess.ArgumentList.Arguments[0].Expression), dictionaryKeyType), hold);
+                        Slot dictionarySlot = Hold(emitContainer(), holdContainer);
+                        Slot keySlot = Hold(ConvertTo(EmitExpression(argumentList.Arguments[0].Expression), dictionaryKeyType), hold);
 
                         lvalue = new CallbackLValue(dictionaryValueType,
                             clone => EmitDictionaryGet(dictionarySlot, dictionaryKeyType, dictionaryValueType, keySlot, elementAccess),
@@ -1500,11 +1532,22 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
-                    if (!(containerType is IArrayTypeSymbol arrayElementType))
+                    if (containerType?.SpecialType == SpecialType.System_String)
+                    {
+                        Slot text = Hold(emitContainer(), holdContainer);
+                        Slot position = Hold(EmitIndex(argumentList.Arguments[0].Expression, () => StringLength(text)), hold);
+
+                        lvalue = new CallbackLValue(Special(SpecialType.System_Char),
+                            clone => EmitCharAt(text, position),
+                            value => AddError("The characters of a string cannot be changed.", elementAccess));
+                        return true;
+                    }
+
+                    if (!(containerType is IArrayTypeSymbol { Rank: 1 } arrayElementType))
                         return false;
 
-                    Slot array = Hold(EmitExpression(elementAccess.Expression), holdContainer);
-                    Slot index = Hold(ConvertTo(EmitExpression(elementAccess.ArgumentList.Arguments[0].Expression), _intType), hold);
+                    Slot array = Hold(emitContainer(), holdContainer);
+                    Slot index = Hold(EmitIndex(argumentList.Arguments[0].Expression, () => ArrayLength(array)), hold);
 
                     lvalue = new ArrayElementLValue(this, array, index, containerType, arrayElementType.ElementType);
                     return true;

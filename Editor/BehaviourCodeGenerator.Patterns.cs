@@ -308,6 +308,7 @@ namespace BetterUdon.Editor
             {
                 Slot subject = SnapshotSubject(EmitExpression(switchStatement.Expression), subjectType);
                 string defaultLabel = null;
+                SwitchContext context = new SwitchContext();
                 List<(string label, SwitchSectionSyntax section)> entries = new List<(string, SwitchSectionSyntax)>();
 
                 foreach (SwitchSectionSyntax section in switchStatement.Sections)
@@ -320,6 +321,7 @@ namespace BetterUdon.Editor
                         {
                             case CaseSwitchLabelSyntax caseLabel:
                                 EmitCaseLabel(subject, subjectType, caseLabel, sectionLabel);
+                                context.Cases.Add((GetConstantValue(caseLabel.Value).Value, sectionLabel));
                                 break;
 
                             case CasePatternSwitchLabelSyntax patternLabel:
@@ -336,16 +338,15 @@ namespace BetterUdon.Editor
                 }
 
                 _asm.Jump(defaultLabel ?? endLabel);
-
-                _loops.Push(new LoopContext { BreakLabel = endLabel, ContinueLabel = _loops.Count > 0 ? _loops.Peek().ContinueLabel : endLabel });
+                context.DefaultLabel = defaultLabel ?? endLabel;
+                PushSwitch(endLabel, context);
 
                 // All sections of a switch are one declaration space.
                 foreach ((string label, SwitchSectionSyntax section) in entries)
                 {
                     _asm.MarkLabel(label);
 
-                    foreach (StatementSyntax statement in section.Statements)
-                        EmitStatement(statement);
+                    EmitStatements(section.Statements, 0);
                 }
 
                 _loops.Pop();

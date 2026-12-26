@@ -293,6 +293,9 @@ namespace BetterUdon.Editor
             if (TryEmitCompareTo(method, instance, arguments, invocation, out Slot compareResult))
                 return compareResult;
 
+            if (UdonTypeSystem.IsUserEnum(instance?.Type) && method.Name == "ToString" && arguments.Count == 0)
+                return EmitEnumText(instance, (INamedTypeSymbol)instance.Type, invocation);
+
             if (instance != null && TryEmitObjectInvocation(ref method, instance, arguments, invocation, out Slot objectCall))
                 return objectCall;
 

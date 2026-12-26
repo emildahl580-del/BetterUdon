@@ -123,7 +123,15 @@ namespace BetterUdon.Editor
                 }
 
                 case "ToString" when arguments.Count == 0 && !UdonTypeSystem.IsUserStruct(underlying):
-                    result = EmitToString(EmitExpression(memberAccess.Expression), underlying, _stringType);
+                    Slot printed = EmitExpression(memberAccess.Expression);
+
+                    if (UdonTypeSystem.IsUserEnum(underlying))
+                    {
+                        result = EmitNullableEnumText(printed, underlying, string.Empty, invocation);
+                        return true;
+                    }
+
+                    result = EmitToString(printed, underlying, _stringType);
                     return true;
 
                 default:

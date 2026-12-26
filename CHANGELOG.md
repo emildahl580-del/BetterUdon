@@ -21,6 +21,10 @@
   `HasValue`, `Value` and `GetValueOrDefault`.
 - `case > 3`, `case 1 or 2`, `case int n when ...`, `and`/`or`/`not`, `var`, tuple and property patterns with fields,
   in `is`, `switch` statements and switch expressions alike.
+- `foreach (var (key, value) in dictionary)` and other deconstruction in `foreach`, and `foreach` over a string.
+- `goto`, `goto case`, `goto default`, `unchecked`, `using`, `try` / `finally`, and `throw new ...` as a statement or an
+  expression. A `throw` logs the message as an error and ends the event.
+- `a[^1]`, `a[1..3]`, `text[0]` and `a?[0]`.
 - Array initializers without `new`: `int[] a = { 1, 2 };`, for locals and fields.
 - Lambdas as return values, and the `default` literal.
 
@@ -33,6 +37,9 @@
 
 ### Fixed
 
+- `is`, `as` and patterns on a value of type `object` or `Component` look at the value. `o is int` was always false.
+- Your own enums print their names instead of numbers, `[Flags]` included.
+- `foreach (float x in ints)` converts the elements.
 - Events of a base behaviour, such as `Start` or a method called by name, run on the behaviours that inherit them.
 - Delegates and events work between behaviours: `other.Rang += Hear`, a delegate passed as an argument, and a public
   delegate variable. The handler runs in the behaviour that created it.
