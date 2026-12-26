@@ -459,6 +459,9 @@ namespace BetterUdon.Editor
             if (value == null)
                 return result;
 
+            if (_structsInObjects.TryGetValue(value, out ITypeSymbol structType))
+                sourceType = structType;
+
             if (targetType.SpecialType == SpecialType.System_Object)
             {
                 if (asExpression)

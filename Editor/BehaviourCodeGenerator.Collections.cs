@@ -300,7 +300,7 @@ namespace BetterUdon.Editor
                 return EmitBinaryOperator(left, right, _stringType, "op_Equality", _boolType, node);
 
             if (type?.SpecialType == SpecialType.System_Object)
-                return EmitBoxedEquals(left, right);
+                return EmitUnknownEquality(left, right, node);
 
             if (type != null && (type.IsReferenceType || type.TypeKind == TypeKind.Interface))
                 return EmitBinaryOperator(left, right, _objectType, "op_Equality", _boolType, node);

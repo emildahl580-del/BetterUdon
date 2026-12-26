@@ -54,13 +54,18 @@ namespace BetterUdon.Editor
             if (expression == null)
                 return null;
 
+            SyntaxNode outerNode = _currentNode;
+            _currentNode = expression;
+
             Slot value = IsQuery(expression) ? EmitQueryValue(expression) : EmitExpressionCore(Unwrap(expression));
 
             // A new collection is only an array to the code that creates it.
             if (value != null && value.Type == null && GetType(expression) is ITypeSymbol type)
                 value = Rebox(value, type);
 
-            return ApplyImplicitConversion(expression, value);
+            value = ApplyImplicitConversion(expression, value);
+            _currentNode = outerNode;
+            return value;
         }
 
         private Slot EmitExpressionCore(ExpressionSyntax expression)
@@ -388,6 +393,9 @@ namespace BetterUdon.Editor
                 if (TryGetDictionaryPairValue(property, receiverSyntax, out Slot pairValue))
                     return MaybeCloneStruct(pairValue);
 
+                if (TryEmitNameOfType(property, receiverSyntax, out Slot typeName))
+                    return typeName;
+
                 if (property.IsIndexer)
                 {
                     AddError("Indexers are not supported, use an array or a field instead.", memberAccess);
@@ -502,6 +510,15 @@ namespace BetterUdon.Editor
             if (binary.IsKind(SyntaxKind.AsExpression))
                 return EmitTypeTest(binary, true);
 
+            if (GetType(binary) is ITypeSymbol { TypeKind: TypeKind.Delegate } delegateType)
+            {
+                Slot first = Hold(EmitDelegateOperand(binary.Left, delegateType), MayHaveSideEffects(binary.Right));
+                return EmitDelegateUpdate(first, EmitDelegateOperand(binary.Right, delegateType), kind == SyntaxKind.AddExpression);
+            }
+
+            if (TryEmitTypeComparison(binary, out Slot sameType))
+                return sameType;
+
             Slot left = Hold(EmitExpression(binary.Left), MayHaveSideEffects(binary.Right));
             Slot right = EmitExpression(binary.Right);
 
@@ -563,6 +580,12 @@ namespace BetterUdon.Editor
 
         private Slot EmitStructEquality(Slot left, Slot right, ITypeSymbol structType, bool negate, SyntaxNode node)
         {
+            if (FindStructEquals(structType) is IMethodSymbol equals)
+            {
+                Slot equal = InlineMethod(equals, left, new List<Slot> { right }, node);
+                return negate ? EmitLogicalNot(equal) : equal;
+            }
+
             Slot result = NewSlot(_boolType, "structEq");
             Copy(ConstantSlot(_boolType, !negate), result);
 
@@ -713,7 +736,7 @@ namespace BetterUdon.Editor
             LValue target = EmitLValue(operandSyntax);
             if (target == null)
             {
-                AddError("Increment target is not assignable.", node);
+                AddError(DescribeUnassignable(operandSyntax), node);
                 return NewSlot(_intType, "bad");
             }
 
@@ -806,11 +829,14 @@ namespace BetterUdon.Editor
             if (IsDeconstruction(assignment))
                 return EmitDeconstruction(assignment);
 
+            if (TryEmitEventAccessor(assignment))
+                return null;
+
             LValue target = EmitHeldLValue(assignment.Left, MayHaveSideEffects(assignment.Right));
 
             if (target == null)
             {
-                AddError($"'{assignment.Left}' is not assignable.", assignment);
+                AddError(DescribeUnassignable(assignment.Left), assignment);
                 return NewSlot(GetType(assignment) ?? _objectType, "bad");
             }
 
@@ -858,6 +884,13 @@ namespace BetterUdon.Editor
             }
 
             Slot current = Hold(target.Get(true), MayHaveSideEffects(assignment.Right));
+
+            if (target.Type?.TypeKind == TypeKind.Delegate)
+            {
+                bool add = assignment.IsKind(SyntaxKind.AddAssignmentExpression);
+                return EmitStore(target, EmitDelegateUpdate(current, EmitDelegateOperand(assignment.Right, target.Type), add), assignment);
+            }
+
             Slot rightValue = EmitExpression(assignment.Right);
 
             IMethodSymbol operatorMethod = GetSymbolInfo(assignment).Symbol as IMethodSymbol;
@@ -1104,6 +1137,9 @@ namespace BetterUdon.Editor
         {
             if (targetType == null)
                 return ConstantSlot(_boolType, false);
+
+            if (value != null && _structsInObjects.TryGetValue(value, out ITypeSymbol structType))
+                sourceType = structType;
 
             if (UdonTypeSystem.IsNullable(sourceType, out ITypeSymbol underlying))
                 return SymbolEqualityComparer.Default.Equals(underlying, StripNullable(targetType))
@@ -1574,6 +1610,33 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
+                    // An indexer that a behaviour declares.
+                    if (indexerProperty != null && indexerProperty.IsIndexer && DerivesFromBetterUdon(indexerProperty.ContainingType) &&
+                        indexerProperty.DeclaringSyntaxReferences.Length > 0)
+                    {
+                        bool isOwn = containerSyntax != null && IsBehaviourReceiver(containerSyntax) && !IsRemoteMemberOf(indexerProperty);
+                        Slot behaviour = isOwn ? _thisSlot : Hold(emitContainer(), holdContainer);
+                        List<Slot> position = argumentList.Arguments
+                            .Select((argument, i) => Hold(EmitExpression(argument.Expression), hold || i < lastSideEffect))
+                            .ToList();
+
+                        Slot CallAccessor(IMethodSymbol accessor, List<Slot> values)
+                        {
+                            if (accessor != null)
+                                return isOwn
+                                    ? InlineMethod(accessor, behaviour, values, elementAccess)
+                                    : InlineRemoteMethod(accessor, behaviour, values, elementAccess);
+
+                            AddError($"'{elementAccess}' cannot be changed.", elementAccess);
+                            return null;
+                        }
+
+                        lvalue = new CallbackLValue(indexerProperty.Type,
+                            clone => MaybeCloneStruct(CallAccessor(indexerProperty.GetMethod, position.ToList())),
+                            value => CallAccessor(indexerProperty.SetMethod, position.Append(value).ToList()));
+                        return true;
+                    }
+
                     if (TryGetListElementType(containerType, out ITypeSymbol listElementType))
                     {
                         Slot listSlot = Hold(emitContainer(), holdContainer);
@@ -1756,7 +1819,7 @@ namespace BetterUdon.Editor
                         }
 
                         if (property.Name == "Capacity" &&
-                            TryGetListElementType(property.ContainingType, out ITypeSymbol capacityElementType))
+                            TryGetListElementType(Substitute(property.ContainingType), out ITypeSymbol capacityElementType))
                         {
                             Slot capacityList = EmitExpression(memberAccess.Expression);
                             lvalue = new CallbackLValue(_intType,
@@ -1766,9 +1829,9 @@ namespace BetterUdon.Editor
                         }
 
                         if (property.Name == "Capacity" &&
-                            (TryGetQueueElementType(property.ContainingType, out ITypeSymbol sequenceElementType) ||
-                             TryGetStackElementType(property.ContainingType, out sequenceElementType) ||
-                             TryGetHashSetElementType(property.ContainingType, out sequenceElementType)))
+                            (TryGetQueueElementType(Substitute(property.ContainingType), out ITypeSymbol sequenceElementType) ||
+                             TryGetStackElementType(Substitute(property.ContainingType), out sequenceElementType) ||
+                             TryGetHashSetElementType(Substitute(property.ContainingType), out sequenceElementType)))
                         {
                             Slot capacityCollection = EmitExpression(memberAccess.Expression);
                             lvalue = new CallbackLValue(_intType,
@@ -1778,7 +1841,7 @@ namespace BetterUdon.Editor
                         }
 
                         if (property.Name == "Capacity" &&
-                            TryGetDictionaryTypes(property.ContainingType, out ITypeSymbol capacityKeyType,
+                            TryGetDictionaryTypes(Substitute(property.ContainingType), out ITypeSymbol capacityKeyType,
                                 out ITypeSymbol capacityValueType))
                         {
                             Slot capacityDictionary = EmitExpression(memberAccess.Expression);

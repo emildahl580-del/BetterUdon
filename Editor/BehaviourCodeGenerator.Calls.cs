@@ -91,6 +91,10 @@ namespace BetterUdon.Editor
                 return NewSlot(_objectType, "bad");
             }
 
+            // In a generic method 'list.Add' belongs to a List<T>. The code below looks at the type of the elements.
+            if (!method.IsStatic && method.ContainingType.IsGenericType && !IsUserDefinedMethod(method))
+                method = SubstituteMember(method);
+
             bool isExtensionCall = method.ReducedFrom != null;
 
             if (isExtensionCall)
@@ -154,6 +158,9 @@ namespace BetterUdon.Editor
                     return EmitStructEquality(receiverValue, argumentValue, receiverType, false, invocation);
                 }
             }
+
+            if (method.Name == "Equals" && method.IsStatic && method.ContainingType.SpecialType == SpecialType.System_Object)
+                return EmitStaticEquals(invocation);
 
             List<Slot> arguments = new List<Slot>(invocation.ArgumentList.Arguments.Count);
             Slot instance = null;
@@ -273,6 +280,12 @@ namespace BetterUdon.Editor
 
             arguments.AddRange(bound);
 
+            if (FindValueImplementation(method, instance?.Type) is IMethodSymbol implementation)
+            {
+                method = implementation;
+                isUserMethod = IsUserDefinedMethod(method);
+            }
+
             if (TryEmitCompareTo(method, instance, arguments, invocation, out Slot compareResult))
                 return compareResult;
 
@@ -290,21 +303,6 @@ namespace BetterUdon.Editor
                 Slot dispatched = EmitClosedWorldDispatch(method, instance, arguments, invocation);
                 WriteReferences(refTargets, arguments);
                 return dispatched;
-            }
-
-            if (isUserMethod && IsRecursiveMethod(method))
-            {
-                bool onObject = instance != null && UdonTypeSystem.IsUserClass(method.ContainingType);
-
-                if (instance != null && !onObject && !IsThisReceiver(invocation))
-                {
-                    AddError($"'{method.Name}' is recursive, so it cannot be called on another behaviour.", invocation);
-                    return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
-                }
-
-                Slot recursive = EmitRecursiveCall(method, onObject ? instance : null, arguments, invocation);
-                WriteReferences(refTargets, arguments);
-                return recursive;
             }
 
             if (isUserMethod)
@@ -1035,13 +1033,12 @@ namespace BetterUdon.Editor
                     return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
                 }
 
+                if (IsRecursiveMethod(method))
+                    return EmitRecursiveCall(method, instance, arguments, out parameterSlots);
+
                 if (_methodsInProgress.Contains(method))
                 {
-                    AddError(method.MethodKind == MethodKind.Constructor
-                        ? $"The constructor of '{method.ContainingType.Name}' creates another '{method.ContainingType.Name}', which is " +
-                          "not supported. Create it outside the constructor."
-                        : $"'{method.Name}' is recursive. Mark it with [RecursiveMethod] so it can be compiled " +
-                             "as a callable block.", node);
+                    ReportRecursion(method);
                     return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
                 }
 
@@ -1072,6 +1069,9 @@ namespace BetterUdon.Editor
                                 Copy(ConvertTo(arguments[i], parameterType), parameterSlot);
                             else
                                 EmitDefaultValue(parameterSlot, parameterType);
+
+                            if (method.Name == "Equals" && i < arguments.Count && UdonTypeSystem.IsUserStruct(arguments[i]?.Type))
+                                _structsInObjects[parameterSlot] = arguments[i].Type;
 
                             BoxIfCaptured(parameter);
                         }
@@ -1122,7 +1122,19 @@ namespace BetterUdon.Editor
         {
             ITypeSymbol type = GetType(creationExpression);
 
+            // 'new Action(Method)'
+            if (type?.TypeKind == TypeKind.Delegate && argumentList?.Arguments.Count == 1)
+                return EmitDelegateOperand(Unwrap(argumentList.Arguments[0].Expression), type);
+
+
             IMethodSymbol constructor = GetSymbolInfo(creationExpression).Symbol as IMethodSymbol;
+
+            if (constructor != null && !IsUserDefinedMethod(constructor) && constructor.Parameters.Any(parameter => IsComparer(parameter.Type)))
+            {
+                AddError(UdonAlternatives.Comparers, creationExpression);
+                return NewSlot(type, "bad");
+            }
+
             List<Slot> arguments = EmitConstructorArguments(constructor, argumentList, creationExpression, out LValue[] references);
             Slot created = EmitObjectCreation(creationExpression, type, constructor, arguments, argumentList, initializer);
             WriteReferences(references, arguments);
@@ -1188,6 +1200,10 @@ namespace BetterUdon.Editor
                 Copy(arguments.Count > 0 ? ConvertTo(arguments[0], type) : ConstantSlot(_objectType, null), nullable);
                 return nullable;
             }
+
+            // 'new T()' does not name the constructor.
+            if (constructor == null && UdonTypeSystem.IsUserClass(type))
+                constructor = ((INamedTypeSymbol)type).InstanceConstructors.FirstOrDefault(candidate => candidate.Parameters.Length == 0);
 
             if (UdonTypeSystem.IsUserClass(type))
                 return EmitClassCreation((INamedTypeSymbol)type, constructor, arguments, initializer, creationExpression);
@@ -1424,13 +1440,21 @@ namespace BetterUdon.Editor
                     continue;
                 }
 
-                if (!(expression is AssignmentExpressionSyntax assignment) || assignment.Left is ImplicitElementAccessSyntax)
+                if (!(expression is AssignmentExpressionSyntax assignment))
                 {
                     AddError("This initializer entry is not supported. Assign it after creating the object.", expression);
                     continue;
                 }
 
                 ISymbol member = GetSymbolInfo(assignment.Left).Symbol;
+
+                // 'new Grid { [3] = 9 }'
+                if (assignment.Left is ImplicitElementAccessSyntax access && member is IPropertySymbol indexer)
+                {
+                    List<Slot> position = access.ArgumentList.Arguments.Select(argument => Hold(EmitExpression(argument.Expression))).ToList();
+                    InitializeMember(ObjectPropertyLValue(target, indexer, assignment, position), assignment.Right);
+                    continue;
+                }
                 IPropertySymbol property = member as IPropertySymbol;
                 IFieldSymbol field = member as IFieldSymbol ??
                     (property != null && !IsVirtualObjectProperty(property) ? GetBackingField(property) : null);

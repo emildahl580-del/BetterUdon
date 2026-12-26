@@ -75,13 +75,19 @@ namespace BetterUdon.Editor
 
             using (PushScope())
             {
+                List<Slot> arguments = new List<Slot>();
+
                 foreach (IParameterSymbol parameter in method.Parameters)
                 {
                     Slot slot = GetParameterSlot(method.Name + "_" + parameter.Name + "__param", parameter.Type);
                     _scopes[_scopes.Count - 1][parameter] = slot;
+                    arguments.Add(slot);
                 }
 
-                EmitMethodBody(method, returnContext);
+                if (IsRecursiveMethod(method))
+                    EmitRecursiveEntryPoint(method, arguments, null);
+                else
+                    EmitMethodBody(method, returnContext);
             }
 
             _asm.MarkLabel(returnContext.EndLabel);

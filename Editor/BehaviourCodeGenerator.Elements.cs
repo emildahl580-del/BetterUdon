@@ -177,10 +177,17 @@ namespace BetterUdon.Editor
         private Slot EmitCast(CastExpressionSyntax cast)
         {
             ITypeSymbol type = GetType(cast);
+
+            // '(Action)Method'
+            if (type?.TypeKind == TypeKind.Delegate)
+                return EmitDelegateOperand(Unwrap(cast.Expression), type);
+
             Slot value = EmitExpression(cast.Expression);
 
             if (GetSymbolInfo(cast).Symbol is IMethodSymbol { MethodKind: MethodKind.Conversion } conversion)
                 value = EmitUserConversion(conversion, value, cast);
+            else
+                EmitCheckCast(value, type, cast);
 
             value = ConvertTo(value, type);
 

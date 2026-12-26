@@ -213,6 +213,8 @@ namespace BetterUdon.Editor
             {
                 while (_pendingRecursiveBlocks.Count > 0)
                     EmitRecursiveBlock(_pendingRecursiveBlocks.Dequeue());
+
+                EmitPendingHelpers();
             }
             while (CreateMissingDispatchers() | EmitPendingDelegateHandlers() | EmitPendingObjectDispatchers());
 

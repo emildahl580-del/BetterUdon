@@ -273,6 +273,12 @@ namespace BetterUdon.Editor
                     return true;
                 }
 
+                if (isObjectMember && method.Name == "Equals" && MayHoldObject(instance.Type))
+                {
+                    result = EmitValueEquality(instance, arguments[0], _objectType, invocation);
+                    return true;
+                }
+
                 if (!isObjectMember || method.Name != "ToString" || !MayPrintObject(instance.Type))
                     return false;
 
@@ -393,9 +399,7 @@ namespace BetterUdon.Editor
                 return null;
             }
 
-            return IsRecursiveMethod(implementation)
-                ? EmitRecursiveCall(implementation, receiver, arguments, node)
-                : InlineMethod(implementation, receiver, arguments, node);
+            return InlineMethod(implementation, receiver, arguments, node);
         }
 
         /// <summary>What an object does for a member that no class overrides.</summary>
