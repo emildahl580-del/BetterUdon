@@ -49,12 +49,14 @@ namespace BetterUdon.Editor
                 _asm.MarkEntryPoint("_onVarChange_" + name);
                 _exportedEntryPoints.Add("_onVarChange_" + name);
 
-                string end = NewLabel("changeNoted");
+                string end = NewLabel("changeNoted"), local = NewLabel("changeByOwner");
+                EmitJumpIfOwner(local);
                 _asm.JumpIfFalse(EmitNot(callback.Changed), end);
                 _asm.Copy(old, callback.Previous);
                 _asm.Copy(ConstantSlot(_boolType, true), callback.Changed);
                 _asm.MarkLabel(end);
                 EmitArrivalNote();
+                _asm.MarkLabel(local);
                 Halt();
             }
         }

@@ -89,7 +89,7 @@ namespace BetterUdon.Editor
             _syncMirrors.Add(mirror);
 
             if (_syncVersion == null)
-                _syncVersion = AddSyncMirrorSlot("__sync_version", _model.Compilation.GetSpecialType(SpecialType.System_Byte));
+                _syncVersion = AddSyncMirrorSlot("__sync_version", _intType);
 
             return true;
         }
@@ -324,7 +324,7 @@ namespace BetterUdon.Editor
                 return;
 
             string end = NewLabel("syncNeverPacked");
-            _asm.JumpIfFalse(EmitNot(EmitObjectEquals(_syncVersion, ConstantSlot(_syncVersion.Type, (byte)0))), end);
+            _asm.JumpIfFalse(EmitBinaryOperator(_syncVersion, IntConstant(0), _intType, "op_Inequality", _boolType, null), end);
 
             foreach (SyncedStructMirror mirror in _syncMirrors)
             {

@@ -38,6 +38,14 @@ namespace BetterUdon.Tests
         private Player _current;
         private int _lastId;
 
+        /// <summary>
+        /// Messages with a delay of their own. What one player sends reaches the server in that order, and the
+        /// server passes everything on in one order that is the same for all, but at a different time for each.
+        /// </summary>
+        private readonly SortedDictionary<int, Queue<Action>> _delayed = new SortedDictionary<int, Queue<Action>>();
+        private readonly Dictionary<string, int> _ownersOnServer = new Dictionary<string, int>();
+        private readonly bool _hasDelays;
+
         /// <summary>Whoever joins has the values before the first event of the program, which happens in VRChat too.</summary>
         public bool ValuesBeforeStart;
 
@@ -47,14 +55,26 @@ namespace BetterUdon.Tests
         /// <summary>Everyone sends without OnPreSerialization, as when their object was never active.</summary>
         public bool WithoutPreSerialization;
 
-        public Network(string typeName, UdonOptimizationFlags level)
+        public Network(string typeName, UdonOptimizationFlags level, bool hasDelays = false)
         {
+            _hasDelays = hasDelays;
             _type = Program.Cases.Behaviours.Single(t => t.Name == typeName);
             _level = level;
             Networking.Simulation = this;
+            PlayerLoop.Reset();
+            PlayerLoop.ForPlayer = run =>
+            {
+                Player player = _current;
+                return () => As(player, run);
+            };
         }
 
-        public void Dispose() => Networking.Simulation = null;
+        public void Dispose()
+        {
+            Networking.Simulation = null;
+            PlayerLoop.ForPlayer = null;
+            PlayerLoop.Reset();
+        }
 
         /// <summary>What was logged since the last call, each line with the name of the player it was logged for.</summary>
         public string TakeLog()
@@ -66,8 +86,11 @@ namespace BetterUdon.Tests
 
         #region What a test does
 
-        public Player Join(string name)
+        /// <param name="inactive">Whether the object of the behaviour is inactive in the scene.</param>
+        /// <param name="valuesFirst">Whether the current values arrive before Start, which happens when loading takes long.</param>
+        public Player Join(string name, bool inactive = false, bool valuesFirst = false)
         {
+            valuesFirst |= ValuesBeforeStart;
             Player joined = new Player { Id = ++_lastId, Name = name };
             _players.Add(joined);
 
@@ -83,17 +106,28 @@ namespace BetterUdon.Tests
                 joined.World = new World(t => last = Program.Cases.Compile(t, _level), udon =>
                 {
                     _programs[udon] = last;
-                    string created = joined.World.Behaviours.Single(b => b.Value == udon).Key;
-                    if (ValuesBeforeStart && _players[0] != joined)
-                        Receive(joined, created, Collect(_players.Single(p => p.Id == _players[0].Owners[created]), created));
+                    udon.HasStarted = false;
                 });
-                joined.World.Create(_type, Root);
+                joined.World.Create(_type, Root).gameObject.SetActive(!inactive);
             });
 
-            foreach (string name_ in joined.World.Behaviours.Keys)
-                joined.Owners[name_] = _players[0] == joined ? joined.Id : _players[0].Owners[name_];
+            foreach (string behaviour in joined.World.Behaviours.Keys)
+                _ownersOnServer.TryAdd(behaviour, joined.Id);
 
-            RaiseOnAll(joined, "_start");
+            foreach (string name_ in joined.World.Behaviours.Keys)
+                joined.Owners[name_] = _players[0] == joined ? joined.Id : _hasDelays ? _ownersOnServer[name_] : _players[0].Owners[name_];
+
+            if (valuesFirst)
+            {
+                SendCurrentValues(joined);
+                while (_messages.Count > 0)
+                    _messages.Dequeue()();
+                while (_delayed.TryGetValue(joined.Id, out Queue<Action> waiting) && waiting.Count > 0)
+                    waiting.Dequeue()();
+            }
+
+            foreach (UdonBehaviour behaviour in joined.World.Behaviours.Values)
+                As(joined, behaviour.Start);
 
             foreach (Player player in _players)
             {
@@ -101,15 +135,21 @@ namespace BetterUdon.Tests
                     RaiseOnAll(player, "_onPlayerJoined", ("onPlayerJoinedPlayer", player.Apis[other.Id]));
             }
 
-            // Someone who joins late gets the current values without the owner asking for it, but no old events.
-            foreach (string behaviour in joined.World.Behaviours.Keys)
-            {
-                Player owner = _players.Single(p => p.Id == _players[0].Owners[behaviour]);
-                if (owner != joined && !ValuesBeforeStart && VmOf(owner, behaviour).Program.SyncModes.Count > 0)
-                    Serialize(owner, behaviour, new List<Player> { joined });
-            }
+            if (!valuesFirst)
+                SendCurrentValues(joined);
 
             return joined;
+        }
+
+        /// <summary>Someone who joins late gets the current values without the owner asking for it, but no old events.</summary>
+        private void SendCurrentValues(Player joined)
+        {
+            foreach (string behaviour in joined.World.Behaviours.Keys)
+            {
+                Player owner = _players.Single(p => p.Id == (_hasDelays ? _ownersOnServer : _players[0].Owners)[behaviour]);
+                if (owner != joined && VmOf(owner, behaviour).Program.SyncModes.Count > 0)
+                    Serialize(owner, behaviour, new List<Player> { joined });
+            }
         }
 
         public void Leave(Player left)
@@ -128,6 +168,48 @@ namespace BetterUdon.Tests
             }
         }
 
+        /// <summary>Someone leaves while messages are on their way. The others hear about it at different times.</summary>
+        public void LeaveLater(Player left)
+        {
+            Player master = _players.First(p => p != left);
+            _players.Remove(left);
+            _delayed.Remove(left.Id);
+            List<string> owned = _ownersOnServer.Where(o => o.Value == left.Id).Select(o => o.Key).ToList();
+            owned.ForEach(behaviour => _ownersOnServer[behaviour] = master.Id);
+
+            foreach (Player player in _players)
+            {
+                Later(player.Id, () =>
+                {
+                    RaiseOnAll(player, "_onPlayerLeft", ("onPlayerLeftPlayer", player.Apis[left.Id]));
+                    foreach (string behaviour in owned)
+                        ChangeOwner(player, behaviour, master.Id);
+                });
+            }
+        }
+
+        /// <summary>One message arrives, for a random player or at the server. False when there is none.</summary>
+        public bool DeliverOne(Random random)
+        {
+            List<Queue<Action>> waiting = _delayed.Values.Where(q => q.Count > 0).ToList();
+            if (waiting.Count == 0)
+                return false;
+
+            waiting[random.Next(waiting.Count)].Dequeue()();
+            return true;
+        }
+
+        public IReadOnlyList<Player> Players => _players;
+        public Player OwnerOnServer(string behaviour = Root) => _players.Single(p => p.Id == _ownersOnServer[behaviour]);
+
+        /// <summary>A lane is the number of the player who receives, or minus that of the player who sends.</summary>
+        private void Later(int lane, Action message)
+        {
+            if (!_delayed.TryGetValue(lane, out Queue<Action> queue))
+                _delayed[lane] = queue = new Queue<Action>();
+            queue.Enqueue(message);
+        }
+
         /// <summary>Runs an event of the behaviour for one player only, such as a click.</summary>
         public void Run(Player player, string eventName) => As(player, () => player.World.Behaviours[Root].SendCustomEvent(eventName));
 
@@ -136,12 +218,21 @@ namespace BetterUdon.Tests
         /// <summary>Everything that is on its way arrives, and what that causes too.</summary>
         public void Deliver()
         {
-            for (int i = 0; _messages.Count > 0; i++)
+            int sent = 0;
+
+            do
             {
-                if (i > 1000)
-                    throw new UdonException("the players never stop sending");
-                _messages.Dequeue()();
+                while (_messages.Count > 0)
+                {
+                    if (++sent > 1000)
+                        throw new UdonException("the players never stop sending");
+                    _messages.Dequeue()();
+                }
+
+                if (!PlayerLoop.RunFrames(1000))
+                    throw new UdonException("a delayed event never stops");
             }
+            while (_messages.Count > 0);
         }
 
         /// <summary>Lets time pass for everyone, for what waits for a later frame.</summary>
@@ -149,12 +240,6 @@ namespace BetterUdon.Tests
         {
             if (!PlayerLoop.RunFrames(100))
                 throw new UdonException("something waits for frames forever");
-        }
-
-        public void RunLater(UdonBehaviour behaviour, Action action)
-        {
-            Player player = _current;
-            PlayerLoop.NextFrame(() => As(player, action), 1);
         }
 
         /// <summary>Behaviours with continuous sync are sent all the time, without RequestSerialization.</summary>
@@ -186,6 +271,20 @@ namespace BetterUdon.Tests
 
             // The player who asks does not wait for the answer.
             ChangeOwner(requester, name, newOwner.playerId);
+
+            if (_hasDelays)
+            {
+                Later(-requester.Id, () =>
+                {
+                    if (_players.All(p => p.Id != newOwner.playerId))
+                        return;
+                    _ownersOnServer[name] = newOwner.playerId;
+                    foreach (Player player in _players)
+                        Later(player.Id, () => ChangeOwner(player, name, newOwner.playerId));
+                });
+                return;
+            }
+
             Player previous = _players.Single(p => p.Id == previousId);
 
             _messages.Enqueue(() =>
@@ -202,7 +301,7 @@ namespace BetterUdon.Tests
             string name = behaviour.gameObject.name;
 
             if (sender.Owners[name] == sender.Id && ModeOf(sender, name) == Networking.SyncType.Manual)
-                _messages.Enqueue(() => Serialize(sender, name, _players.Where(p => p != sender).ToList()));
+                Send(sender, () => Serialize(sender, name, _players.Where(p => p != sender).ToList()));
         }
 
         public void SendEvent(UdonBehaviour behaviour, NetworkEventTarget target, string eventName, object[] parameters)
@@ -243,6 +342,14 @@ namespace BetterUdon.Tests
         }
 
         #endregion
+
+        private void Send(Player sender, Action message)
+        {
+            if (_hasDelays)
+                Later(-sender.Id, message);
+            else
+                _messages.Enqueue(message);
+        }
 
         private static object Copy(object value) => value is Array array ? array.Clone() : value;
 
@@ -288,7 +395,7 @@ namespace BetterUdon.Tests
         private bool Raise(Player player, string behaviour, string eventName, params (string, object)[] arguments)
         {
             UdonVm vm = VmOf(player, behaviour);
-            if (!vm.HasEvent(eventName))
+            if (!vm.HasEvent(eventName) || !player.World.Behaviours[behaviour].HasStarted)
                 return false;
 
             As(player, () =>
@@ -323,7 +430,7 @@ namespace BetterUdon.Tests
 
         private void Serialize(Player sender, string behaviour, List<Player> receivers)
         {
-            if (sender.Owners[behaviour] != sender.Id)
+            if (sender.Owners[behaviour] != sender.Id || _hasDelays && _ownersOnServer[behaviour] != sender.Id)
                 return;
 
             Dictionary<string, object> values = Collect(sender, behaviour);
@@ -331,7 +438,7 @@ namespace BetterUdon.Tests
 
             foreach (Player receiver in receivers)
             {
-                _messages.Enqueue(() =>
+                Action arrive = () =>
                 {
                     // Whoever took the object in the meantime keeps their own values.
                     if (receiver.Owners[behaviour] == receiver.Id)
@@ -341,7 +448,12 @@ namespace BetterUdon.Tests
 
                     if (!WithoutDeserialization)
                         Raise(receiver, behaviour, "_onDeserialization", ("onDeserializationResult", new VRC.Udon.Common.DeserializationResult { sendTime = 1f }));
-                });
+                };
+
+                if (_hasDelays)
+                    Later(receiver.Id, arrive);
+                else
+                    _messages.Enqueue(arrive);
             }
         }
 

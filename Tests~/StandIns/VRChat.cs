@@ -33,7 +33,6 @@ namespace VRC.SDKBase
         void SetOwner(VRCPlayerApi player, GameObject obj);
         void RequestSerialization(VRC.Udon.UdonBehaviour behaviour);
         void SendEvent(VRC.Udon.UdonBehaviour behaviour, VRC.Udon.Common.Interfaces.NetworkEventTarget target, string eventName, object[] parameters);
-        void RunLater(VRC.Udon.UdonBehaviour behaviour, Action action);
     }
 
     public static class Networking
@@ -116,11 +115,30 @@ namespace VRC.Udon
     {
         public IBehaviourBackend Backend;
 
+        /// <summary>
+        /// The first OnEnable and Start run together, in the first frame in which the object is active. Until then
+        /// only custom events, delayed events and changes of variables reach the program.
+        /// </summary>
+        public bool HasStarted = true;
+
+        internal void Start()
+        {
+            if (HasStarted || !gameObject.activeInHierarchy)
+                return;
+
+            HasStarted = true;
+            foreach (string name in new[] { "_onEnable", "_start" })
+            {
+                if (Backend.HasEvent(name))
+                    Backend.RunEvent(name);
+            }
+        }
+
         public void SendCustomEvent(string eventName)
         {
             if (Backend.HasEvent(eventName))
                 Backend.RunEvent(eventName);
-            else
+            else if (!eventName.StartsWith("__"))
                 Debug.Log("[Udon] no event '" + eventName + "'");
         }
 
@@ -137,6 +155,13 @@ namespace VRC.Udon
 
         internal override void ActiveChanged(bool active)
         {
+            if (!HasStarted)
+            {
+                if (active)
+                    PlayerLoop.NextFrame(Start);
+                return;
+            }
+
             foreach (string name in active ? new[] { "OnEnable", "_onEnable" } : new[] { "OnDisable", "_onDisable" })
             {
                 if (Backend != null && Backend.HasEvent(name))
@@ -155,9 +180,7 @@ namespace VRC.Udon
 
         public void SendCustomEventDelayedFrames(string eventName, int delayFrames, EventTiming eventTiming = EventTiming.Update)
         {
-            if (eventName.StartsWith("__") && Networking.Simulation != null)
-                Networking.Simulation.RunLater(this, () => SendCustomEvent(eventName));
-            else if (eventName.StartsWith("__") && delayFrames == 1)
+            if (eventName.StartsWith("__") && delayFrames == 1)
                 PlayerLoop.NextFrame(() => SendCustomEvent(eventName), 1);
             else
                 Debug.Log("[Delayed] " + eventName + " in " + delayFrames + " frames");

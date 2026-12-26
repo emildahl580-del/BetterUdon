@@ -114,7 +114,7 @@ namespace BetterUdon.Tests
             }
 
             string enabled = _programFor == null ? "OnEnable" : "_onEnable";
-            if (udon.Backend.HasEvent(enabled))
+            if (udon.HasStarted && udon.Backend.HasEvent(enabled))
                 udon.Backend.RunEvent(enabled);
 
             return result;

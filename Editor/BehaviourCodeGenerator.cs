@@ -207,6 +207,8 @@ namespace BetterUdon.Editor
 
                 _asm.MarkEntryPoint(name);
                 _exportedEntryPoints.Add(name);
+                if (NotesArrivals)
+                    EmitUnpackBeforeStart();
                 if (startsSync)
                     EmitCallbacksAfterStart();
                 Halt();

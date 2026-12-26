@@ -8,7 +8,7 @@ namespace BetterUdon.Tests
     /// <summary>The behaviours of Cases/Multiplayer.cs with several players, see Harness/Network.cs.</summary>
     internal static class Multiplayer
     {
-        private static void Play(string typeName, Action<Network> test)
+        internal static void Play(string typeName, Action<Network> test)
         {
             foreach (UdonOptimizationFlags level in CaseLibrary.Levels)
             {
@@ -24,7 +24,7 @@ namespace BetterUdon.Tests
             }
         }
 
-        private static void Expect(Network network, string step, string expected)
+        internal static void Expect(Network network, string step, string expected)
         {
             network.Deliver();
             string actual = network.TakeLog();

@@ -42,6 +42,9 @@ namespace UnityEngine
 
         private static readonly List<Waiting> _waiting = new List<Waiting>();
 
+        /// <summary>With several players, what makes something that waits run for the player it was started for.</summary>
+        internal static Func<Action, Action> ForPlayer;
+
         public static void Reset()
         {
             _waiting.Clear();
@@ -52,7 +55,7 @@ namespace UnityEngine
         internal static void After(float seconds, Action run) => Add(Math.Max(seconds, 0f), run, 0);
 
         private static void Add(float seconds, Action run, int group) =>
-            _waiting.Add(new Waiting { Frame = Time.frameCount + 1, Time = Time.timeAsDouble + seconds, Group = group, Run = run });
+            _waiting.Add(new Waiting { Frame = Time.frameCount + 1, Time = Time.timeAsDouble + seconds, Group = group, Run = ForPlayer?.Invoke(run) ?? run });
 
         public static System.Threading.Tasks.Task Delay(TimeSpan time) => Delay((int)time.TotalMilliseconds);
 
