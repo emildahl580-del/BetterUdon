@@ -66,6 +66,32 @@ namespace BetterUdon.Tests
             }
         }
 
+        /// <summary>The client looks the parameters up by the names in the metadata, writes them and raises the event.</summary>
+        [HostTest]
+        public static void NetworkCallableParameters()
+        {
+            System.Type type = Program.Cases.Behaviours.Single(t => t.Name == "NetworkCallableDamage");
+
+            foreach (UdonOptimizationFlags level in CaseLibrary.Levels)
+            {
+                VRC.SDK3.UdonNetworkCalling.NetworkCallingEntrypointMetadata call = Program.Cases.Compile(type, level).NetworkMetadata.Single();
+                UdonVm vm = (UdonVm)new Player("Receiver", type, level).Behaviour.Backend;
+                object[] arguments = { 12, "fire" };
+
+                for (int i = 0; i < arguments.Length; i++)
+                {
+                    if (call.Parameters[i].Type != arguments[i].GetType())
+                        throw new UdonException($"parameter {i} is described as {call.Parameters[i].Type}");
+                    vm.SetVariable(call.Parameters[i].Name, arguments[i]);
+                }
+
+                vm.RunEvent(call.Name);
+                string actual = string.Join(" | ", TestLog.Take());
+                if (actual != "fire hits for 12" || call.Attribute.MaxEventsPerSecond != 5)
+                    throw new UdonException($"optimization {level}: {actual}, {call.Attribute.MaxEventsPerSecond} per second");
+            }
+        }
+
         [HostTest] public static void Values() => Transfer("SyncedValues", "7 | hello | 1,2,3", "Change");
         [HostTest] public static void Struct() => Transfer("SyncedStruct", "Ann 30 (1.00, 2.00, 3.00)", "Change");
         [HostTest] public static void StructArray() => Transfer("SyncedStructArray", "2: Ann 1, Bob 2", "Change");
