@@ -67,8 +67,11 @@ namespace BetterUdon.Editor
 
             if (changed)
             {
-                BetterUdonEditorUtility.SyncFieldsToUdon(behaviour);
-                EditorUtility.SetDirty(behaviour);
+                foreach (BetterUdonBehaviour edited in targets.OfType<BetterUdonBehaviour>())
+                {
+                    BetterUdonEditorUtility.SyncFieldsToUdon(edited);
+                    EditorUtility.SetDirty(edited);
+                }
             }
         }
 

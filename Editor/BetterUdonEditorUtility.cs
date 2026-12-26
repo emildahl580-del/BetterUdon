@@ -28,6 +28,15 @@ namespace BetterUdon.Editor
             string path = GetProgramAssetPath(behaviourType);
             BetterUdonProgramAsset asset = AssetDatabase.LoadAssetAtPath<BetterUdonProgramAsset>(path);
 
+            // Another namespace can have a behaviour with the same name, which needs a program of its own.
+            Type owner = asset != null && asset.sourceScript != null ? asset.sourceScript.GetClass() : null;
+
+            if (owner != null && owner != behaviourType && owner.Name == behaviourType.Name)
+            {
+                path = $"{ProgramAssetFolder}/{behaviourType.FullName}.asset";
+                asset = AssetDatabase.LoadAssetAtPath<BetterUdonProgramAsset>(path);
+            }
+
             if (asset != null || !createIfMissing)
                 return asset;
 
@@ -166,39 +175,31 @@ namespace BetterUdon.Editor
             return null;
         }
 
+        private static readonly HashSet<int> _reportedSyncConflicts = new HashSet<int>();
+
         /// <summary>
         /// Selects the synchronisation mode the program needs. A program with synced variables uses
         /// manual sync, so values are sent by <c>RequestSerialization()</c>; interpolation can only be
-        /// done by continuous sync. Programs without synced variables keep whatever mode the
-        /// behaviour already has, because <c>SendCustomNetworkEvent</c> also needs a sync mode.
+        /// done by continuous sync. Setting the mode changes every synced behaviour on the GameObject.
         /// </summary>
         private static void ApplySyncMode(UdonBehaviour udonBehaviour, BetterUdonProgramAsset programAsset)
         {
-            VRC.SDKBase.Networking.SyncType desired;
+            List<(SyncNeed, VRC.SDKBase.Networking.SyncType)> others = udonBehaviour.GetComponents<UdonBehaviour>()
+                .Where(other => other != null && other != udonBehaviour)
+                .Select(other => (other.programSource is BetterUdonProgramAsset asset ? GetSyncNeed(asset) : SyncNeed.Any, other.SyncMethod))
+                .ToList();
 
-            switch (programAsset.SyncModeOverride)
+            VRC.SDKBase.Networking.SyncType desired =
+                BetterUdonSyncModes.Choose(GetSyncNeed(programAsset), udonBehaviour.SyncMethod, others, out bool conflict);
+
+            if (conflict)
             {
-                case 1: // None
-                    desired = VRC.SDKBase.Networking.SyncType.None;
-                    break;
+                if (_reportedSyncConflicts.Add(udonBehaviour.gameObject.GetInstanceID()))
+                    Debug.LogWarning($"[BetterUdon] '{udonBehaviour.gameObject.name}' has behaviours that need manual sync and others that need " +
+                                     "continuous sync. VRChat has one mode per GameObject: put them on different objects.", udonBehaviour.gameObject);
 
-                case 2: // NoVariableSync: network events need a mode, nothing is synced
-                case 3: // Continuous
-                    desired = VRC.SDKBase.Networking.SyncType.Continuous;
-                    break;
-
-                case 4: // Manual
-                    desired = VRC.SDKBase.Networking.SyncType.Manual;
-                    break;
-
-                default: // Any: derive from the synced fields
-                    if (!programAsset.HasSyncedVariables)
-                        return;
-
-                    desired = programAsset.SyncNeedsContinuous
-                        ? VRC.SDKBase.Networking.SyncType.Continuous
-                        : VRC.SDKBase.Networking.SyncType.Manual;
-                    break;
+                // Changing it would only take the mode away from the other one.
+                return;
             }
 
             if (udonBehaviour.SyncMethod == desired)
@@ -207,6 +208,9 @@ namespace BetterUdon.Editor
             udonBehaviour.SyncMethod = desired;
             EditorUtility.SetDirty(udonBehaviour);
         }
+
+        private static SyncNeed GetSyncNeed(BetterUdonProgramAsset asset) =>
+            BetterUdonSyncModes.GetNeed(asset.SyncModeOverride, asset.HasSyncedVariables, asset.SyncNeedsContinuous);
 
         private static readonly Dictionary<string, FieldInfo[]> _fieldCache = new Dictionary<string, FieldInfo[]>();
 
@@ -455,6 +459,30 @@ namespace BetterUdon.Editor
             }
 
             AssetDatabase.SaveAssets();
+        }
+
+        /// <summary>
+        /// Logs every program that did not compile, with a link to its asset. Udon keeps running the last version
+        /// that did compile, so without a message an error looks like a change that has no effect.
+        /// </summary>
+        public static int ReportErrors()
+        {
+            int count = 0;
+
+            foreach (string guid in AssetDatabase.FindAssets("t:BetterUdonProgramAsset"))
+            {
+                BetterUdonProgramAsset asset = AssetDatabase.LoadAssetAtPath<BetterUdonProgramAsset>(AssetDatabase.GUIDToAssetPath(guid));
+
+                // An asset whose script was deleted is only a leftover.
+                if (asset == null || asset.sourceScript == null || string.IsNullOrEmpty(asset.AssemblyError))
+                    continue;
+
+                count++;
+                Debug.LogError($"[BetterUdon] '{asset.name}' does not compile. Its last working program, if there is one, " +
+                               $"stays in use.\n{asset.AssemblyError}", asset);
+            }
+
+            return count;
         }
 
         /// <summary>

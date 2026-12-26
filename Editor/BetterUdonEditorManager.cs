@@ -27,6 +27,11 @@ namespace BetterUdon.Editor
                 BetterUdonEditorUtility.CompileAll();
                 BetterUdonEditorUtility.SyncAll(true);
             }
+            else if (state == PlayModeStateChange.EnteredPlayMode)
+            {
+                // Not earlier, because the console is cleared when play mode starts.
+                BetterUdonEditorUtility.ReportErrors();
+            }
         }
 
         [PostProcessScene]
@@ -61,6 +66,9 @@ namespace BetterUdon.Editor
                 if (BuildPipeline.isBuildingPlayer)
                     UnityEngine.Object.DestroyImmediate(behaviour);
             }
+
+            if (BuildPipeline.isBuildingPlayer)
+                BetterUdonEditorUtility.ReportErrors();
         }
 
         [MenuItem("Tools/BetterUdon/Compile All Programs")]
@@ -68,7 +76,10 @@ namespace BetterUdon.Editor
         {
             BetterUdonEditorUtility.CompileAll();
             BetterUdonEditorUtility.SyncAll(true);
-            Debug.Log("[BetterUdon] Compiled all programs.");
+            int errors = BetterUdonEditorUtility.ReportErrors();
+            Debug.Log(errors == 0
+                ? "[BetterUdon] Compiled all programs."
+                : $"[BetterUdon] Compiled all programs, {errors} of them with errors.");
         }
 
         [MenuItem("Tools/BetterUdon/Setup Scene Behaviours")]

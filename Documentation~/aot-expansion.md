@@ -3,7 +3,7 @@
 Goal: cover as much C# as possible by lowering to ordinary Udon assembly. No interpreter,
 no custom runtime, no scene helper required for core language features.
 
-This file is the working checklist for the `feature-expansion` branch. Keep it updated as
+This file is the working checklist of the compiler. Keep it updated as
 items land, and add new findings under the relevant section rather than keeping them in chat.
 
 Status values: `[x]` done and verified, `[~]` in progress, `[—]` out of scope or blocked by the
@@ -15,7 +15,7 @@ project's C# 9 language level.
 - [x] Save and restore the caller's frame when the target is another recursive method.
 - [x] Forward calls to a recursive method whose block is not emitted yet.
 - [x] Static recursive methods, in any class, compiled when they are first called.
-- [x] Reject generic, inherited and cross-behaviour recursive methods with clear diagnostics.
+- [x] Generic, inherited and cross-behaviour recursive methods.
 - [x] Verify direct recursion, mutual recursion, locals, struct returns and 600 alternating frames.
 
 ## 2. Monomorphisation

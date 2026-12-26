@@ -62,9 +62,18 @@ namespace BetterUdon.Tests
     internal sealed class World
     {
         private readonly Func<Type, BetterUdonCompileResult> _programFor;
+        private readonly Action<UdonBehaviour> _created;
+
+        /// <summary>Every behaviour that was created, by the name of its object. Names are the same for every player.</summary>
+        public readonly Dictionary<string, UdonBehaviour> Behaviours = new Dictionary<string, UdonBehaviour>();
 
         /// <param name="programFor">Finds the compiled program of a type, or null to run plain C#.</param>
-        public World(Func<Type, BetterUdonCompileResult> programFor) { _programFor = programFor; }
+        /// <param name="created">Called for each behaviour before its first event.</param>
+        public World(Func<Type, BetterUdonCompileResult> programFor, Action<UdonBehaviour> created = null)
+        {
+            _programFor = programFor;
+            _created = created;
+        }
 
         /// <summary>Creates a behaviour and returns its <see cref="UdonBehaviour"/>.</summary>
         public UdonBehaviour Create(Type type, string name = "Host") => CreateBehaviour(type, name, 0).GetComponent<UdonBehaviour>();
@@ -74,6 +83,7 @@ namespace BetterUdon.Tests
             GameObject owner = CreateObject(name);
             UdonBehaviour udon = new UdonBehaviour();
             owner.Add(udon);
+            Behaviours[name] = udon;
             Component result = udon;
 
             if (_programFor == null)
@@ -91,12 +101,15 @@ namespace BetterUdon.Tests
                     throw new UdonException("compile error: " + string.Join(" | ", compiled.Diagnostics));
 
                 udon.Backend = new UdonVm(new UdonProgram(compiled.Assembly, compiled.HeapSize), compiled.HeapInitialValues, udon);
+                _created?.Invoke(udon);
             }
 
             foreach (FieldInfo field in FieldsOf(type).Where(IsSerialized))
             {
                 object value = CreateReference(field, name + "." + field.Name, depth);
-                if (value != null)
+                if (value != null && udon.Backend is UdonVm vm && vm.HasVariable(field.Name))
+                    vm.InitializeVariable(field.Name, value);
+                else if (value != null)
                     udon.SetProgramVariable(field.Name, value);
             }
 

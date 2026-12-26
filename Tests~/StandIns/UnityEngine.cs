@@ -173,7 +173,11 @@ namespace UnityEngine
         public override string ToString() => $"({x:F2}, {y:F2}, {z:F2})";
     }
 
-    public struct Vector4 { public float x, y, z, w; }
+    public struct Vector4
+    {
+        public float x, y, z, w;
+        public Vector4(float x, float y, float z, float w) { this.x = x; this.y = y; this.z = z; this.w = w; }
+    }
 
     public struct Quaternion
     {
@@ -217,7 +221,11 @@ namespace UnityEngine
             new Plane(plane.normal, plane.distance + Vector3.Dot(plane.normal, translation));
     }
 
-    public struct Color32 { public byte r, g, b, a; }
+    public struct Color32
+    {
+        public byte r, g, b, a;
+        public Color32(byte r, byte g, byte b, byte a) { this.r = r; this.g = g; this.b = b; this.a = a; }
+    }
 
     public struct Color
     {
@@ -239,4 +247,9 @@ namespace UnityEngine
         public static int FloorToInt(float f) => (int)Math.Floor(f);
         public static int RoundToInt(float f) => (int)Math.Round(f);
     }
+}
+
+namespace TMPro
+{
+    public class TextMeshPro : UnityEngine.Component { public string text { get; set; } = ""; }
 }

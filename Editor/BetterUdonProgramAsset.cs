@@ -163,6 +163,14 @@ namespace BetterUdon.Editor
 
         protected override void RefreshProgramImpl()
         {
+            Compile();
+
+            // A failed compile has to be stored as well, because entering play mode can unload the asset.
+            EditorUtility.SetDirty(this);
+        }
+
+        private void Compile()
+        {
             if (!optimizationInitialized)
             {
                 // Assets created before the optimizer settings existed default to the recommended,
@@ -245,8 +253,6 @@ namespace BetterUdon.Editor
                     assemblyError = "The compiled program cannot be stored: " + serializationError;
                 }
             }
-
-            EditorUtility.SetDirty(this);
         }
 
         private void ApplyHeapInitialValues(Dictionary<string, object> values)

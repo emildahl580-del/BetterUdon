@@ -112,6 +112,12 @@ namespace BetterUdon.Editor
             public IFieldSymbol Field;
             public IMethodSymbol Method;
             public IPropertySymbol Property;
+
+            /// <summary>Set when the client writes another value into the variable. Null if that cannot be seen.</summary>
+            public Slot Changed;
+
+            /// <summary>The value the variable had when <see cref="Changed"/> was set.</summary>
+            public Slot Previous;
         }
 
         private readonly List<SyncedCallback> _syncedCallbacks = new List<SyncedCallback>();
@@ -183,6 +189,8 @@ namespace BetterUdon.Editor
                              "synchronises a struct. Structs use manual sync, which cannot interpolate values.",
                              _interpolatedSyncField.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
                 }
+
+                EmitChangeDetection();
             }
 
             EmitCoroutineEntryPoints();
@@ -381,6 +389,9 @@ namespace BetterUdon.Editor
                     ? GetDefaultValue(field.Type)
                     : EvaluateFieldInitializer(field);
 
+                if (slot.SyncMode != null && slot.InitialValue == null)
+                    slot.InitialValue = GetEmptySyncValue(field.Type);
+
                 _fieldSlots.Add(field, slot);
 
                 if (slot.Exported)
@@ -388,10 +399,6 @@ namespace BetterUdon.Editor
 
                 if (structSync)
                 {
-                    if (!exported)
-                        AddError($"'{field.Name}' is marked [BetterUdonSynced] but is not a public variable. " +
-                                 "Synced fields must be public and must not be hidden.", field.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
-
                     TryCreateStructMirror(field, slot, syncMode);
                 }
 
@@ -431,7 +438,13 @@ namespace BetterUdon.Editor
         private void RegisterChangeCallback(IFieldSymbol field, string name)
         {
             SyntaxNode location = field.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-            IPropertySymbol property = _behaviourType.GetMembers(name).OfType<IPropertySymbol>().FirstOrDefault();
+            List<ISymbol> members = new List<ISymbol>();
+
+            // The most derived one first, so that an override wins.
+            for (INamedTypeSymbol current = _behaviourType; current != null; current = current.BaseType)
+                members.AddRange(current.GetMembers(name));
+
+            IPropertySymbol property = members.OfType<IPropertySymbol>().FirstOrDefault();
 
             if (property != null)
             {
@@ -447,11 +460,11 @@ namespace BetterUdon.Editor
                     return;
                 }
 
-                _syncedCallbacks.Add(new SyncedCallback { Field = field, Property = property });
+                AddSyncedCallback(field, null, property);
                 return;
             }
 
-            IMethodSymbol method = _behaviourType.GetMembers(name).OfType<IMethodSymbol>()
+            IMethodSymbol method = members.OfType<IMethodSymbol>()
                 .FirstOrDefault(m => m.Parameters.Length == 0 && !m.IsStatic);
 
             if (method == null)
@@ -460,7 +473,7 @@ namespace BetterUdon.Editor
                 return;
             }
 
-            _syncedCallbacks.Add(new SyncedCallback { Field = field, Method = method });
+            AddSyncedCallback(field, method, null);
         }
 
         private static IEnumerable<IFieldSymbol> GetSerializableFields(INamedTypeSymbol type)
@@ -505,9 +518,24 @@ namespace BetterUdon.Editor
 
         private static bool IsExported(IFieldSymbol field)
         {
-            if (HasAttribute(field, "BetterUdon.BetterUdonNoExport"))
+            if (HasAttribute(field, "BetterUdon.BetterUdonNoExportAttribute") || !CanBeSetFromOutside(field))
                 return false;
 
+            if (field.DeclaredAccessibility != Accessibility.Public &&
+                !HasAttribute(field, "UnityEngine.SerializeField"))
+            {
+                return false;
+            }
+
+            if (HasAttribute(field, "UnityEngine.HideInInspector"))
+                return false;
+
+            return true;
+        }
+
+        /// <summary>Whether the inspector and the network could write the variable, going by its type.</summary>
+        private static bool CanBeSetFromOutside(IFieldSymbol field)
+        {
             // Auto property backing fields are not Unity serialised, so they cannot be edited through
             // the component's inspector. They still work as heap variables.
             if (field.AssociatedSymbol != null)
@@ -535,19 +563,7 @@ namespace BetterUdon.Editor
                 return false;
 
             // Objects are created by the program. The inspector cannot make one.
-            if (HoldsObjects(field.Type))
-                return false;
-
-            if (field.DeclaredAccessibility != Accessibility.Public &&
-                !HasAttribute(field, "UnityEngine.SerializeField"))
-            {
-                return false;
-            }
-
-            if (HasAttribute(field, "UnityEngine.HideInInspector"))
-                return false;
-
-            return true;
+            return !HoldsObjects(field.Type);
         }
 
         private static string GetSyncMode(IFieldSymbol field)
@@ -571,9 +587,8 @@ namespace BetterUdon.Editor
         }
 
         /// <summary>
-        /// Udon only synchronises exported variables and only supports a fixed set of types; both are
-        /// checked here so the problem is a compile error instead of a silent value that never
-        /// arrives (or a world build that refuses to upload).
+        /// Udon only synchronises a fixed set of types. That is checked here so the problem is a compile error
+        /// instead of a silent value that never arrives (or a world build that refuses to upload).
         /// </summary>
         private void ValidateSyncedField(IFieldSymbol field, string syncMode)
         {
@@ -585,11 +600,10 @@ namespace BetterUdon.Editor
                 return;
             }
 
-            if (!IsExported(field))
+            if (!CanBeSetFromOutside(field))
             {
-                AddError($"'{field.Name}' is marked [BetterUdonSynced] but is not an exported inspector field. " +
-                         "Synced fields must be public or [SerializeField], and must not be hidden, auto " +
-                         "properties or List<T>.", location);
+                AddError($"'{field.Name}' is marked [BetterUdonSynced], but Udon cannot synchronise auto properties, " +
+                         "List<T>, nullable values, tuples, delegates or objects.", location);
                 return;
             }
 
@@ -779,7 +793,8 @@ namespace BetterUdon.Editor
 
             if (method.IsGenericMethod)
             {
-                IMethodSymbol definition = method.ConstructedFrom ?? method;
+                // The body names the type parameters of the definition. 'Box<int>.Map<T>' has a 'T' of its own.
+                IMethodSymbol definition = method.OriginalDefinition;
 
                 for (int i = 0; i < definition.TypeParameters.Length && i < method.TypeArguments.Length; i++)
                     map[definition.TypeParameters[i]] = Substitute(method.TypeArguments[i]);

@@ -98,6 +98,10 @@ namespace BetterUdon.Editor
         {
             foreach (IdentifierNameSyntax identifier in body.DescendantNodes().OfType<IdentifierNameSyntax>())
             {
+                // The name in 'Spawn(count: 3)' is a parameter of Spawn, not a variable that is used here.
+                if (identifier.Parent is NameColonSyntax)
+                    continue;
+
                 ISymbol symbol = GetSymbolInfo(identifier).Symbol;
 
                 if (symbol is IMethodSymbol { MethodKind: MethodKind.LocalFunction } localFunction)

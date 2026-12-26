@@ -731,6 +731,9 @@ namespace BetterUdon.Editor
             if (IsUserDefinedMethod(operatorMethod))
                 return InlineMethod(operatorMethod, null, new List<Slot> { operand }, node);
 
+            if (operatorMethod.Name == "op_OnesComplement")
+                return EmitComplement(operand, operandType, node);
+
             string signature = UdonExternSignatures.Operator(operatorMethod);
 
             Slot result = NewSlot(operatorMethod.ReturnType, "unop");
@@ -1025,8 +1028,9 @@ namespace BetterUdon.Editor
             Slot notNull = EmitBinaryOperator(receiver, ConstantSlot(_objectType, null), _objectType, "op_Inequality", _boolType, conditionalAccess);
             _asm.JumpIfFalse(notNull, endLabel);
 
-            if (UdonTypeSystem.IsNullable(receiver.Type, out ITypeSymbol underlying))
-                receiver = ConvertTo(receiver, underlying, false);
+            // The slot of 'default(Stats?)' is a null without a type.
+            if (UdonTypeSystem.IsNullable(GetType(conditionalAccess.Expression) ?? receiver.Type, out ITypeSymbol underlying))
+                receiver = receiver.IsConstant ? Rebox(receiver, underlying) : ConvertTo(receiver, underlying, false);
 
             Slot previousReceiver = _conditionalReceiver;
             _conditionalReceiver = receiver;
@@ -1797,8 +1801,7 @@ namespace BetterUdon.Editor
                             if (index < 0)
                                 return false;
 
-                            Slot container = Hold(EmitStructContainer(memberAccess.Expression, structType), hold);
-                            lvalue = new StructFieldLValue(this, container, index, Substitute(field.Type));
+                            lvalue = EmitLayoutMember(memberAccess.Expression, structType, index, Substitute(field.Type), hold);
                             return true;
                         }
 
@@ -1957,8 +1960,7 @@ namespace BetterUdon.Editor
                             if (index < 0)
                                 return false;
 
-                            Slot container = Hold(EmitStructContainer(memberAccess.Expression, structType), hold);
-                            lvalue = new StructFieldLValue(this, container, index, Substitute(property.Type));
+                            lvalue = EmitLayoutMember(memberAccess.Expression, structType, index, Substitute(property.Type), hold);
                             return true;
                         }
 
@@ -1982,6 +1984,20 @@ namespace BetterUdon.Editor
             }
 
             return false;
+        }
+
+        /// <summary>A variable of one of the project's own structs or classes.</summary>
+        private LValue EmitLayoutMember(ExpressionSyntax receiver, ITypeSymbol type, int index, ITypeSymbol memberType, bool hold)
+        {
+            // In 'unit.stats.hp -= Hit()', Hit can put another struct in unit.stats, so it is looked up again for the write.
+            if (hold && type.IsValueType && IsStoredInside(receiver) && EmitHeldLValue(receiver, true) is LValue location)
+            {
+                return new CallbackLValue(memberType,
+                    clone => new StructFieldLValue(this, location.Get(false), index, memberType).Get(clone),
+                    value => new StructFieldLValue(this, location.Get(false), index, memberType).Set(value));
+            }
+
+            return new StructFieldLValue(this, Hold(EmitStructContainer(receiver, type), hold), index, memberType);
         }
 
         /// <summary>
