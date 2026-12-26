@@ -246,6 +246,36 @@ namespace BetterUdon.Editor
             element.Set(value);
         }
 
+        /// <summary>Copies the live elements of a list into a new array, like <c>List&lt;T&gt;.ToArray</c>.</summary>
+        private Slot EmitListToArray(Slot list, ITypeSymbol elementType, SyntaxNode node)
+        {
+            ITypeSymbol arrayType = MakeArrayType(elementType);
+            Slot count = ListCount(list);
+            Slot array = NewSlot(arrayType, "toArray");
+            CreateArray(array, arrayType, count);
+
+            Slot items = ListItems(list);
+            Slot index = NewSlot(_intType, "i");
+            Copy(IntConstant(0), index);
+
+            string loopLabel = NewLabel("toArrayLoop");
+            string loopEnd = NewLabel("toArrayEnd");
+            _asm.MarkLabel(loopLabel);
+
+            Slot inRange = EmitBinaryOperator(index, count, _intType, "op_LessThan", _boolType, node);
+            _asm.JumpIfFalse(inRange, loopEnd);
+
+            ArrayElementLValue source = new ArrayElementLValue(this, items, index, arrayType, elementType);
+            ArrayElementLValue target = new ArrayElementLValue(this, array, index, arrayType, elementType);
+            target.Set(source.Get(true));
+
+            Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, node), index);
+            _asm.Jump(loopLabel);
+            _asm.MarkLabel(loopEnd);
+
+            return array;
+        }
+
         #endregion
 
         #region Equality
@@ -442,34 +472,8 @@ namespace BetterUdon.Editor
                     return true;
 
                 case "ToArray":
-                {
-                    ITypeSymbol arrayType = MakeArrayType(elementType);
-                    Slot count = ListCount(list);
-                    Slot array = NewSlot(arrayType, "toArray");
-                    CreateArray(array, arrayType, count);
-
-                    Slot items = ListItems(list);
-                    Slot index = NewSlot(_intType, "i");
-                    Copy(IntConstant(0), index);
-
-                    string loopLabel = NewLabel("toArrayLoop");
-                    string loopEnd = NewLabel("toArrayEnd");
-                    _asm.MarkLabel(loopLabel);
-
-                    Slot inRange = EmitBinaryOperator(index, count, _intType, "op_LessThan", _boolType, invocation);
-                    _asm.JumpIfFalse(inRange, loopEnd);
-
-                    ArrayElementLValue source = new ArrayElementLValue(this, items, index, arrayType, elementType);
-                    ArrayElementLValue target = new ArrayElementLValue(this, array, index, arrayType, elementType);
-                    target.Set(source.Get(true));
-
-                    Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, invocation), index);
-                    _asm.Jump(loopLabel);
-                    _asm.MarkLabel(loopEnd);
-
-                    result = array;
+                    result = EmitListToArray(list, elementType, invocation);
                     return true;
-                }
 
                 case "AddRange":
                 {

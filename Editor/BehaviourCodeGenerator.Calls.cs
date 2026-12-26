@@ -309,6 +309,24 @@ namespace BetterUdon.Editor
             }
 
             string signature = UdonExternSignatures.Method(method);
+
+            if (method.Parameters.Any(p => IsListType(p.Type, out _)) || IsListType(method.ReturnType, out _))
+            {
+                if (!TryGetArrayOverload(method, out signature))
+                {
+                    AddError($"'{method.ContainingType.Name}.{method.Name}' uses a List<T>, which Udon cannot create, and " +
+                             "there is no matching array overload to call instead. Use a member of " +
+                             $"'{method.ContainingType.Name}' that works with arrays.", invocation);
+                    return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
+                }
+
+                for (int i = 0; i < arguments.Count; i++)
+                {
+                    if (IsListType(method.Parameters[i].Type, out ITypeSymbol listElementType))
+                        arguments[i] = EmitListToArray(arguments[i], listElementType, invocation);
+                }
+            }
+
             Slot externResult = method.ReturnsVoid ? null : NewSlot(method.ReturnType, "call");
 
             List<int> byRefInputs = new List<int>();
@@ -328,7 +346,10 @@ namespace BetterUdon.Editor
                 if (byReference)
                     byRefInputs.Add(operandIndex);
 
-                _asm.Push(byReference ? arguments[i] : ConvertTo(arguments[i], method.Parameters[i].Type));
+                // A list argument was already replaced by an array of its elements.
+                bool converted = byReference || IsListType(method.Parameters[i].Type, out _);
+
+                _asm.Push(converted ? arguments[i] : ConvertTo(arguments[i], method.Parameters[i].Type));
                 operandIndex++;
             }
 
@@ -341,6 +362,57 @@ namespace BetterUdon.Editor
                 Extern(signature, $"call to '{method.Name}'");
 
             return externResult;
+        }
+
+        /// <summary>
+        /// Finds the overload of an extern that takes <c>T[]</c> wherever <paramref name="method"/> takes
+        /// <c>List&lt;T&gt;</c>, e.g. <c>Mesh.SetVertices</c>. A compiled list is an <c>object[]</c>, not a
+        /// real <c>List&lt;T&gt;</c>, so the list overload itself can never be called.
+        ///
+        /// Only void setters qualify: other methods may write into the list, and those results would be
+        /// lost in the temporary array.
+        /// </summary>
+        private static bool TryGetArrayOverload(IMethodSymbol method, out string signature)
+        {
+            signature = null;
+
+            if (!method.ReturnsVoid || !method.Name.StartsWith("Set", StringComparison.Ordinal))
+                return false;
+
+            foreach (IMethodSymbol candidate in method.ContainingType.GetMembers(method.Name).OfType<IMethodSymbol>())
+            {
+                if (candidate.IsStatic != method.IsStatic || candidate.IsGenericMethod || !candidate.ReturnsVoid ||
+                    candidate.DeclaredAccessibility != Accessibility.Public ||
+                    candidate.Parameters.Length != method.Parameters.Length)
+                    continue;
+
+                bool matches = true;
+
+                for (int i = 0; i < method.Parameters.Length && matches; i++)
+                {
+                    IParameterSymbol wanted = method.Parameters[i];
+                    IParameterSymbol actual = candidate.Parameters[i];
+
+                    matches = wanted.RefKind == actual.RefKind &&
+                              (IsListType(wanted.Type, out ITypeSymbol elementType)
+                                  ? actual.Type is IArrayTypeSymbol array && array.Rank == 1 &&
+                                    SymbolEqualityComparer.Default.Equals(array.ElementType, elementType)
+                                  : SymbolEqualityComparer.Default.Equals(wanted.Type, actual.Type));
+                }
+
+                if (!matches)
+                    continue;
+
+                string candidateSignature = UdonExternSignatures.Method(candidate);
+
+                if (!UdonRegistry.Instance.HasExtern(candidateSignature))
+                    continue;
+
+                signature = candidateSignature;
+                return true;
+            }
+
+            return false;
         }
 
         private static string DescribeUnsupportedCrossBehaviourCall(IMethodSymbol method)

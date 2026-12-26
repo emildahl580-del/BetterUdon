@@ -582,9 +582,10 @@ namespace BetterUdon.Editor
                 body = accessorDeclaration.Body;
                 expressionBody = accessorDeclaration.ExpressionBody?.Expression;
             }
-            else if (node is PropertyDeclarationSyntax propertyDeclaration)
+            else if (node is ArrowExpressionClauseSyntax arrowClause)
             {
-                expressionBody = propertyDeclaration.ExpressionBody?.Expression;
+                // The getter of an expression bodied property.
+                expressionBody = arrowClause.Expression;
             }
             else if (node is ParenthesizedLambdaExpressionSyntax parenthesizedLambda)
             {

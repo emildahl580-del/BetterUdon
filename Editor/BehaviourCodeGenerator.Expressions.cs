@@ -256,7 +256,7 @@ namespace BetterUdon.Editor
             if (symbol is IFieldSymbol field)
             {
                 // Inside an inlined remote body every member of 'this' belongs to the receiver.
-                if (IsRemoteMemberOf(field))
+                if (IsBehaviourReceiver(receiverSyntax) && IsRemoteMemberOf(field))
                     return EmitReadBehaviourField(_remoteReceiver, field, memberAccess);
 
                 if (_fieldSlots.TryGetValue(field, out Slot fieldSlot) && IsBehaviourReceiver(receiverSyntax))
@@ -300,12 +300,14 @@ namespace BetterUdon.Editor
                     return NewSlot(property.Type, "bad");
                 }
 
-                // Inside an inlined remote body, 'this.Prop' is the receiver's property.
-                if (!property.IsStatic && IsRemoteMemberOf(property))
+                // Inside an inlined remote body, 'this.Prop' is the receiver's property. Any other
+                // receiver (child.gameObject) keeps its own object, even for an inherited member.
+                if (!property.IsStatic && IsBehaviourReceiver(receiverSyntax) && IsRemoteMemberOf(property))
                     return EmitRemotePropertyRead(property, memberAccess);
 
-                // Auto properties declared on the behaviour itself compile to their backing field.
-                if (!property.IsStatic && TryGetBehaviourPropertySlot(property, out Slot propertySlot))
+                // Auto properties declared on the behaviour itself compile to their backing field. Another
+                // instance of the same type has its own heap.
+                if (!property.IsStatic && IsBehaviourReceiver(receiverSyntax) && TryGetBehaviourPropertySlot(property, out Slot propertySlot))
                     return MaybeCloneStruct(propertySlot);
 
                 if (NeedsClosedWorldPropertyDispatch(property, receiverSyntax))
@@ -542,16 +544,18 @@ namespace BetterUdon.Editor
             if (isAnd)
             {
                 _asm.JumpIfFalse(result, endLabel);
-                Slot right = EmitCondition(binary.Right);
-                _asm.Copy(right, result);
             }
             else
             {
-                _asm.Push(result);
+                // Udon only has JUMP_IF_FALSE, so a true left side falls through to the jump.
+                string rightLabel = NewLabel("scRight");
+                _asm.JumpIfFalse(result, rightLabel);
                 _asm.Jump(endLabel);
-                Slot right = EmitCondition(binary.Right);
-                _asm.Copy(right, result);
+                _asm.MarkLabel(rightLabel);
             }
+
+            Slot right = EmitCondition(binary.Right);
+            _asm.Copy(right, result);
 
             _asm.MarkLabel(endLabel);
             return result;
@@ -1557,7 +1561,7 @@ namespace BetterUdon.Editor
 
                     if (symbol is IFieldSymbol field)
                     {
-                        if (!field.IsStatic && IsRemoteMemberOf(field))
+                        if (!field.IsStatic && IsBehaviourReceiver(memberAccess.Expression) && IsRemoteMemberOf(field))
                         {
                             IFieldSymbol captured = field;
                             lvalue = new CallbackLValue(captured.Type,
@@ -1607,7 +1611,7 @@ namespace BetterUdon.Editor
 
                     if (symbol is IPropertySymbol property)
                     {
-                        if (!property.IsStatic && IsRemoteMemberOf(property))
+                        if (!property.IsStatic && IsBehaviourReceiver(memberAccess.Expression) && IsRemoteMemberOf(property))
                         {
                             lvalue = CreateRemotePropertyLValue(property, memberAccess);
                             return true;
@@ -1801,13 +1805,10 @@ namespace BetterUdon.Editor
                     return true;
                 }
 
-                // Expression bodied properties (public int X => ...) declare their accessor on the
-                // property declaration itself.
-                if (node is PropertyDeclarationSyntax propertyDeclaration &&
-                    propertyDeclaration.ExpressionBody != null)
-                {
+                // The getter of an expression bodied property (public int X => ...) is declared by the
+                // arrow clause, not by the property declaration.
+                if (node is ArrowExpressionClauseSyntax)
                     return true;
-                }
             }
 
             return false;

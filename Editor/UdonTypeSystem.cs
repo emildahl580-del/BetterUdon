@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 
 namespace BetterUdon.Editor
@@ -207,7 +208,8 @@ namespace BetterUdon.Editor
                 {
                     // Generics are not exposed by Udon, with the exception of the generic collection types
                     // that the runtime special cases. Best effort only.
-                    string genericName = Sanitize(named.ConstructedFrom.ToDisplayString());
+                    // Udon names them without the arity: List<int> is SystemCollectionsGenericListSystemInt32.
+                    string genericName = Sanitize(Regex.Replace(GetMetadataFullName(named), "`[0-9]+", string.Empty));
                     foreach (ITypeSymbol typeArgument in named.TypeArguments)
                         genericName += GetUdonTypeName(typeArgument);
 
