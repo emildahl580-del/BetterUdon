@@ -110,46 +110,6 @@ namespace BetterUdon.Editor
                    constructor.DeclaringSyntaxReferences[0].GetSyntax() is ConstructorDeclarationSyntax { Initializer: null };
         }
 
-        /// <summary>The object that a getter runs on. A getter that only reads does not need a copy of a struct.</summary>
-        private Slot EmitGetterReceiver(IPropertySymbol property, ExpressionSyntax receiver)
-        {
-            return UdonTypeSystem.IsUserStruct(Substitute(property.ContainingType)) && OnlyReads(property, 0)
-                ? EmitStructContainer(receiver, property.ContainingType)
-                : EmitExpression(receiver);
-        }
-
-        private bool OnlyReads(IPropertySymbol property, int depth)
-        {
-            IMethodSymbol getter = property.GetMethod?.OriginalDefinition;
-
-            if (depth > 4 || getter == null || getter.DeclaringSyntaxReferences.Length == 0)
-                return false;
-
-            foreach (SyntaxNode node in getter.DeclaringSyntaxReferences[0].GetSyntax().DescendantNodes())
-            {
-                switch (node)
-                {
-                    case AssignmentExpressionSyntax _:
-                    case InvocationExpressionSyntax _:
-                    case BaseObjectCreationExpressionSyntax _:
-                    case PostfixUnaryExpressionSyntax _:
-                    case AnonymousFunctionExpressionSyntax _:
-                    case RefExpressionSyntax _:
-                    case PrefixUnaryExpressionSyntax prefix when prefix.IsKind(SyntaxKind.PreIncrementExpression) ||
-                                                                 prefix.IsKind(SyntaxKind.PreDecrementExpression):
-                    case ElementAccessExpressionSyntax _:
-                        return false;
-
-                    case IdentifierNameSyntax name when GetSymbolInfo(name).Symbol is IPropertySymbol other &&
-                                                        other.DeclaringSyntaxReferences.Length > 0 && GetBackingField(other) == null &&
-                                                        !OnlyReads(other, depth + 1):
-                        return false;
-                }
-            }
-
-            return true;
-        }
-
         #endregion
     }
 }
