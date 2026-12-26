@@ -100,7 +100,7 @@ the same as the C#, as long as Udon works the way the stand-ins do.
 - **The network.** `Harness/Network.cs` runs a behaviour for several players: ownership, serialization, events, late joiners
   and player events, with the rules of `UdonBehaviour.cs` and ClientSim in SDK 3.10.6 and of VRChat's documentation. What
   only the client knows is assumed, such as the order in which things arrive. There is no delay, lost data, interpolation,
-  size limit or rate limit.
+  size limit or rate limit. `Join(name, start: false)` stops before the player's first frame, when only network events run.
 - **The editor side.** Program assets, the inspector, saving programs with Udon's serializer, and play mode, where the
   C# component and the Udon program can both run (#5), are not covered. Neither is `GetComponent` on a prefab (#2).
 - **Versions.** Tests run on .NET 8 with Roslyn 3.11, Unity on its own runtime with the Roslyn that is installed there.

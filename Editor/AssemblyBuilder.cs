@@ -85,6 +85,9 @@ namespace BetterUdon.Editor
             /// </summary>
             public int[] ByRefInputs;
 
+            /// <summary>For an EXTERN that could run an event of this behaviour, but does not in this place.</summary>
+            public bool StartsNoEvent;
+
             /// <summary>For a JUMP_INDIRECT, every label it can go to.</summary>
             public List<string> IndirectTargets;
 

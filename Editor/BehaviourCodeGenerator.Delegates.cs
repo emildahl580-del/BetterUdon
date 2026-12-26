@@ -173,6 +173,12 @@ namespace BetterUdon.Editor
             if (method == null)
                 return false;
 
+            if (IsCompilerIntrinsic(method))
+            {
+                AddError($"'{method.Name}' cannot be stored in a delegate. Use a lambda that calls it.", node);
+                return false;
+            }
+
             // A generic method is a different handler for each set of type arguments.
             if (method.IsGenericMethod)
                 method = method.ConstructedFrom.Construct(method.TypeArguments.Select(Substitute).ToArray());
@@ -690,8 +696,8 @@ namespace BetterUdon.Editor
         private LValue CreateEventLValue(IEventSymbol eventSymbol, Slot owner, SyntaxNode node)
         {
             return new CallbackLValue(eventSymbol.Type,
-                clone => EmitReadBehaviourMember(owner, HeapName(eventSymbol), eventSymbol.Type, node, clone),
-                value => EmitWriteBehaviourMember(owner, HeapName(eventSymbol), value));
+                clone => EmitReadBehaviourMember(owner, eventSymbol, eventSymbol.Type, node, clone),
+                value => EmitWriteBehaviourMember(owner, eventSymbol, value));
         }
 
         /// <summary>Compiles the handlers that dispatchers do not have yet. False when there were none.</summary>
