@@ -16,7 +16,6 @@ public class FieldInitialisers : BetterUdonBehaviour
 
 public class LogicalOr : BetterUdonBehaviour
 {
-    [KnownBug("#3", "left 1 value(s) on the stack")]
     public void TestRightSideRuns()
     {
         bool no = false, yes = true;
