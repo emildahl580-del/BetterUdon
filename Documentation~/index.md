@@ -209,7 +209,8 @@ Safety rules:
 - Two slots are shared only when their Udon storage type matches and their live ranges do not overlap.
 - The parser follows Udon's evaluation stack, including values carried across an extern call. It uses
   the SDK node registry for each extern's input/output arity and treats `ref`/`out` operands as writes.
-- If an arity is unknown or a value is carried across a recursive jump, the lifetime and copy passes
+- An indirect jump lists the call sites it can return to, so callable blocks are analysed like other code.
+- If an arity is unknown, the lifetime and copy passes
   decline to run for that program rather than guessing. Peephole and unreachable-code removal are
   still safe and still run.
 
@@ -519,9 +520,9 @@ private int Factorial(int n)
 }
 ```
 
-The method is emitted once as a labelled block. A call pushes a return address and jumps to the block;
-the block returns with `JUMP_INDIRECT`. Before a recursive call, the caller's live slots are pushed onto
-a growable heap stack and restored after the call returns.
+The method is emitted once as a labelled block. A call stores a return address and jumps to the block;
+the block returns with `JUMP_INDIRECT`. When a call can lead back to the block it is in, the caller's slots
+are pushed onto a growable heap stack first and restored after the call returns.
 
 Both direct and mutual recursion work:
 
@@ -544,7 +545,8 @@ The frame stack grows to twice the size the current frame needs when it fills up
 ## 9. Delegates, events and closures
 
 Delegates are represented as an invocation array. Each entry contains a target behaviour, a method ID
-and an optional closure object.
+and an optional closure object. Invoking one calls the dispatcher of its signature, a callable block like a
+recursive method, which holds each target's code once.
 
 Supported delegate shapes include:
 
@@ -891,8 +893,6 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `lock`, `unsafe`, threads or native code | Not exposed by Udon |
 | No `record struct` | Requires C# 10; the project compiles as C# 9 |
 | No list patterns | Require C# 11; the project compiles as C# 9 |
-| Delegate targets must be seen first | A delegate call only reaches targets assigned above it in the program |
-| No nested calls of one delegate signature | Targets are inlined, so an `Action` cannot invoke another `Action` |
 | Static variables are per behaviour | Udon programs cannot share memory, so `Score.Total` is separate in each behaviour |
 | No static constructors | Use initializers on the static variables |
 | No objects of your own classes | `new Enemy()` is not compiled; static members of any class are. Use structs |

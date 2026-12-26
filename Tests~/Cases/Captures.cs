@@ -216,7 +216,6 @@ public class Captures : BetterUdonBehaviour
 
 public class DelegateOrder : BetterUdonBehaviour
 {
-    [KnownBug("delegate targets registered later are skipped", "")]
     public void TestCallAboveAssignment()
     {
         int count = 0;
@@ -236,7 +235,6 @@ public class DelegateOrder : BetterUdonBehaviour
 
 public class DelegateNesting : BetterUdonBehaviour
 {
-    [KnownBug("a delegate cannot call another one with the same signature", "is recursive")]
     public void TestCallsSameSignature()
     {
         int count = 0;

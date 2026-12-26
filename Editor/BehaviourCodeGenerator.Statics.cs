@@ -162,13 +162,21 @@ namespace BetterUdon.Editor
         }
 
         /// <summary>
-        /// Compiles the static [RecursiveMethod] blocks that were called, and puts the initializers in front
-        /// of the entry points.
+        /// Compiles what the entry points only referred to: callable blocks, and static initializers, which
+        /// go in front of the entry points.
         /// </summary>
-        private void EmitStaticCode()
+        private void EmitDeferredCode()
         {
-            while (_pendingRecursiveBlocks.Count > 0)
-                EmitRecursiveBlock(_pendingRecursiveBlocks.Dequeue());
+            // Compiling a handler or a method can call further ones.
+            do
+            {
+                while (_pendingRecursiveBlocks.Count > 0)
+                    EmitRecursiveBlock(_pendingRecursiveBlocks.Dequeue());
+            }
+            while (EmitPendingDelegateHandlers());
+
+            FinishDelegateDispatchers();
+            RemoveUnneededFrames();
 
             if (_runtimeStaticTypes.Count > 0)
                 EmitStaticInitialization();
@@ -186,7 +194,7 @@ namespace BetterUdon.Editor
             bool previousThisIsStruct = _thisIsStruct;
             Slot previousReceiver = _remoteReceiver;
             ITypeSymbol previousRemoteType = _remoteType;
-            IMethodSymbol previousBlock = _currentRecursiveBlock;
+            CallableBlock previousBlock = _currentBlock;
             List<IMethodSymbol> methodsInProgress = _methodsInProgress.ToList();
 
             _initializingStaticType = type;
@@ -194,7 +202,7 @@ namespace BetterUdon.Editor
             _thisIsStruct = false;
             _remoteReceiver = null;
             _remoteType = null;
-            _currentRecursiveBlock = null;
+            _currentBlock = null;
             _methodsInProgress.Clear();
 
             try
@@ -218,7 +226,7 @@ namespace BetterUdon.Editor
                 _thisIsStruct = previousThisIsStruct;
                 _remoteReceiver = previousReceiver;
                 _remoteType = previousRemoteType;
-                _currentRecursiveBlock = previousBlock;
+                _currentBlock = previousBlock;
                 _methodsInProgress.UnionWith(methodsInProgress);
             }
 

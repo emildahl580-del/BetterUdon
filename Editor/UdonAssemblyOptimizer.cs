@@ -23,6 +23,7 @@ namespace BetterUdon.Editor
             public string Def;
             public string Opcode;
             public string JumpTarget;
+            public List<string> IndirectTargets;
             public bool Halt;
             public bool Removed;
         }
@@ -110,8 +111,7 @@ namespace BetterUdon.Editor
                 if (line.Kind == AssemblyBuilder.LineKind.Label)
                 {
                     // The generated code never carries the evaluation stack across a basic block
-                    // boundary, except for recursive call addresses. Those are handled by the
-                    // conservative fallback below, not by the lifetime optimizer.
+                    // boundary.
                     if (pending.Count > 0)
                         result.Success = false;
 
@@ -215,8 +215,7 @@ namespace BetterUdon.Editor
                         break;
 
                     case "JUMP":
-                        // A recursive call leaves the return address on the evaluation stack for the
-                        // callee. Static lifetime analysis cannot model that transfer.
+                        // Static lifetime analysis cannot model values that stay on the evaluation stack.
                         if (pending.Count > 0)
                             result.Success = false;
                         break;
@@ -261,6 +260,7 @@ namespace BetterUdon.Editor
                 InstructionLine = lineIndex,
                 Opcode = line.Op,
                 JumpTarget = line.JumpTarget,
+                IndirectTargets = line.IndirectTargets,
                 Halt = line.Halt,
             };
         }
@@ -974,6 +974,82 @@ namespace BetterUdon.Editor
             return interference;
         }
 
+        /// <summary>
+        /// The slots that hold a value that is needed after a call that can start another event of the same
+        /// program. When the program cannot be analysed, every slot is returned if it has such a call.
+        /// </summary>
+        public static HashSet<string> FindSlotsLiveAcrossEvents(AssemblyBuilder assembly)
+        {
+            HashSet<string> result = new HashSet<string>(StringComparer.Ordinal);
+            List<AssemblyBuilder.Line> lines = assembly.Lines;
+
+            if (!lines.Any(line => !line.Removed && line.Op == "EXTERN" && CanStartEvent(line.Operand)))
+                return result;
+
+            ParseResult parsed = ParseOperations(lines);
+
+            if (!parsed.Success)
+            {
+                result.UnionWith(assembly.Slots.Select(slot => slot.Name));
+                return result;
+            }
+
+            List<Block> blocks = BuildBlocks(lines, parsed.Operations);
+            ComputeLiveness(blocks, parsed.Operations);
+
+            foreach (Block block in blocks)
+            {
+                HashSet<string> live = new HashSet<string>(block.LiveOut, StringComparer.Ordinal);
+
+                for (int i = block.Operations.Count - 1; i >= 0; i--)
+                {
+                    Operation operation = block.Operations[i];
+
+                    if (operation.Def != null)
+                        live.Remove(operation.Def);
+
+                    foreach (string byRefDef in operation.ByRefDefs)
+                        live.Remove(byRefDef);
+
+                    if (operation.Opcode == "EXTERN" && CanStartEvent(lines[operation.InstructionLine].Operand))
+                        result.UnionWith(live);
+
+                    live.UnionWith(operation.Uses);
+                }
+            }
+
+            return result;
+        }
+
+        private static readonly string[] _typesWithoutEvents =
+        {
+            "UnityEngineVector", "UnityEngineQuaternion", "UnityEngineMathf", "UnityEngineColor", "UnityEngineDebug",
+            "UnityEngineTime", "UnityEngineRandom", "UnityEngineMatrix4x4", "UnityEngineBounds", "UnityEngineRect.",
+            "UnityEngineRay", "UnityEngineLayerMask", "UnityEngineInput", "UnityEngineMaterial",
+        };
+
+        /// <summary>
+        /// Which externs run events is not documented, so everything counts except getters and types that
+        /// only compute.
+        /// </summary>
+        private static bool CanStartEvent(string signature)
+        {
+            int separator = signature.IndexOf(".__", StringComparison.Ordinal);
+
+            if (separator < 0)
+                return true;
+
+            string type = signature.Substring(0, separator);
+            string member = signature.Substring(separator + 3);
+
+            return !type.StartsWith("System", StringComparison.Ordinal) &&
+                   !type.EndsWith("Array", StringComparison.Ordinal) &&
+                   !member.StartsWith("get_", StringComparison.Ordinal) &&
+                   !member.StartsWith("Get", StringComparison.Ordinal) &&
+                   !member.StartsWith("op_", StringComparison.Ordinal) &&
+                   !_typesWithoutEvents.Any(name => (type + ".").StartsWith(name, StringComparison.Ordinal));
+        }
+
         private static List<Block> BuildBlocks(List<AssemblyBuilder.Line> lines, List<Operation> operations)
         {
             List<Block> blocks = new List<Block>();
@@ -1053,9 +1129,13 @@ namespace BetterUdon.Editor
                 }
                 else if (last.Opcode == "JUMP_INDIRECT")
                 {
-                    // The return address of a recursive call is not visible to a static analysis.
-                    // Treat every heap value as live across the indirect jump.
-                    block.DynamicExit = true;
+                    // A callable block returns to one of its call sites. Without that list every heap
+                    // value has to be treated as live across the jump.
+                    if (last.IndirectTargets == null)
+                        block.DynamicExit = true;
+                    else
+                        block.Successors.AddRange(last.IndirectTargets.Where(labelBlock.ContainsKey)
+                            .Select(label => labelBlock[label]).Distinct());
                 }
                 else if (block.Index + 1 < blocks.Count)
                 {

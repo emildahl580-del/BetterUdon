@@ -249,9 +249,9 @@ inspector's public variables and the network layout keep working. It only rewrit
 locals and temporaries.
 
 Slot reuse uses a control-flow and liveness analysis. Two slots are only shared when their live ranges
-do not overlap and their Udon storage type is identical. Programs that carry values across a recursive
-call's evaluation stack, or whose extern metadata is unavailable, skip the lifetime rewrites instead
-of guessing.
+do not overlap and their Udon storage type is identical. Programs whose extern metadata is unavailable
+skip the lifetime rewrites instead of guessing. When a call can start another event of the same behaviour,
+such as `SendCustomEvent`, the values that are still needed are saved while that event runs.
 
 ## Feature notes
 
@@ -303,14 +303,15 @@ is no runtime generic construction — every instantiation must be visible at bu
 ### Recursion
 
 Unmarked recursion is a compile error. Mark a method with `[RecursiveMethod]` and it is compiled once
-as a labelled block. Calls push a return address and jump; re-entry saves the caller's live slots on a
+as a labelled block. Calls store a return address and jump; re-entry saves the caller's live slots on a
 growable heap stack. Direct and mutual recursion work. Recursive methods cannot take `ref`/`out`/`in`
 parameters, be called on another behaviour, or be combined with `[NetworkCallable]`.
 
 ### Delegates and events
 
 A delegate stores an invocation array of `(target, method ID, closure)` entries. `+=` and `-=` add and
-remove entries; invocation loops the entries and inlines each target synchronously. Method groups,
+remove entries. Every delegate signature has one dispatcher block that runs the targets synchronously, so a
+call reaches all of them, and a delegate can call others or itself. Method groups,
 capturing lambdas, multicast events and cross-behaviour targets are supported. A captured variable is
 shared between the method and its lambdas, as in C#: it moves into a small heap array that both point to.
 
@@ -394,8 +395,6 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 - No `lock`, `unsafe`, threads or native code.
 - `record struct` needs C# 10 and list patterns need C# 11; the project compiles as C# 9, so those
   syntaxes are unavailable.
-- A delegate call reaches the targets that the compiler has already seen. Assign or subscribe above the code
-  that invokes. A delegate cannot call another delegate with the same signature.
 - `foreach (var (a, b) in ...)`, `goto case`, `throw` expressions and `is int` on an `object` are not supported.
 - Static helper classes work: methods, extension methods, properties, fields and events. **Each behaviour has its
   own copy of a static variable**, because Udon programs cannot share memory. To share a value, keep it on one

@@ -17,11 +17,18 @@
 
 ### Changed
 
+- Delegate targets are compiled once per signature instead of at every call, and programs with recursion or
+  delegates are optimized like others. Both need far fewer instructions and heap slots.
 - Variables captured by a lambda are shared with the method, as in C#. `Action a = () => count++;` now changes
   `count`, and every loop iteration captures its own variable. They used to be copied.
 
 ### Fixed
 
+- Delegate calls reach targets that are assigned further down in the program. They used to be skipped silently.
+- A delegate can call another one with the same signature, or itself. Lambdas work inside generic methods.
+- Locals keep their value when a method starts another event of its behaviour, for example with
+  `SendCustomEvent`. With slot reuse on, that event could overwrite them.
+- A `[RecursiveMethod]` can pass its own parameters in another order, as in `Swap(n - 1, b, a)`.
 - Auto properties of a behaviour start with their initializer: `public int Lives { get; set; } = 3;` was 0.
 - Casting a `float` or `double` to an integer type truncates toward zero like C#; `(int)2.7f` was 3.
 - `++` and `--` on `uint`, `byte`, `sbyte`, `short`, `ushort` and `char` use correctly typed operands.
