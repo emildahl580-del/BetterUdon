@@ -66,6 +66,16 @@
 - A third argument for `SendCustomEventDelayedSeconds` and `SendCustomEventDelayedFrames` of an `UdonBehaviour` was ignored.
 - `SendCustomEvent` as a delegate is an error with advice. It compiled to a program that stopped.
 
+### Fixed
+
+- `SendCustomEvent`, `SendCustomEventDelayedSeconds` and `SendCustomEventDelayedFrames` with a name that Udon cannot call
+  compiled and then silently did nothing. A method that is missing, not public, static or generic, or that has parameters
+  or a return value, is now an error. `SendCustomEvent(nameof(Interact))` and other built-in events now run.
+- `SetProgramVariable` and `GetProgramVariable` with the name of a variable that does not exist, or a value of the wrong
+  type, are now errors. A number of another type is converted, such as an `int` for a `float` variable.
+- A method with `yield` that loops over itself used the parameters of the inner call inside that loop.
+- Local functions with `yield` that loop over themselves, or that use `yield` inside `try`, can use the variables around them.
+
 ## 3.0.0
 
 This version adds most of everyday C#, and many programs that compiled but gave wrong results now match C#. Some worlds
