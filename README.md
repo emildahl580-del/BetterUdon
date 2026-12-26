@@ -411,9 +411,6 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
   generic or have `ref`/`out` parameters are not supported. A struct cannot be stored as an interface that a class
   implements too. A method that calls itself, on this or another object, needs `[RecursiveMethod]`, unless the call is
   virtual or goes through an interface.
-- An object of a generic class, such as `Box<int>`, only answers virtual and interface calls in a behaviour that
-  creates a `Box<int>` itself. In others such a call does nothing and returns the default value.
-- An object in a variable of type `object` turns into the text `System.Object[]`. Use its own type or an interface.
 - Objects are created by the program: the inspector cannot show them and they cannot be synced. They can be
   passed to other behaviours, including their events and delegates.
 - The callable BCL/Unity surface is the set of externs exposed by the installed SDK, plus the

@@ -1240,7 +1240,12 @@ namespace BetterUdon.Editor
                 }
                 else if (content is InterpolationSyntax interpolation)
                 {
-                    Slot value = EmitExpression(interpolation.Expression);
+                    Slot value = EmitPrintable(EmitExpression(interpolation.Expression), interpolation);
+
+                    // Converting an object is a cast, which would leave a number a number.
+                    if (value?.Type?.SpecialType == SpecialType.System_Object && interpolation.FormatClause == null)
+                        value = EmitToString(value, value.Type, _stringType);
+
                     part = interpolation.FormatClause == null && interpolation.AlignmentClause == null
                         ? ConvertTo(value, _stringType)
                         : EmitFormattedInterpolation(interpolation, value);

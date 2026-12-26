@@ -658,6 +658,10 @@ member on other objects without `[RecursiveMethod]`. A member that nothing overr
 classes implement the same interface, the program first checks which of the two the receiver is. Calling a member on a
 null object stops the program.
 
+The possible classes include every constructed generic class that any script can reach, such as a `Box<string>` that
+a generic method creates, so a behaviour can use objects that another one made. A value of type `object` is turned
+into text the same way: if it is one of your objects its `ToString` runs.
+
 An object stores the variables of its base classes first, so code of a base class finds them in the same place.
 Variable initializers, base constructors and constructor bodies run in the same order as in C#.
 
@@ -907,7 +911,6 @@ BetterUdon cannot add capabilities the runtime lacks.
 | Static variables are per behaviour | Udon programs cannot share memory, so `Score.Total` is separate in each behaviour |
 | No static constructors | Use initializers on the static variables |
 | No generic or `ref`/`out` virtual and interface methods on your own classes | One block with fixed parameters serves all implementations |
-| Objects of generic classes and virtual calls | A program only knows the constructed classes that it creates itself |
 | Objects cannot be synced or edited in the inspector | An object is an `object[]` that only the program understands |
 | Delegates of an object work in one behaviour | A delegate holds the number of a method in the program that assigned it |
 | A null object is not always noticed | A method called on null only stops the program when it uses a field |
