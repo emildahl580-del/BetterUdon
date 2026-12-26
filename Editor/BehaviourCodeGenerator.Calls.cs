@@ -106,6 +106,12 @@ namespace BetterUdon.Editor
             if (IsCompilerIntrinsic(method))
                 return EmitIntrinsic(method, invocation, forcedReceiver);
 
+            if (IsCoroutineMethod(method))
+                return EmitCoroutineMethod(method, invocation, forcedReceiver);
+
+            if (TryEmitTaskMethod(method, invocation, out Slot taskResult))
+                return taskResult;
+
             if (TryEmitInstantiate(method, invocation, out Slot instantiateResult))
                 return instantiateResult;
 
@@ -114,6 +120,9 @@ namespace BetterUdon.Editor
 
             if (IsDelegateInvoke(method))
                 return EmitDelegateInvocation(method, invocation, forcedReceiver);
+
+            if (TryEmitEnumeratorMethod(method, invocation, out Slot enumeratorResult))
+                return enumeratorResult;
 
             if (TryEmitEnumMethod(method, invocation, out Slot enumResult))
                 return enumResult;
@@ -1036,6 +1045,9 @@ namespace BetterUdon.Editor
                     return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
                 }
 
+                if (MakesEnumerator(method))
+                    return CreateEnumerator(method, instance, arguments, node, out parameterSlots);
+
                 if (IsRecursiveMethod(method))
                     return EmitRecursiveCall(method, instance, arguments, out parameterSlots);
 
@@ -1108,6 +1120,9 @@ namespace BetterUdon.Editor
                 }
 
                 _asm.MarkLabel(endLabel);
+
+                if (UdonTypeSystem.IsUserStruct(result?.Type))
+                    _unsharedStructs.Add(result);
 
                 return result;
             }
@@ -1211,12 +1226,26 @@ namespace BetterUdon.Editor
             if (UdonTypeSystem.IsUserClass(type))
                 return EmitClassCreation((INamedTypeSymbol)type, constructor, arguments, initializer, creationExpression);
 
+            if (IsTaskType(type) && (arguments.Count > 0 || type.Name == "Task"))
+            {
+                AddError(type.Name == "Task" ? "Udon has no threads, so a Task cannot be created. Call an async method." : $"'{type.Name}' only works without arguments.", creationExpression);
+                return NewSlot(type, "bad");
+            }
+
+            if (GetCompiledClass(type) is INamedTypeSymbol replacement)
+                return Rebox(EmitClassCreation(replacement, replacement.InstanceConstructors[0], arguments, null, creationExpression), type);
+
             if (UdonTypeSystem.IsUserStruct(type))
             {
                 StructLayout layout = GetStructLayout(type);
                 Slot slot = NewObjectArraySlot(layout.Fields.Count, type);
+                bool assignsAll = AssignsAllFields(constructor);
+
                 foreach (IFieldSymbol field in layout.Fields)
                 {
+                    if (assignsAll && !UdonTypeSystem.IsUserStruct(field.Type))
+                        continue;
+
                     Slot fieldValue = NewSlot(field.Type);
                     EmitDefaultValue(fieldValue, field.Type);
                     StoreStructField(slot, layout.GetIndex(field), fieldValue);
@@ -1228,6 +1257,7 @@ namespace BetterUdon.Editor
                 if (initializer != null)
                     ApplyInitializer(slot, type, initializer);
 
+                _unsharedStructs.Add(slot);
                 return slot;
             }
 

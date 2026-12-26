@@ -35,7 +35,7 @@ namespace BetterUdon.Editor
             Entry("SystemCollectionsIEnumerator.", _enumerators),
             Entry("SystemCollectionsGenericIEnumerator", _enumerators),
             Entry("SystemMulticastDelegate.", "The list of handlers of a delegate cannot be read. Keep them in a List<Action> instead."),
-            Entry("SystemThreading", "Threads and tasks are not supported. Use SendCustomEventDelayedSeconds to go on later."),
+            Entry("SystemThreading", "Threads are not supported. Use an async method or a coroutine to go on later."),
             Entry("SystemIO", "Files and streams are not supported in VRChat."),
             Entry("SystemNet", "Network access is not supported. Use VRCStringDownloader or VRCImageDownloader."),
             Entry("SystemUri", "Uri is not supported. Use VRCUrl."),
@@ -43,26 +43,21 @@ namespace BetterUdon.Editor
             Entry("SystemActivator.", "Activator is not supported. Use new."),
             Entry("SystemGC.", "GC is not supported in VRChat."),
             Entry("SystemWeakReference", "WeakReference is not supported."),
-            Entry("UnityEngineWaitFor", _coroutines),
-            Entry("UnityEngineCoroutine", _coroutines),
+            Entry("UnityEngineWaitForFixedUpdate", "WaitForFixedUpdate is not supported. Do the work in FixedUpdate, or wait with 'yield return null'."),
+            Entry("UnityEngineWaitForEndOfFrame", "WaitForEndOfFrame is not supported. Use 'yield return null', which goes on in the next frame."),
             Entry("UnityEngineResources.", "Resources is not supported in VRChat. Use a public field for the asset."),
             Entry("UnityEngineSceneManagement", "Scenes cannot be loaded in VRChat."),
             Entry("UnityEnginePlayerPrefs.", "PlayerPrefs is not supported in VRChat. Use PlayerData."),
         };
 
-        public const string Comparers = "Comparers are not supported. Pass a lambda to Sort, or change the keys, for example with ToLowerInvariant.";
+        public const string Comparers = "Comparers are not supported, except your own IComparer<T> classes. Pass a lambda to Sort, or change the keys, for example with ToLowerInvariant.";
 
-        private const string _enumerators = "Enumerators cannot be used directly. Use foreach.";
-
-        private const string _coroutines = "Coroutines are not supported. Use SendCustomEventDelayedSeconds or SendCustomEventDelayedFrames.";
+        private const string _enumerators = "Only the enumerator of a method with 'yield' can be used directly. Use foreach for a collection.";
 
         public static string GetAdvice(string signature)
         {
             if (signature == null)
                 return null;
-
-            if (signature.Contains("__StartCoroutine__") || signature.Contains("__StopCoroutine__") || signature.Contains("__StopAllCoroutines__"))
-                return _coroutines;
 
             foreach (KeyValuePair<string, string> entry in _advice)
             {

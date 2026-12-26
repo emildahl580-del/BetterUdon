@@ -190,7 +190,7 @@ namespace BetterUdon.Editor
                 EmitCheckCast(value, type, cast);
 
             bool isUnboxed = UdonTypeSystem.IsUserStruct(type) && !UdonTypeSystem.IsUserStruct(value.Type);
-            value = ConvertTo(value, type);
+            value = IsChecked(cast) ? EmitCheckedConversion(value, value.Type, type) : ConvertTo(value, type);
 
             // The object keeps its own copy of the struct.
             if (isUnboxed)

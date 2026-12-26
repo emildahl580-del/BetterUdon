@@ -193,6 +193,8 @@ namespace BetterUdon.Editor
                 EmitChangeDetection();
             }
 
+            EmitCoroutineEntryPoints();
+
             // Other behaviours may use the variables before this one has received an event of its own.
             foreach (string name in new[] { "_onEnable", "_start" })
             {

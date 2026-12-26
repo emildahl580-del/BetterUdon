@@ -102,11 +102,12 @@ Implement the collection library in lowered code, not as a runtime service.
       `GetEnumerator` of your own collections.
 - [x] `IEnumerable<T>`, `IReadOnlyList<T>`, `IList<T>`, `IDictionary<K,V>` and `ISet<T>` as types of variables.
 - [x] LINQ as fused loops, query syntax and anonymous types.
-- [—] `IEnumerator<T>` objects.
+- [x] `IEnumerator` and `IEnumerator<T>` objects.
+- [x] Coroutines, resumed by delayed events.
 - [x] `foreach` over compiler-generated iterators.
 - [x] Iterator methods with arguments and locals.
-- [—] `try`/`finally` cleanup around `yield` (out of scope with async/coroutines).
-- [—] `async` / `await` lowered to state machines driven by `Update` or delayed events.
+- [x] `try`/`finally` cleanup around `yield`, and iterators that loop over themselves.
+- [x] `async` / `await` with `Task`, resumed by delayed events.
 - [—] Optional scheduler helper for time-slicing long operations.
 - [x] Tests: iterator sequence, nested loops, argument-passing, struct elements, `yield break`.
 
@@ -114,7 +115,7 @@ Implement the collection library in lowered code, not as a runtime service.
 
 Reassess what pure AOT can still cover once the above land:
 
-- [—] `try`/`catch`/`finally` over VM errors. The VM halts and does not unwind; a software error model
+- [—] `try`/`catch`/`finally` over VM errors. The VM halts, and `UdonBehaviour` never runs the behaviour again; a software error model
       would be a separate runtime contract.
 - [x] `using` and `try`/`finally`, run on every way out of the block except an exception. `throw new` logs and ends the event.
 - [x] Tuples (as `object[]` structs), deconstruction, and nullables (null or a boxed value in an object slot).
@@ -131,7 +132,6 @@ Reassess what pure AOT can still cover once the above land:
 - [x] Multidimensional arrays, stored as one flat array with the lengths.
 - [x] Text of tuples, structs, collections and `KeyValuePair`, and `string.Join` with collections.
 - [~] More BCL helpers that map to existing externs or lowered code.
-- [—] Async/coroutine scheduling and manual enumerators, excluded by project direction.
 
 ## 7. Output optimization
 

@@ -24,7 +24,12 @@ namespace BetterUdon.Tests
         {
             try
             {
-                World.Unwrap(() => FindEvent(eventName).Invoke(_target, null));
+                object result = null;
+                World.Unwrap(() => result = FindEvent(eventName).Invoke(_target, null));
+
+                // 'IEnumerator Start()'
+                if (result is System.Collections.IEnumerator coroutine)
+                    _target.Begin(coroutine, eventName);
             }
             catch (Exception e) when (!(e is UdonException))
             {

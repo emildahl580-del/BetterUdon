@@ -277,6 +277,27 @@ namespace BetterUdon.Editor
         }
 
         /// <summary>
+        /// A type of .NET or Unity that Udon does not have and that compiled programs make themselves: enumerators,
+        /// coroutines, what a coroutine can wait for, and tasks. Comparers are objects of own classes.
+        /// </summary>
+        public static bool IsCompiledObject(ITypeSymbol type)
+        {
+            if (!(type is INamedTypeSymbol named))
+                return false;
+
+            return named.OriginalDefinition.SpecialType == SpecialType.System_Collections_IEnumerator ||
+                   named.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerator_T ||
+                   IsComparerInterface(named) ||
+                   named.ContainingNamespace?.Name == "Tasks" && TaskSource.FindReplacement(named.OriginalDefinition.ToDisplayString()) != null ||
+                   named.ContainingNamespace?.ToDisplayString() == "UnityEngine" &&
+                   (named.Name == "YieldInstruction" || named.Name == "CustomYieldInstruction" ||
+                    CoroutineSource.FindReplacement(named.ToDisplayString()) != null);
+        }
+
+        public static bool IsComparerInterface(ITypeSymbol type) =>
+            type.Name == "IComparer" && type.OriginalDefinition.ToDisplayString() == "System.Collections.Generic.IComparer<T>";
+
+        /// <summary>
         /// Name used inside Udon heap declarations and extern signatures.
         /// </summary>
         public static string GetUdonTypeName(ITypeSymbol type)
@@ -291,6 +312,7 @@ namespace BetterUdon.Editor
                     HasLayout(arrayType.ElementType) ||
                     IsUserInterface(arrayType.ElementType) ||
                     IsGenericReference(arrayType.ElementType) ||
+                    IsCompiledObject(arrayType.ElementType) ||
                     arrayType.ElementType.TypeKind == TypeKind.Delegate)
                     return "SystemObjectArray";
 
@@ -302,7 +324,7 @@ namespace BetterUdon.Editor
                 return GetUdonTypeName(arrayType.ElementType) + "Array";
             }
 
-            if (type.TypeKind == TypeKind.Delegate || IsUserClass(type) || IsUserInterface(type))
+            if (type.TypeKind == TypeKind.Delegate || IsUserClass(type) || IsUserInterface(type) || IsCompiledObject(type))
                 return "SystemObject";
 
             if (type.TypeKind == TypeKind.Enum && type is INamedTypeSymbol enumType)

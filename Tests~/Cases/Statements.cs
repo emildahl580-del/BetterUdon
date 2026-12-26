@@ -126,13 +126,6 @@ public class Jumps : BetterUdonBehaviour
     }
 }
 
-[ExpectCompileError("'checked' is not supported")]
-public class CheckedIsRejected : BetterUdonBehaviour
-{
-    public int value;
-    public void Run() { checked { value += 1; } }
-}
-
 public class StatementResource : IDisposable
 {
     private readonly string _name;

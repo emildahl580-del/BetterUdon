@@ -46,7 +46,7 @@ much larger language onto the same VM. The result is still stock Udon; the gain 
 | Recursion | Direct self-recursion | Direct and mutual recursion |
 | Calls | Inlining only | Closed-world virtual/interface dispatch, properties and indexers |
 | Callbacks | None | Delegates, events, lambdas, closures, cross-behaviour targets |
-| Iteration | `foreach` over built-ins | `yield` state machines |
+| Iteration | `foreach` over built-ins | `yield` state machines, coroutines |
 | Patterns | Basic switch | Type/declaration/property patterns and switch expressions |
 | Tooling | Assembly view | Complexity budget bar and code-size guards |
 
@@ -204,9 +204,9 @@ program asset:
 
 | Flag | Work performed |
 | --- | --- |
-| `Peephole` | Removes NOPs, self copies, push/pop pairs and jumps to the next instruction |
+| `Peephole` | Removes NOPs, self copies, push/pop pairs, jumps to the next instruction and repeated tests of a condition. Jumps on the opposite of an `int` comparison where that saves a jump |
 | `DeadCode` | Removes instructions after an unconditional jump or halt, threads jump chains and drops unused compiler slots |
-| `CopyPropagation` | Replaces copies from constants, event arguments and `this`, and removes copies whose result is never read |
+| `CopyPropagation` | Replaces copies from constants, event arguments and `this`. Within a block it reads the source of a copy instead of the copy, and lets a call write directly to where its result is copied to. Removes copies whose result is not read before the next write |
 | `SlotReuse` | Computes a control-flow graph, live-in/live-out sets and an interference graph, then coalesces copy pairs and colours same-typed temporaries |
 
 `Recommended` is all four; `None` leaves the lowering untouched. The inspector sets
@@ -338,9 +338,10 @@ Growth doubles capacity with a floor of 4, matching the BCL policy.
 | `HashSet<T>` | `[T[] items, int count]` | `Add`, `Remove`, `RemoveWhere`, `Contains`, `Count`, `Clear`, `CopyTo`, `UnionWith`, `IntersectWith`, `ExceptWith`, `SymmetricExceptWith`, `Overlaps`, `SetEquals`, `IsSubsetOf` and its variants, `TrimExcess` |
 | `Dictionary<K,V>` | `[K[] keys, V[] values, int count]` | indexer, `Add`, `TryAdd`, `ContainsKey`, `ContainsValue`, `TryGetValue`, `GetValueOrDefault`, `Remove` with and without `out`, copy constructor, `Count`, `Clear`, `TrimExcess`, `KeyValuePair` foreach |
 
-Queue dequeue shifts the live elements down; Stack uses the tail as its top. Dictionary and HashSet
-use member-wise equality and a linear scan instead of a hash table. This is slower than the BCL but
-keeps equality correct for primitives, strings and user structs without a runtime service.
+Queue dequeue shifts the live elements down with one `Array.Copy`; Stack uses the tail as its top. Dictionary and
+HashSet use member-wise equality and a linear scan instead of a hash table. This is slower than the BCL but
+keeps equality correct for primitives, strings and user structs without a runtime service. For numbers, `bool`,
+`char`, strings and user enums the scan is one call of `Array.IndexOf` when the SDK exposes it, and a loop otherwise.
 
 What throws in C# logs the same error and ends the event, like `throw` does: reading a key that is not in the
 dictionary, `Add` with a key that is already there, `Dequeue`, `Pop` and `Peek` on an empty collection, and `Insert` and
@@ -436,7 +437,7 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | `?:` | branch and convert both arms to the result type |
 | `nameof(x)` | compile-time string |
 | String interpolation | string `op_Addition` concatenation, `String.Format` for `{value,alignment:format}` |
-| Casts between number types | truncate and wrap like unchecked C# |
+| Casts between number types | truncate and wrap like unchecked C#; tested against the range of the type inside `checked` |
 | Struct operators and conversions | inlined |
 | `foreach` over collections, strings, grids and `transform`, also with `var (a, b)` | index loop |
 | LINQ and `from ... select` | one loop per chain; lambdas are inlined; sorting and grouping use lists |
@@ -502,14 +503,20 @@ work for BetterUdon behaviours and normal Unity component types.
 
 ### 6.5 Exceptions and unsupported syntax
 
-There is no `catch`: an exception in the Udon VM halts the behaviour and cannot be caught.
+There is no `catch`, and there cannot be one. When an extern fails, for example at a null object or an index past the end,
+the VM ends the event, and `UdonBehaviour` marks the behaviour as failed. From then on it runs no event of that behaviour,
+so no compiled code can react. A `catch` that only worked for your own `throw` would look like protection without
+giving it, so the compiler rejects every `catch`. Check first: `!= null`, `Utilities.IsValid`, `index < array.Length`,
+`TryGetValue`, `int.TryParse`.
+
 `throw new SomeException("text")` logs `SomeException: text` as an error and ends the event. The behaviour keeps
 working. A behaviour that called this one continues after the call, because Udon cannot unwind it, and the
 `finally` and `using` blocks of calling methods do not run. Within a method, `using` and `finally` run on every
 other way out: at the end, and on `return`, `break`, `continue`, `goto case` and `throw`.
 
-`checked`, `unsafe`, `async` / `await`, coroutine scheduling and manual `IEnumerator` objects are
-also outside the compiler's model.
+Udon does not detect overflow, so inside `checked` the program tests each result itself, and ends the event with an
+`OverflowException` like `throw` does. That makes the calculation slower, most of all for `long` and `ulong`.
+As in C#, methods that are called from a `checked` block are not checked. `unsafe` is outside the compiler's model.
 
 ---
 
@@ -572,7 +579,6 @@ call, which makes a program smaller when a long method is called from many place
 
 Restrictions:
 
-- a method with `yield` cannot call itself. Collect the values in a list that you pass along;
 - a method that never stops calling itself logs an error and ends the event when the stack holds a million values.
 
 The frame stack grows to twice the size the current frame needs when it fills up.
@@ -663,10 +669,111 @@ the values in a list first.
 `var alive = enemies.Where(...)` names the query. It runs each time the variable is used, and sees the changes to
 the list since then. Because a query is only known while compiling, the variable cannot be replaced or used in a lambda,
 and a query cannot be stored in a field. `ToList()` makes a normal list of it. `Distinct`, `Union`, `Intersect`, `Except`,
-`GroupBy` and `ToDictionary` compare each value with all earlier ones, so they are slow for more than about a hundred.
+`GroupBy`, `ToLookup`, `lookup[key]` and `ToDictionary` compare each value with all earlier ones, so they are slow for more than about a hundred.
 
-This is a synchronous lowering. Manual `IEnumerator` objects, coroutine
-scheduling, `yield` inside `try`/`finally`, and `async`/`await` are not supported.
+An iterator that loops over itself, or has a `yield` inside `try`, `finally` or `using`, cannot be placed inside the loop. It
+becomes an object, as in 10.2, which costs a little more. One with such a `try` can only be used by `foreach`, not by LINQ.
+
+### 10.2 Enumerator objects
+
+A method with `yield` that returns `IEnumerator` or `IEnumerator<T>` gives a real object. It can be stored in a field, an
+array or a list, passed to other methods and behaviours, and used with `MoveNext`, `Current` and `Dispose`. Each call
+gives an object of its own, so any number of them can be busy at once, and the method can be virtual or call itself.
+
+```csharp
+private IEnumerator<int> Numbers(int count)
+{
+    for (int i = 0; i < count; i++)
+        yield return i;
+}
+
+IEnumerator<int> numbers = Numbers(4);
+while (numbers.MoveNext())
+    total += numbers.Current;
+```
+
+The object is an `object[]` with the address where the method goes on and the variables that it still needs there.
+`yield` inside `try`/`finally` and `using` works, and `Dispose` runs the `finally` blocks. Your own classes can implement
+`IEnumerator` as well.
+
+### 10.3 Coroutines
+
+`StartCoroutine`, `StopCoroutine` and `StopAllCoroutines` work as in Unity:
+
+```csharp
+private IEnumerator Fade(float seconds)
+{
+    for (float t = 0; t < seconds; t += Time.deltaTime)
+    {
+        _light.intensity = 1f - t / seconds;
+        yield return null;
+    }
+}
+
+public override void Interact() => StartCoroutine(Fade(2f));
+```
+
+| `yield return` | Goes on |
+| --- | --- |
+| `null`, or another value | in the next frame |
+| `new WaitForSeconds(2f)`, `new WaitForSecondsRealtime(2f)` | in the first frame after that time |
+| `new WaitUntil(() => ...)`, `new WaitWhile(() => ...)` | when the condition is true or false. It is asked once per frame |
+| your own class that derives from `CustomYieldInstruction` or implements `IEnumerator` | when `keepWaiting` or `MoveNext` is false |
+| `Other()`, `StartCoroutine(Other())`, or a `Coroutine` | when that coroutine has ended |
+
+`IEnumerator Start()` works, and so do `OnTrigger...`, `OnCollision...` and `OnMouse...` events that return `IEnumerator`.
+`other.StartCoroutine(...)` runs a coroutine on another behaviour. Coroutines stop when their GameObject becomes inactive,
+and go on when only the component is disabled.
+
+The timing is that of Unity 2022.3, which was measured: every `yield return` costs at least one frame, also when the
+condition is already true or the other coroutine has already ended. `StopCoroutine` also stops what `yield return Other()`
+runs, but not what `yield return StartCoroutine(Other())` started, and it does not run `finally` blocks. Only one
+coroutine can wait for another one.
+
+Every coroutine that waits uses one delayed event of VRChat per wait. A coroutine that waits for seconds therefore costs
+nothing in the meantime, and one that waits for a frame or a condition costs a little every frame.
+
+What is different from Unity:
+
+- `WaitForFixedUpdate` and `WaitForEndOfFrame` are errors while compiling. VRChat has no delayed event that arrives at those
+  moments of the same frame;
+- the name in `StartCoroutine("Fade")` and `StopCoroutine("Fade")` has to be known while compiling;
+- a `throw` in a coroutine ends the event that runs it. In the part before the first `yield`, that includes the method
+  that called `StartCoroutine`;
+- coroutines only run for the local player, like all code. Sync the state that the others have to see.
+
+### 10.4 `async` and `await`
+
+An `async` method can return `void`, `Task` or `Task<T>`, and can be a lambda or a local function:
+
+```csharp
+private async Task<int> Countdown(int seconds)
+{
+    for (; seconds > 0; seconds--)
+        await Task.Delay(1000);
+
+    return Networking.LocalPlayer.playerId;
+}
+
+public override async void Interact() => Debug.Log(await Countdown(3));
+```
+
+| Supported | |
+| --- | --- |
+| Waiting | `Task.Delay(milliseconds)`, `Task.Yield()`, any `Task` or `Task<T>` |
+| Together | `Task.WhenAll`, `Task.WhenAny`, with tasks, an array or a list |
+| Your own | `TaskCompletionSource<T>` with `Task`, `SetResult` and `TrySetResult` |
+| Ready ones | `Task.CompletedTask`, `Task.FromResult`, `IsCompleted`, `Result` |
+
+`await` works everywhere in an expression and inside `try`/`finally`. A method goes on at once when the task has already
+ended. Everything runs on the main thread, so `Task.Run`, `Wait` and `ContinueWith` are errors while compiling, and so are
+`ValueTask`, `await foreach` and cancellation tokens. `Result` of a task that has not ended would wait for ever; it logs an
+error and ends the event.
+
+Different from .NET: a `throw` ends the event that is running, as everywhere in Udon. The task then never ends, and what waits
+for it does not go on. When a `Task.Delay`, a `Task.Yield` and a coroutine are due in the same frame, the order between them
+can differ from Unity. An `async` method does not stop when its GameObject becomes inactive. That is the same in Unity, and
+different from a coroutine.
 
 ---
 
@@ -981,11 +1088,12 @@ BetterUdon cannot add capabilities the runtime lacks.
 
 | Limit | Reason |
 | --- | --- |
-| No `catch` | The VM halts on an exception and has no unwinding |
-| No `checked` | Udon does not detect overflow |
+| No `catch` | After an exception, `UdonBehaviour` never runs the behaviour again. See 6.5 |
 | A query or iterator cannot be stored in a field or returned from a longer method | It only exists while compiling; use `ToList()` |
-| No recursive or virtual methods with `yield` | The loop is placed where it is used |
-| No `IEnumerator` variables, `ToLookup` or comparers | Not implemented; reported as a compile error |
+| No virtual methods that return `IEnumerable<T>` with `yield` | The loop is placed where it is used. `IEnumerator<T>` has no such limit |
+| No `GetEnumerator()` of a collection | Not implemented; reported as a compile error |
+| No `StringComparer`, `Comparer<T>` or `IEqualityComparer<T>` | Udon has none of them, and every dictionary would have to carry one. Your own `IComparer<T>` classes work in `Sort`, `OrderBy` and `ThenBy` |
+| No `WaitForFixedUpdate` or `WaitForEndOfFrame` | VRChat has no delayed event at those moments |
 | A `Stack<T>` or dictionary cannot be stored as `IEnumerable<T>` | Udon cannot tell at runtime which collection a variable holds |
 | An `object` that holds a struct, tuple or collection prints as `System.Object[]` | The array does not contain its C# type |
 | No record `GetHashCode`, own `PrintMembers` or own copy constructor | Not implemented; reported as a compile error |
@@ -993,7 +1101,6 @@ BetterUdon cannot add capabilities the runtime lacks.
 | An index past the end of a row in `int[,]` is not detected | Only the array that holds all elements checks its bounds |
 | No `is` test on an `object` for own structs, own enums and collections | They are arrays and numbers in Udon |
 | `list[i]` between `Count` and the capacity is not detected | A check would slow down every loop |
-| No `async` / `await` / coroutines / manual `IEnumerator` | No scheduler or coroutine runtime is provided |
 | No runtime generic construction | Udon cannot instantiate a generic type at runtime |
 | No generic behaviour components | Unity component types cannot be generic |
 | No `unsafe`, threads or native code | Not exposed by Udon. `lock` runs its body, because nothing else runs at the same time |
@@ -1018,7 +1125,9 @@ The compiler reports these with the line in your code and the same advice.
 
 | Not supported | Use |
 | --- | --- |
-| `StartCoroutine`, `WaitForSeconds`, `async`, `Task`, `Thread` | `SendCustomEventDelayedSeconds` or `SendCustomEventDelayedFrames` |
+| `Task.Run`, `Thread` | An `async` method or a coroutine, which run on the main thread |
+| `ValueTask` | `Task` |
+| `WaitForFixedUpdate`, `WaitForEndOfFrame` | `yield return null` |
 | `LinkedList<T>` | `List<T>`, `Queue<T>` or `Stack<T>` |
 | `SortedDictionary`, `SortedList`, `SortedSet`, `PriorityQueue` | `List<T>` with `Sort`, or `OrderBy` |
 | `ArrayList`, `Hashtable` | `List<object>`, `Dictionary<object, object>` |
@@ -1028,8 +1137,8 @@ The compiler reports these with the line in your code and the same advice.
 | `MathF` | `Mathf` |
 | `HashCode.Combine(a, b)` | `a * 31 + b` |
 | `Console`, `Environment` | `Debug.Log`, `Time.time`, `"\n"` |
-| `IComparer<T>`, `StringComparer` | A lambda in `Sort`, or changed keys such as `ToLowerInvariant()` |
-| `GetEnumerator` and `MoveNext` | `foreach` |
+| `StringComparer`, `Comparer<T>`, `IEqualityComparer<T>` | A lambda or your own `IComparer<T>` class in `Sort`, or changed keys such as `ToLowerInvariant()` |
+| `list.GetEnumerator()` | `foreach` |
 | `GetInvocationList` | A `List<Action>` |
 | `HttpClient`, `Uri` | `VRCStringDownloader`, `VRCImageDownloader`, `VRCUrl` |
 | `PlayerPrefs`, `Resources` | `PlayerData`, a public field |

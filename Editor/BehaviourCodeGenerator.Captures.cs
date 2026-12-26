@@ -69,9 +69,10 @@ namespace BetterUdon.Editor
 
                 foreach (IdentifierNameSyntax name in member.DescendantNodes().OfType<IdentifierNameSyntax>())
                 {
-                    // A local function that is called is part of the method. One used as a value is like a lambda.
-                    if (!(name.Parent is InvocationExpressionSyntax call && call.Expression == name) &&
-                        GetSymbolInfo(name).Symbol is IMethodSymbol { MethodKind: MethodKind.LocalFunction } function)
+                    // A local function that is called is part of the method. One used as a value is like a lambda,
+                    // and so is one that runs later.
+                    if (GetSymbolInfo(name).Symbol is IMethodSymbol { MethodKind: MethodKind.LocalFunction } function &&
+                        (!(name.Parent is InvocationExpressionSyntax call && call.Expression == name) || MakesEnumerator(function) || function.IsAsync))
                         captured.UnionWith(FindFreeVariables(function.DeclaringSyntaxReferences[0].GetSyntax()));
                 }
 

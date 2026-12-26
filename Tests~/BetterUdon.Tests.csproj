@@ -22,11 +22,14 @@
     <Compile Include="../Editor/BetterUdonCompiler.cs" LinkBase="Compiler" />
     <Compile Include="../Editor/BetterUdonComplexity.cs" LinkBase="Compiler" />
     <Compile Include="../Editor/BetterUdonSyncModes.cs" LinkBase="Compiler" />
+    <Compile Include="../Editor/CoroutineSource.cs" LinkBase="Compiler" />
+    <Compile Include="../Editor/TaskSource.cs" LinkBase="Compiler" />
     <Compile Include="../Editor/Udon*.cs" LinkBase="Compiler" />
     <Compile Include="Harness/**/*.cs" />
     <Compile Include="HostTests/**/*.cs" />
     <!-- Cases are compiled by the tests themselves, twice: by Roslyn and by BetterUdon. -->
     <None Include="Cases/**/*.cs" />
+    <None Include="Benchmarks/**/*.cs" />
   </ItemGroup>
   <ItemGroup>
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">

@@ -24,6 +24,9 @@ namespace BetterUdon.Editor
             /// <summary>Emits the loop, and calls the argument once to emit what happens with each value.</summary>
             public Action<Action<Slot>> Each;
 
+            /// <summary>Leaving the loop early has to run a <c>finally</c> block of the method that gives the values.</summary>
+            public bool NeedsDispose;
+
             /// <summary>The number of values, when it is known without a loop.</summary>
             public Func<Slot> Count;
 
@@ -182,7 +185,7 @@ namespace BetterUdon.Editor
         /// <summary><c>var alive = enemies.Where(...)</c> names the query. It runs each time the variable is used.</summary>
         private bool TryDeclareQuery(ILocalSymbol local, ExpressionSyntax value, SyntaxNode node)
         {
-            if (value == null || !IsQuery(value))
+            if (value == null || IsEnumerator(GetType(value)) || !IsQuery(value))
                 return false;
 
             if (IsAssignedLater(local, node))
@@ -211,16 +214,19 @@ namespace BetterUdon.Editor
         private void EmitForEachQuery(CommonForEachStatementSyntax node, Query query)
         {
             string endLabel = NewLabel("queryEnd");
+            int cleanups = _cleanups.Count;
 
             using (PushScope())
             {
                 Action<Slot> bindElement = DeclareLoopVariable(node);
+                _disposesQuery = query.NeedsDispose;
 
                 query.Each(item =>
                 {
                     string nextLabel = NewLabel("queryNext");
                     bindElement(item);
                     PushLoop(endLabel, nextLabel);
+                    _loops.Peek().BreakCleanups = cleanups;
                     EmitStatement(node.Statement);
                     _loops.Pop();
                     _asm.MarkLabel(nextLabel);
@@ -491,10 +497,12 @@ namespace BetterUdon.Editor
         /// <param name="receiver">The object that the method belongs to. Null for the one whose code is being compiled.</param>
         private Query BuildMethodQuery(IMethodSymbol method, Slot receiver, List<Slot> arguments, SyntaxNode node)
         {
-            if (_methodsInProgress.Contains(method))
+            // A method that loops over itself needs new variables each time, which only an enumerator object has.
+            bool isRecursive = _methodsInProgress.Contains(method);
+
+            if (isRecursive && !IsIterator(method))
             {
-                AddError($"'{method.Name}' loops over itself. A recursive iterator is not supported; add the values to a List<T> " +
-                         "that is passed along instead.", node);
+                AddError($"'{method.Name}' loops over itself without 'yield', so it never ends.", node);
                 return new Query { ElementType = _objectType, Each = body => { } };
             }
 
@@ -534,7 +542,11 @@ namespace BetterUdon.Editor
                     BoxIfCaptured(parameter);
                 }
 
-                if (IsIterator(method))
+                if (isRecursive || HasYieldWithCleanup(method))
+                {
+                    result = BuildEnumeratorQuery(method, node);
+                }
+                else if (IsIterator(method))
                 {
                     result = BuildIterator(method, node);
                 }
@@ -562,6 +574,7 @@ namespace BetterUdon.Editor
             return new Query
             {
                 ElementType = result.ElementType,
+                NeedsDispose = result.NeedsDispose,
                 Each = body =>
                 {
                     Frame user = GetFrame();

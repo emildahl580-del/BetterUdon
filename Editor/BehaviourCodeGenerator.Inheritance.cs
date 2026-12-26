@@ -54,6 +54,10 @@ namespace BetterUdon.Editor
         {
             foreach (INamespaceOrTypeSymbol member in container.GetMembers().OfType<INamespaceOrTypeSymbol>())
             {
+                // Compiled for the package itself. No object of these is ever printed or called through a base class.
+                if (member is INamespaceSymbol && member.ToDisplayString() == CompiledNamespace)
+                    continue;
+
                 if (member is INamedTypeSymbol type && UdonTypeSystem.IsUserClass(type))
                     classes.Add(type);
 
@@ -743,6 +747,18 @@ namespace BetterUdon.Editor
             if (UdonTypeSystem.IsUserClass(targetType))
             {
                 result = EmitClassTest(value, sourceType, targetType, node);
+                return true;
+            }
+
+            if (IsEnumerator(targetType))
+            {
+                result = EmitEnumeratorTest(value, sourceType, targetType, node);
+                return true;
+            }
+
+            if (UdonTypeSystem.IsCompiledObject(targetType) && !UdonTypeSystem.IsComparerInterface(targetType))
+            {
+                result = EmitCoroutineTypeTest(value, sourceType, targetType, node);
                 return true;
             }
 

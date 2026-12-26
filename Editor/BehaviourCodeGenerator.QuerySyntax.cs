@@ -162,8 +162,9 @@ namespace BetterUdon.Editor
 
                 Slot count = ListCount(keys[0]);
                 List<Sequence> sortKeys = keys.Select((list, i) => new Sequence { Items = ListItems(list), ElementType = keyTypes[i] }).ToList();
-                List<bool> descending = syntax.Orderings.Select(ordering => ordering.IsKind(SyntaxKind.DescendingOrdering)).ToList();
-                Sequence order = EmitOrder(sortKeys, descending, count, syntax);
+                List<SortKey> orderings = syntax.Orderings
+                    .Select(ordering => new SortKey { Descending = ordering.IsKind(SyntaxKind.DescendingOrdering) }).ToList();
+                Sequence order = EmitOrder(sortKeys, orderings, count, syntax);
 
                 EmitCountedLoop(count, syntax, index =>
                 {

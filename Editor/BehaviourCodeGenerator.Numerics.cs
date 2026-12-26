@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace BetterUdon.Editor
 {
@@ -95,6 +96,13 @@ namespace BetterUdon.Editor
 
             if (storage == null)
                 return false;
+
+            if (CanOverflow(name) && IsWhole(storage) &&
+                node is (BinaryExpressionSyntax or AssignmentExpressionSyntax or PrefixUnaryExpressionSyntax or PostfixUnaryExpressionSyntax) && IsChecked(node))
+            {
+                result = ConvertTo(EmitCheckedOperator(left, right, storage, name), resultType);
+                return true;
+            }
 
             // Enums of Unity and .NET have no operators. Neither do small numbers, where C# calculates with int.
             bool isExternEnum = type.TypeKind == TypeKind.Enum && !UdonTypeSystem.IsUserEnum(type);

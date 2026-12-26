@@ -20,13 +20,13 @@ public class AdviceMath : BetterUdonBehaviour { public void TestIt() { Debug.Log
 [ExpectCompileError("Use Debug.Log")]
 public class AdviceConsole : BetterUdonBehaviour { public void TestIt() { Console.WriteLine("a"); } }
 
-[ExpectCompileError("Comparers are not supported")]
+[ExpectCompileError("Comparers are not supported, except your own")]
 public class AdviceComparer : BetterUdonBehaviour { public void TestIt() { var d = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); d["a"] = 1; } }
 
-[ExpectCompileError("is async, which Udon does not support")]
-public class AdviceAsync : BetterUdonBehaviour { private async void Go() { await Task.Delay(1); } public void TestIt() { Go(); } }
+[ExpectCompileError("Udon has no threads, so 'Task.Run' is not supported")]
+public class AdviceAsync : BetterUdonBehaviour { public void TestIt() { Task.Run(() => Debug.Log(1)); } }
 
-[ExpectCompileError("Use foreach")]
+[ExpectCompileError("Collections have no enumerator object. Use foreach")]
 public class AdviceEnumerator : BetterUdonBehaviour { public void TestIt() { IEnumerator<int> e = ((IEnumerable<int>)new List<int> { 1 }).GetEnumerator(); while (e.MoveNext()) Debug.Log(e.Current); } }
 
 [ExpectCompileError("'At' returns a reference")]

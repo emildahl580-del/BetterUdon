@@ -216,11 +216,13 @@ namespace BetterUdon.Editor
 
                 EmitPendingHelpers();
             }
-            while (CreateMissingDispatchers() | EmitPendingDelegateHandlers() | EmitPendingObjectDispatchers());
+            while (CreateMissingDispatchers() | EmitPendingDelegateHandlers() | EmitPendingObjectDispatchers() | EmitPendingEnumerators() |
+                   EmitPendingTaskEvents());
 
             EmitDelegateEntryPoints();
             FinishDelegateDispatchers();
             FinishObjectDispatchers();
+            FinishEnumerators();
             RemoveUnneededFrames();
 
             if (_runtimeStaticTypes.Count > 0)

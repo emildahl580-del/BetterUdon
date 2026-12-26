@@ -57,7 +57,7 @@ namespace BetterUdon.Editor
             SyntaxNode outerNode = _currentNode;
             _currentNode = expression;
 
-            Slot value = IsQuery(expression) ? EmitQueryValue(expression) : EmitExpressionCore(Unwrap(expression));
+            Slot value = IsQuery(expression) && !IsEnumerator(GetType(expression)) ? EmitQueryValue(expression) : EmitExpressionCore(Unwrap(expression));
 
             // A new collection is only an array to the code that creates it.
             if (value != null && value.Type == null && GetType(expression) is ITypeSymbol type)
@@ -156,6 +156,9 @@ namespace BetterUdon.Editor
                 case ImplicitArrayCreationExpressionSyntax implicitArray:
                     return EmitArrayCreation(implicitArray.Initializer, implicitArray);
 
+                case AwaitExpressionSyntax await:
+                    return EmitAwait(await);
+
                 case AnonymousFunctionExpressionSyntax lambda
                     when TryEmitDelegateValue(lambda, GetType(lambda), lambda, out Slot delegateValue):
                     return delegateValue;
@@ -174,9 +177,6 @@ namespace BetterUdon.Editor
                     return NewSlot(Substitute(GetTypeInfo(throwExpression).ConvertedType) ?? _objectType, "thrown");
 
                 case CheckedExpressionSyntax checkedExpression:
-                    if (checkedExpression.IsKind(SyntaxKind.CheckedExpression))
-                        AddError("'checked' is not supported: Udon does not detect overflow.", checkedExpression);
-
                     return EmitExpression(checkedExpression.Expression);
 
 
@@ -289,7 +289,7 @@ namespace BetterUdon.Editor
                 if (GetBackingField(property) == null && AccessorHasBody(property.GetMethod))
                 {
                     Slot accessorInstance = property.IsStatic ? null : _thisSlot;
-                    return MaybeCloneStruct(InlineMethod(property.GetMethod, accessorInstance, new List<Slot>(), identifier));
+                    return Unshare(InlineMethod(property.GetMethod, accessorInstance, new List<Slot>(), identifier));
                 }
 
                 // Inherited Unity members such as transform, gameObject and enabled.
@@ -390,6 +390,9 @@ namespace BetterUdon.Editor
                 if (property.ContainingType.IsAnonymousType)
                     return ReadAnonymousPart(EmitExpression(receiverSyntax), property);
 
+                if (TryEmitTaskProperty(property, () => EmitExpression(receiverSyntax), memberAccess, out Slot taskProperty))
+                    return taskProperty;
+
                 if (TryEmitNullableMember(property, receiverSyntax, memberAccess, out Slot nullableMember))
                     return nullableMember;
 
@@ -441,6 +444,9 @@ namespace BetterUdon.Editor
                 if (IsCollectionProperty(property))
                     return EmitCollectionProperty(EmitExpression(receiverSyntax), property, memberAccess);
 
+                if (IsEnumerator(property.ContainingType))
+                    return ReadEnumeratorValue(EmitExpression(receiverSyntax), property);
+
                 if (!property.IsStatic && IsMultidimensional(GetType(receiverSyntax)) &&
                     TryEmitGridProperty(EmitExpression(receiverSyntax), property, memberAccess, out Slot gridProperty))
                     return gridProperty;
@@ -449,7 +455,7 @@ namespace BetterUdon.Editor
                 if (GetBackingField(property) == null && AccessorHasBody(property.GetMethod))
                 {
                     Slot accessorInstance = property.IsStatic ? null : EmitMethodReceiver(receiverSyntax, property.GetMethod);
-                    return MaybeCloneStruct(InlineMethod(property.GetMethod, accessorInstance, new List<Slot>(), memberAccess));
+                    return Unshare(InlineMethod(property.GetMethod, accessorInstance, new List<Slot>(), memberAccess));
                 }
 
                 if (UdonTypeSystem.HasLayout(Substitute(property.ContainingType)))
@@ -729,6 +735,9 @@ namespace BetterUdon.Editor
             if (IsUserDefinedMethod(operatorMethod))
                 return InlineMethod(operatorMethod, null, new List<Slot> { operand }, node);
 
+            if (operatorMethod.Name == "op_UnaryNegation" && IsWhole(operandType) && IsChecked(node))
+                return EmitCheckedOperator(ZeroFor(operandType), operand, operandType, "op_Subtraction");
+
             if (operatorMethod.Name == "op_OnesComplement")
                 return EmitComplement(operand, operandType, node);
 
@@ -765,7 +774,7 @@ namespace BetterUdon.Editor
                 if (GetSymbolInfo(node).Symbol is IMethodSymbol liftedOperator && IsUserDefinedMethod(liftedOperator))
                     newValue = EmitLiftedUserOperator(liftedOperator, new List<Slot> { oldValue }, node);
                 else
-                    newValue = ConvertTo(EmitLiftedOperator(oldValue, OneFor(promoted), promoted, liftedName, promoted, node), type, false);
+                    newValue = ConvertResult(EmitLiftedOperator(oldValue, OneFor(promoted), promoted, liftedName, promoted, node), type, node);
             }
             else if (GetSymbolInfo(node).Symbol is IMethodSymbol userOperator && IsUserDefinedMethod(userOperator))
             {
@@ -781,7 +790,7 @@ namespace BetterUdon.Editor
                     ? "op_Addition"
                     : "op_Subtraction";
 
-                newValue = ConvertTo(EmitBinaryOperator(oldValue, one, operandType, operatorName, operandType, node), type, false);
+                newValue = ConvertResult(EmitBinaryOperator(oldValue, one, operandType, operatorName, operandType, node), type, node);
             }
 
             string joinLabel = NewLabel("incJoin");
@@ -942,7 +951,7 @@ namespace BetterUdon.Editor
                 newValue = EmitBinaryOperator(current, rightValue, target.Type, opName, target.Type, assignment);
             }
 
-            return EmitStore(target, newValue, assignment);
+            return EmitStore(target, MayOverflowOnStore(assignment) ? ConvertResult(newValue, target.Type, assignment) : newValue, assignment);
         }
 
         /// <summary>
@@ -953,7 +962,7 @@ namespace BetterUdon.Editor
         {
             if (IsResultDiscarded(assignment))
             {
-                target.Set(value);
+                Move(value, target.Set);
                 return value;
             }
 
@@ -1243,6 +1252,12 @@ namespace BetterUdon.Editor
 
             if (IsCollectionProperty(property))
                 return EmitCollectionProperty(receiver, property, node);
+
+            if (IsEnumerator(property.ContainingType))
+                return ReadEnumeratorValue(receiver, property);
+
+            if (TryEmitTaskProperty(property, () => receiver, node, out Slot taskProperty))
+                return taskProperty;
 
             if (property.ContainingType.IsAnonymousType)
                 return ReadAnonymousPart(receiver, property);
@@ -1676,6 +1691,15 @@ namespace BetterUdon.Editor
                         lvalue = new CallbackLValue(indexerProperty.Type,
                             clone => MaybeCloneStruct(CallAccessor(indexerProperty.GetMethod, position.ToList())),
                             value => CallAccessor(indexerProperty.SetMethod, position.Append(value).ToList()));
+                        return true;
+                    }
+
+                    if (IsLookup(containerType, out _, out _, out _))
+                    {
+                        Slot lookup = Hold(emitContainer(), holdContainer);
+                        Slot wanted = Hold(EmitExpression(argumentList.Arguments[0].Expression), hold);
+                        ITypeSymbol valuesType = GetType(elementAccess);
+                        lvalue = new CallbackLValue(valuesType, clone => EmitLookupGet(lookup, wanted, valuesType, elementAccess), null);
                         return true;
                     }
 

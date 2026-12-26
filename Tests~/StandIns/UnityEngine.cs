@@ -37,6 +37,8 @@ namespace UnityEngine
         public Component GetComponent(Type type) => _gameObject.GetComponent(type);
         public Component[] GetComponents(Type type) => _gameObject.GetComponents(type);
 
+        internal virtual void ActiveChanged(bool active) { }
+
         internal void Attach(GameObject owner)
         {
             _gameObject = owner;
@@ -45,7 +47,6 @@ namespace UnityEngine
     }
 
     public class Behaviour : Component { public bool enabled { get; set; } = true; }
-    public class MonoBehaviour : Behaviour { }
 
     public class Transform : Component, System.Collections.IEnumerable
     {
@@ -79,7 +80,17 @@ namespace UnityEngine
 
         public Transform transform { get; }
         public bool activeSelf { get; private set; } = true;
-        public void SetActive(bool value) => activeSelf = value;
+        public bool activeInHierarchy => activeSelf && (transform.parent == null || transform.parent.gameObject.activeInHierarchy);
+
+        /// <summary>Only the components of the object itself are told, not those of its children.</summary>
+        public void SetActive(bool value)
+        {
+            if (activeSelf == value)
+                return;
+
+            activeSelf = value;
+            _components.ToList().ForEach(component => component.ActiveChanged(value));
+        }
 
         public T GetComponent<T>() => _components.OfType<T>().FirstOrDefault();
         public Component GetComponent(Type type) => _components.FirstOrDefault(type.IsInstanceOfType);

@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Coroutines: `StartCoroutine`, `StopCoroutine` and `StopAllCoroutines`, on this and on other behaviours, with
+  `yield return null`, `WaitForSeconds`, `WaitForSecondsRealtime`, `WaitUntil`, `WaitWhile`, your own
+  `CustomYieldInstruction` classes, and other coroutines to wait for. `IEnumerator Start()` works too.
+- `IEnumerator` and `IEnumerator<T>` objects from methods with `yield`: `MoveNext`, `Current` and `Dispose`, in variables,
+  fields, arrays and lists. These methods can be virtual or call themselves, and can use `yield` inside `try`/`finally`.
+- Methods with `yield` that return `IEnumerable<T>` can loop over themselves, and `yield` inside `try`, `finally` and `using`.
+- `async` and `await` with `Task` and `Task<T>`, in methods, events, lambdas and local functions: `Task.Delay`, `Task.Yield`,
+  `Task.WhenAll`, `Task.WhenAny`, `Task.FromResult`, `Task.CompletedTask` and `TaskCompletionSource<T>`.
+- `checked`: arithmetic and casts that overflow end the event with an `OverflowException`.
+- Your own `IComparer<T>` classes in `List.Sort`, `Array.Sort`, `OrderBy` and `ThenBy`.
+- `ToLookup` and `ILookup<TKey, TElement>`.
+
+### Changed
+
+- Compiled programs run fewer instructions for the same work: 38% fewer over the benchmarks in `Tests~/Benchmarks`, and
+  31% fewer calls of Unity and .NET functions. In a test in the Unity editor, list code that adds, removes and searches
+  was 9 times faster, recursion 4 times, dictionaries and queues 3 times, and structs almost 3 times. Simple loops take
+  as long as before.
+- `Contains`, `IndexOf`, `Remove` and dictionary lookups with numbers, text, characters or your own enums search with one
+  call of `Array.IndexOf` where the SDK has it.
+- `list.IndexOf(float.NaN)` finds `NaN` when that function is used, like in C#.
+
 ## 3.0.0
 
 This version adds most of everyday C#, and many programs that compiled but gave wrong results now match C#. Some worlds

@@ -189,7 +189,7 @@ namespace BetterUdon.Editor
             return element =>
             {
                 bool isUnboxed = UdonTypeSystem.IsUserStruct(slot.Type) && !UdonTypeSystem.IsUserStruct(element.Type);
-                Copy(ConvertTo(element, slot.Type, false), slot);
+                Copy(ConvertResult(element, slot.Type, node), slot);
 
                 // 'foreach (Item item in objects)'
                 if (isUnboxed)
@@ -284,7 +284,7 @@ namespace BetterUdon.Editor
         {
             if (node.Catches.Count > 0)
             {
-                AddError("'catch' is not supported: Udon stops the behaviour at an exception. Check for the problem before it happens.", node);
+                AddError("'catch' is not supported: after an exception Udon never runs this behaviour again, so nothing can catch it. Check for the problem before it happens, for example with != null, a length check or int.TryParse. 'finally' does work.", node);
                 return;
             }
 

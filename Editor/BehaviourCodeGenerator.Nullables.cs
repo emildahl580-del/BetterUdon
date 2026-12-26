@@ -328,6 +328,10 @@ namespace BetterUdon.Editor
             {
                 computed = EmitComplement(value, resultType, node);
             }
+            else if (method.Name == "op_UnaryNegation" && IsWhole(resultType) && IsChecked(node))
+            {
+                computed = EmitCheckedOperator(ZeroFor(resultType), value, resultType, "op_Subtraction");
+            }
             else
             {
                 computed = NewSlot(resultType, "unop");

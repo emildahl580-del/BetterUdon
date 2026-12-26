@@ -43,6 +43,9 @@ namespace BetterUdon.Editor
             public CallableBlock Caller;
             public CallableBlock Callee;
             public readonly List<AssemblyBuilder.Line> FrameCode = new List<AssemblyBuilder.Line>();
+
+            /// <summary>The part of the frame code that saves and restores each slot.</summary>
+            public readonly List<(Slot Slot, List<AssemblyBuilder.Line> Code)> SlotCode = new List<(Slot, List<AssemblyBuilder.Line>)>();
         }
 
         /// <summary>One compiled version of a method that calls itself.</summary>
@@ -125,23 +128,23 @@ namespace BetterUdon.Editor
         }
 
         /// <summary>
-        /// Finds or creates the block for a call to a recursive method. The type parameters of the method have
+        /// What the code of a method depends on, besides its arguments. The type parameters of the method have
         /// to be known already.
         /// </summary>
-        private RecursiveBlock GetRecursiveBlock(IMethodSymbol method, Slot instance)
+        private RecursiveBlock DescribeBlock(IMethodSymbol method, Slot instance)
         {
             RecursiveBlock recursive = new RecursiveBlock
             {
                 Method = method,
                 TypeArguments = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default),
                 HasThis = instance != null && instance != _udonThisSlot && !HasNoInstance(method),
-                Captures = method.MethodKind == MethodKind.LocalFunction ? GetLambdaCaptures(method.OriginalDefinition) : new List<ISymbol>(),
+                Captures = method.MethodKind == MethodKind.LocalFunction || method.MethodKind == MethodKind.AnonymousFunction ? GetLambdaCaptures(method.OriginalDefinition) : new List<ISymbol>(),
                 BoxedTypes = new List<ITypeSymbol>(),
             };
 
             if (recursive.HasThis)
             {
-                recursive.ThisIsStruct = method.MethodKind == MethodKind.LocalFunction
+                recursive.ThisIsStruct = method.MethodKind == MethodKind.LocalFunction || method.MethodKind == MethodKind.AnonymousFunction
                     ? _thisIsStruct
                     : UdonTypeSystem.HasLayout(Substitute(method.ContainingType));
                 recursive.RemoteType = instance == _remoteReceiver ? _remoteType : null;
@@ -157,6 +160,13 @@ namespace BetterUdon.Editor
             recursive.Key = string.Join("|", recursive.TypeArguments.Values.Select(type => type.ToDisplayString())) + "|" +
                             recursive.ThisType?.ToDisplayString() + "|" + (recursive.RemoteType != null) + "|" +
                             string.Join("|", recursive.BoxedTypes.Select(type => type?.ToDisplayString()));
+            return recursive;
+        }
+
+        /// <summary>Finds or creates the block for a call to a recursive method.</summary>
+        private RecursiveBlock GetRecursiveBlock(IMethodSymbol method, Slot instance)
+        {
+            RecursiveBlock recursive = DescribeBlock(method, instance);
 
             if (!_recursiveBlocks.TryGetValue(method.OriginalDefinition, out List<RecursiveBlock> blocks))
             {
@@ -373,7 +383,11 @@ namespace BetterUdon.Editor
                 EmitEnsureStackCapacity(frame.Count + 1);
 
                 foreach (Slot slot in frame)
+                {
+                    int first = _asm.Lines.Count;
                     EmitPushFrameValue(slot);
+                    nested.SlotCode.Add((slot, TakeCopy(first)));
+                }
 
                 EndFrameCode(nested, start);
             }
@@ -415,7 +429,11 @@ namespace BetterUdon.Editor
                 int start = BeginFrameCode();
 
                 for (int i = frame.Count - 1; i >= 0; i--)
-                    Copy(EmitPopFrameValue(frame[i].Type), frame[i]);
+                {
+                    int first = _asm.Lines.Count;
+                    EmitPopFrameValue(frame[i]);
+                    nested.SlotCode[i].Code.AddRange(TakeCopy(first));
+                }
 
                 EndFrameCode(nested, start);
             }
@@ -436,15 +454,20 @@ namespace BetterUdon.Editor
             nested.FrameCode.AddRange(_asm.Lines.Skip(start));
         }
 
-        /// <summary>Drops the saves around calls that cannot lead back to the block they are in.</summary>
+        private List<AssemblyBuilder.Line> TakeCopy(int start) => _asm.Lines.GetRange(start, _asm.Lines.Count - start);
+
+        /// <summary>
+        /// Drops the saves around calls that cannot lead back to the block they are in, and in the other calls those
+        /// of values that are not used after the call.
+        /// </summary>
         private void RemoveUnneededFrames()
         {
-            if (_nestedCalls.Count == 0)
+            if (_nestedCalls.Count == 0 && _suspensions.Count == 0)
                 return;
 
             ILookup<CallableBlock, CallableBlock> callees = _nestedCalls.ToLookup(call => call.Caller, call => call.Callee);
             Dictionary<CallableBlock, HashSet<CallableBlock>> reachable = new Dictionary<CallableBlock, HashSet<CallableBlock>>();
-            bool anyFrame = false;
+            List<NestedCall> kept = new List<NestedCall>();
 
             foreach (NestedCall call in _nestedCalls)
             {
@@ -467,7 +490,7 @@ namespace BetterUdon.Editor
 
                 if (reached.Contains(call.Caller))
                 {
-                    anyFrame = true;
+                    kept.Add(call);
                     continue;
                 }
 
@@ -476,13 +499,78 @@ namespace BetterUdon.Editor
             }
 
             _asm.Lines.RemoveAll(line => line.Removed);
+            EmitNeededSaves(kept);
 
-            if (!anyFrame)
+            if (kept.Count == 0)
             {
                 _asm.MutableSlots.RemoveAll(slot => slot == _recStack || slot == _recStackAddress);
                 _recStack = null;
                 _recStackAddress = null;
             }
+        }
+
+        /// <summary>
+        /// Saves the values that are used after a call that can come back here, and those that a method uses after a
+        /// 'yield' or 'await'. Both are found together, because each save is a use before the other.
+        /// </summary>
+        private void EmitNeededSaves(List<NestedCall> calls)
+        {
+            if (calls.Count == 0 && _suspensions.Count == 0)
+                return;
+
+            List<SuspensionPoint> points = GetSuspensionPoints();
+
+            // Starts without any saves and adds those of values that are used after a call. A save is itself a use, so it
+            // can make the value needed after an earlier call too.
+            HashSet<AssemblyBuilder.Line> dropped = new HashSet<AssemblyBuilder.Line>(calls.SelectMany(call => call.FrameCode));
+            bool changed = true;
+
+            while (changed)
+            {
+                changed = false;
+                HashSet<AssemblyBuilder.Line> ends = new HashSet<AssemblyBuilder.Line>(calls.Select(call => call.FrameCode[call.FrameCode.Count - 1]));
+                ends.UnionWith(points.SelectMany(point => point.Ends));
+                Dictionary<AssemblyBuilder.Line, HashSet<string>> live = UdonAssemblyOptimizer.FindLiveSlotsAfter(_asm, ends, dropped);
+
+                // The program could not be analysed.
+                if (live == null)
+                {
+                    points.ForEach(point => EmitSuspensionPoint(point, point.Variables));
+                    return;
+                }
+
+                foreach (SuspensionPoint point in points)
+                {
+                    List<Slot> variables = point.Variables.Where(slot => point.Saved.Contains(slot) ||
+                        point.Ends.Any(end => live.TryGetValue(end, out HashSet<string> used) && used.Contains(slot.Name))).ToList();
+
+                    if (variables.Count == point.Saved.Count)
+                        continue;
+
+                    EmitSuspensionPoint(point, variables);
+                    changed = true;
+                }
+
+                foreach (NestedCall call in calls)
+                {
+                    if (!live.TryGetValue(call.FrameCode[call.FrameCode.Count - 1], out HashSet<string> needed))
+                        continue;
+
+                    foreach ((Slot slot, List<AssemblyBuilder.Line> code) in call.SlotCode)
+                    {
+                        if (!needed.Contains(slot.Name) || !dropped.Contains(code[0]))
+                            continue;
+
+                        dropped.ExceptWith(code);
+                        changed = true;
+                    }
+                }
+            }
+
+            foreach (AssemblyBuilder.Line line in calls.SelectMany(call => call.SlotCode).SelectMany(saved => saved.Code).Where(dropped.Contains))
+                line.Removed = true;
+
+            _asm.Lines.RemoveAll(line => line.Removed);
         }
 
         private void EmitPushFrameValue(Slot value)
@@ -495,21 +583,16 @@ namespace BetterUdon.Editor
             _asm.Push(value);
             Extern(UdonExternSignatures.ArraySet(_objectArrayType), "saved frame");
 
-            Slot next = EmitBinaryOperator(_recStackAddress, IntConstant(1), _intType, "op_Addition", _intType, null);
-            Copy(next, _recStackAddress);
+            AddInPlace(_recStackAddress, "op_Addition");
         }
 
-        private Slot EmitPopFrameValue(ITypeSymbol type)
+        private void EmitPopFrameValue(Slot target)
         {
-            Slot previous = EmitBinaryOperator(_recStackAddress, IntConstant(1), _intType, "op_Subtraction", _intType, null);
-            Copy(previous, _recStackAddress);
-
-            ArrayElementLValue element = new ArrayElementLValue(this, _recStack, _recStackAddress, _objectArrayType, _objectType);
-            Slot raw = element.Get(false);
-
-            Slot typed = NewSlot(type, "recPop");
-            Copy(raw, typed);
-            return typed;
+            AddInPlace(_recStackAddress, "op_Subtraction");
+            _asm.Push(_recStack);
+            _asm.Push(_recStackAddress);
+            _asm.Push(target);
+            Extern(UdonExternSignatures.ArrayGet(_objectArrayType), "saved frame");
         }
 
         /// <summary>Doubles the manual stack when it is too small for the next frame.</summary>

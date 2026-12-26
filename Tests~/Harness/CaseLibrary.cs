@@ -32,7 +32,7 @@ namespace BetterUdon.Tests
 
             // C# 9 is what Unity 2022.3 accepts.
             CSharpParseOptions options = new CSharpParseOptions(LanguageVersion.CSharp9);
-            List<SyntaxTree> trees = paths.Select(p => CSharpSyntaxTree.ParseText(File.ReadAllText(p), options, p)).ToList();
+            List<SyntaxTree> trees = paths.Select(p => CSharpSyntaxTree.ParseText(ReadCase(p), options, p)).ToList();
             IEnumerable<MetadataReference> references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
                 .Split(Path.PathSeparator).Select(p => MetadataReference.CreateFromFile(p));
             CSharpCompilation compilation = CSharpCompilation.Create("BetterUdonCases", trees, references,
@@ -65,6 +65,9 @@ namespace BetterUdon.Tests
             foreach (string name in new[] { "System.Runtime", "System.Collections", "System.Linq", "netstandard" })
                 Assembly.Load(name);
         }
+
+        /// <summary>The timer of .NET knows nothing of the frames here, so the C# side uses another one.</summary>
+        private static string ReadCase(string path) => File.ReadAllText(path).Replace("Task.Delay(", "UnityEngine.PlayerLoop.Delay(");
 
         private string ProjectOf(string path) => Path.Combine(_workspace, Path.GetFileNameWithoutExtension(path));
 
