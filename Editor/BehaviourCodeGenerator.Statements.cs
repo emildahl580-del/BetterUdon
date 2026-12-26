@@ -188,7 +188,13 @@ namespace BetterUdon.Editor
 
             return element =>
             {
+                bool isUnboxed = UdonTypeSystem.IsUserStruct(slot.Type) && !UdonTypeSystem.IsUserStruct(element.Type);
                 Copy(ConvertTo(element, slot.Type, false), slot);
+
+                // 'foreach (Item item in objects)'
+                if (isUnboxed)
+                    Copy(CloneStruct(slot), slot);
+
                 BoxIfCaptured(local);
             };
         }

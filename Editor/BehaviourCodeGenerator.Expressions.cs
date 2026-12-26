@@ -448,7 +448,7 @@ namespace BetterUdon.Editor
                 // Properties that declare their own accessor body are inlined like methods.
                 if (GetBackingField(property) == null && AccessorHasBody(property.GetMethod))
                 {
-                    Slot accessorInstance = property.IsStatic ? null : EmitExpression(receiverSyntax);
+                    Slot accessorInstance = property.IsStatic ? null : EmitMethodReceiver(receiverSyntax, property.GetMethod);
                     return MaybeCloneStruct(InlineMethod(property.GetMethod, accessorInstance, new List<Slot>(), memberAccess));
                 }
 
@@ -1424,6 +1424,23 @@ namespace BetterUdon.Editor
             return new SlotLValue(this, slot);
         }
 
+        /// <summary>
+        /// <c>this</c> in a struct. Its slot refers to the struct where it is stored, such as an array element, so
+        /// <c>this = other</c> replaces the fields there.
+        /// </summary>
+        private LValue ThisStructLValue(Slot self)
+        {
+            return new CallbackLValue(self.Type,
+                clone => clone ? MaybeCloneStruct(self) : self,
+                value =>
+                {
+                    _asm.Push(ConvertTo(value, self.Type));
+                    _asm.Push(self);
+                    _asm.Push(IntConstant(GetStructLayout(self.Type).Fields.Count));
+                    Extern("SystemArray.__Copy__SystemArray_SystemArray_SystemInt32__SystemVoid", "assigning this");
+                });
+        }
+
         private bool TryEmitLValue(ExpressionSyntax expression, out LValue lvalue)
         {
             lvalue = null;
@@ -1436,7 +1453,7 @@ namespace BetterUdon.Editor
             {
                 case ThisExpressionSyntax _:
                 case BaseExpressionSyntax _:
-                    lvalue = new SlotLValue(this, _thisSlot);
+                    lvalue = UdonTypeSystem.IsUserStruct(_thisSlot.Type) ? ThisStructLValue(_thisSlot) : new SlotLValue(this, _thisSlot);
                     return true;
 
                 // 'out var _'
@@ -1610,7 +1627,7 @@ namespace BetterUdon.Editor
                          NeedsClosedWorldPropertyDispatch(indexerProperty, containerSyntax)))
                     {
                         Slot indexerReceiver = Hold(containerSyntax != null
-                            ? EmitStructContainer(containerSyntax, indexerProperty.ContainingType)
+                            ? EmitMethodReceiver(containerSyntax, indexerProperty.GetMethod)
                             : boundContainer, holdContainer);
                         List<Slot> indexerArguments = argumentList.Arguments
                             .Select((argument, i) => Hold(EmitExpression(argument.Expression), hold || i < lastSideEffect))
@@ -1937,7 +1954,7 @@ namespace BetterUdon.Editor
                         {
                             Slot accessorReceiver = property.IsStatic
                                 ? null
-                                : Hold(EmitStructContainer(memberAccess.Expression, property.ContainingType), hold);
+                                : Hold(EmitMethodReceiver(memberAccess.Expression, property.GetMethod), hold);
 
                             IPropertySymbol capturedProperty = property;
                             MemberAccessExpressionSyntax capturedSyntax = memberAccess;

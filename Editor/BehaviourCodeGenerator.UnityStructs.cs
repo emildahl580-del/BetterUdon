@@ -71,17 +71,14 @@ namespace BetterUdon.Editor
                 return;
             }
 
+            // C# drops the change too when the method runs on a copy.
+            if (invocation.Expression is MemberAccessExpressionSyntax access && IsCopyOfStruct(access.Expression))
+                return;
+
             if (container != null)
                 container.Set(changed);
-            else if (!receiver.IsConstant && !IsReadOnlyField(invocation))
+            else if (!receiver.IsConstant)
                 Copy(changed, receiver);
-        }
-
-        /// <summary>C# calls the method on a copy of a readonly field.</summary>
-        private bool IsReadOnlyField(InvocationExpressionSyntax invocation)
-        {
-            return invocation.Expression is MemberAccessExpressionSyntax access &&
-                   GetSymbolInfo(Unwrap(access.Expression)).Symbol is IFieldSymbol { IsReadOnly: true };
         }
 
         private Slot EmitChangedUnityStruct(IMethodSymbol method, Slot current, Slot[] arguments)

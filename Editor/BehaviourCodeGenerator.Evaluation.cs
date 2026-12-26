@@ -123,6 +123,121 @@ namespace BetterUdon.Editor
             return Hold(receiver, LastSideEffect(invocation.ArgumentList) >= 0);
         }
 
+        /// <summary>The object or struct a method runs on. A struct that is not a variable is copied when the method may change it.</summary>
+        private Slot EmitMethodReceiver(ExpressionSyntax receiver, IMethodSymbol method)
+        {
+            return method != null && UdonTypeSystem.IsUserStruct(Substitute(method.ContainingType)) && IsCopyOfStruct(receiver) &&
+                   MayChangeItsStruct(method, new HashSet<ISymbol>(SymbolEqualityComparer.Default))
+                ? EmitExpression(receiver)
+                : EmitStructContainer(receiver, method?.ContainingType);
+        }
+
+        /// <summary>
+        /// True when C# calls a method of the struct on a copy: the value of a property, a readonly field or
+        /// an <c>in</c> parameter, and any part of one of those. It does change a foreach variable.
+        /// </summary>
+        private bool IsCopyOfStruct(ExpressionSyntax expression)
+        {
+            expression = Unwrap(expression);
+            ISymbol symbol = GetSymbolInfo(expression).Symbol;
+
+            switch (symbol)
+            {
+                case IPropertySymbol property:
+                    return !property.ReturnsByRef;
+
+                case ILocalSymbol local:
+                    return local.RefKind == RefKind.RefReadOnly;
+
+                case IParameterSymbol parameter:
+                    return parameter.RefKind == RefKind.In;
+
+                case IFieldSymbol field:
+                    if (field.IsReadOnly)
+                        return !IsBeingConstructed(field, expression);
+
+                    return !field.IsStatic && field.ContainingType?.IsValueType == true &&
+                           expression is MemberAccessExpressionSyntax access && IsCopyOfStruct(access.Expression);
+
+                default:
+                    return false;
+            }
+        }
+
+        /// <summary>A constructor can still change the readonly fields of its own object.</summary>
+        private static bool IsBeingConstructed(IFieldSymbol field, ExpressionSyntax expression)
+        {
+            if (expression is MemberAccessExpressionSyntax access && !field.IsStatic && !(access.Expression is ThisExpressionSyntax))
+                return false;
+
+            SyntaxNode function = expression.Ancestors().FirstOrDefault(node =>
+                node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax || node is MemberDeclarationSyntax);
+
+            return function is ConstructorDeclarationSyntax constructor &&
+                   constructor.Modifiers.Any(SyntaxKind.StaticKeyword) == field.IsStatic;
+        }
+
+        /// <summary>False when the method only reads the struct, so that it can run without a copy.</summary>
+        private bool MayChangeItsStruct(IMethodSymbol method, HashSet<ISymbol> visited)
+        {
+            method = method.OriginalDefinition;
+
+            if (method.IsReadOnly || method.IsStatic || !visited.Add(method))
+                return false;
+
+            foreach (SyntaxReference reference in method.DeclaringSyntaxReferences)
+            {
+                foreach (SyntaxNode node in reference.GetSyntax().DescendantNodes())
+                {
+                    switch (node)
+                    {
+                        case AssignmentExpressionSyntax assignment when !IsOwnVariable(assignment.Left):
+                        case PostfixUnaryExpressionSyntax postfix
+                            when !postfix.IsKind(SyntaxKind.SuppressNullableWarningExpression) && !IsOwnVariable(postfix.Operand):
+                        case PrefixUnaryExpressionSyntax prefix
+                            when (prefix.IsKind(SyntaxKind.PreIncrementExpression) || prefix.IsKind(SyntaxKind.PreDecrementExpression)) &&
+                                 !IsOwnVariable(prefix.Operand):
+                        case ArgumentSyntax argument
+                            when !argument.RefKindKeyword.IsKind(SyntaxKind.None) && !IsOwnVariable(argument.Expression):
+                        case RefExpressionSyntax _:
+                            return true;
+
+                        // Methods of a struct can change it, and a part of this struct with it.
+                        case InvocationExpressionSyntax call
+                            when GetSymbolInfo(call).Symbol is IMethodSymbol { IsStatic: false } called &&
+                                 called.ContainingType?.IsValueType == true &&
+                                 (ChangesUnityStruct(called) || MayChangeItsStruct(called, visited)):
+                            return true;
+
+                        // So can an accessor with a body.
+                        case ExpressionSyntax read
+                            when (read is IdentifierNameSyntax || read is ElementAccessExpressionSyntax) &&
+                                 GetSymbolInfo(read).Symbol is IPropertySymbol { IsStatic: false, GetMethod: { } getter } property &&
+                                 property.ContainingType?.IsValueType == true && MayChangeItsStruct(getter, visited):
+                            return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>A local variable, or a part of a struct in one.</summary>
+        private bool IsOwnVariable(ExpressionSyntax expression)
+        {
+            expression = Unwrap(expression);
+
+            if (expression is DeclarationExpressionSyntax)
+                return true;
+
+            if (expression is MemberAccessExpressionSyntax access)
+                return GetType(access.Expression)?.IsValueType == true && IsOwnVariable(access.Expression);
+
+            ISymbol symbol = GetSymbolInfo(expression).Symbol;
+            return symbol is IDiscardSymbol || symbol is ILocalSymbol { RefKind: RefKind.None } ||
+                   symbol is IParameterSymbol { RefKind: RefKind.None, IsThis: false };
+        }
+
         /// <summary>
         /// Evaluates constructor arguments in source order and binds them to parameters, honouring named
         /// arguments, declared default values and <c>params</c>.
