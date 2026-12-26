@@ -334,12 +334,15 @@ namespace BetterUdon.Editor
         {
             value = null;
 
-            if (property == null || (property.Name != "Key" && property.Name != "Value"))
+            if (property == null || !TryGetKeyValuePairTypes(property.ContainingType, out _, out _))
                 return false;
 
             ILocalSymbol local = GetSymbolInfo(receiver).Symbol as ILocalSymbol;
             if (local == null || !_dictionaryForeachValues.TryGetValue(local, out KeyValueSlots slots))
-                return false;
+            {
+                value = ReadPairPart(EmitStructContainer(receiver, GetType(receiver)), property.Name);
+                return true;
+            }
 
             value = property.Name == "Key" ? slots.Key : slots.Value;
             return true;

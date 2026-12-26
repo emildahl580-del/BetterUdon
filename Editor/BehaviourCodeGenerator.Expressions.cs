@@ -54,7 +54,13 @@ namespace BetterUdon.Editor
             if (expression == null)
                 return null;
 
-            return ApplyImplicitConversion(expression, EmitExpressionCore(Unwrap(expression)));
+            Slot value = EmitExpressionCore(Unwrap(expression));
+
+            // A new collection is only an array to the code that creates it.
+            if (value != null && value.Type == null && GetType(expression) is ITypeSymbol type)
+                value = Rebox(value, type);
+
+            return ApplyImplicitConversion(expression, value);
         }
 
         private Slot EmitExpressionCore(ExpressionSyntax expression)
@@ -194,6 +200,9 @@ namespace BetterUdon.Editor
 
                 case IsPatternExpressionSyntax isPattern:
                     return EmitIsPattern(isPattern);
+
+                case WithExpressionSyntax with:
+                    return EmitWith(with);
 
                 case ConditionalAccessExpressionSyntax conditionalAccess:
                     return EmitConditionalAccess(conditionalAccess);
@@ -419,6 +428,10 @@ namespace BetterUdon.Editor
                 if (IsCollectionProperty(property))
                     return EmitCollectionProperty(EmitExpression(receiverSyntax), property, memberAccess);
 
+                if (!property.IsStatic && IsMultidimensional(GetType(receiverSyntax)) &&
+                    TryEmitGridProperty(EmitExpression(receiverSyntax), property, memberAccess, out Slot gridProperty))
+                    return gridProperty;
+
                 // Properties that declare their own accessor body are inlined like methods.
                 if (GetBackingField(property) == null && AccessorHasBody(property.GetMethod))
                 {
@@ -521,6 +534,16 @@ namespace BetterUdon.Editor
 
                 AddError($"Unable to resolve the operator '{binary.OperatorToken.ValueText}'.", binary);
                 return NewSlot(GetType(binary) ?? _objectType, "bad");
+            }
+
+            if (IsRecordMember(operatorMethod))
+            {
+                bool withNull = Unwrap(binary.Left).IsKind(SyntaxKind.NullLiteralExpression) ||
+                                Unwrap(binary.Right).IsKind(SyntaxKind.NullLiteralExpression);
+                Slot equal = withNull
+                    ? EmitBinaryOperator(left, right, _objectType, "op_Equality", _boolType, binary)
+                    : EmitObjectEquality(left, right, Substitute(operatorMethod.ContainingType), binary);
+                return kind == SyntaxKind.EqualsExpression ? equal : EmitLogicalNot(equal);
             }
 
             if (IsUserDefinedMethod(operatorMethod))
@@ -1171,6 +1194,9 @@ namespace BetterUdon.Editor
             if (IsCollectionProperty(property))
                 return EmitCollectionProperty(receiver, property, node);
 
+            if (IsPairType(receiverType))
+                return MaybeCloneStruct(ReadPairPart(receiver, property.Name));
+
             if (UdonTypeSystem.IsUserClass(receiverType))
                 return ObjectPropertyLValue(receiver, property, node).Get(true);
 
@@ -1182,6 +1208,9 @@ namespace BetterUdon.Editor
                 AddError($"Property '{property.Name}' has no body to evaluate here.", node);
                 return NewSlot(property.Type, "bad");
             }
+
+            if (TryEmitGridProperty(receiver, property, node, out Slot gridProperty))
+                return gridProperty;
 
             if (receiverType is IArrayTypeSymbol && property.Name == "Length")
                 return ArrayLength(receiver);
@@ -1569,6 +1598,16 @@ namespace BetterUdon.Editor
                         lvalue = new CallbackLValue(Special(SpecialType.System_Char),
                             clone => EmitCharAt(text, position),
                             value => AddError("The characters of a string cannot be changed.", elementAccess));
+                        return true;
+                    }
+
+                    if (IsMultidimensional(containerType))
+                    {
+                        Slot grid = Hold(emitContainer(), holdContainer);
+                        List<Slot> position = argumentList.Arguments
+                            .Select((argument, i) => Hold(ConvertTo(EmitExpression(argument.Expression), _intType), hold || i < lastSideEffect))
+                            .ToList();
+                        lvalue = GridElementLValue(grid, position, elementAccess);
                         return true;
                     }
 

@@ -404,6 +404,10 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | Local functions | inlined; captures resolve to enclosing slots; as a delegate they work like a lambda |
 | Tuples | `object[]`, like a struct |
 | Objects of your own classes | `object[]` with the class name, the fields and the events; never copied, methods inlined |
+| Records | objects of a class with generated `Equals`, `==`, `ToString`, `Deconstruct` and `with` |
+| `int[,]` | `object[]` with one array of all elements, then the length of each dimension |
+| `KeyValuePair<K,V>` | `object[]`, like a tuple |
+| Text of structs, tuples and collections | built by the compiler from the static type |
 | `T?` | object slot holding null or the boxed value; operators test for null first |
 | Auto properties | backing field slot |
 | Properties with bodies | accessor bodies inlined on get and set |
@@ -933,6 +937,10 @@ BetterUdon cannot add capabilities the runtime lacks.
 | --- | --- |
 | No `catch` | The VM halts on an exception and has no unwinding |
 | No `checked` | Udon does not detect overflow |
+| An `object` that holds a struct, tuple or collection prints as `System.Object[]` | The array does not contain its C# type |
+| No record `GetHashCode`, own `PrintMembers` or own copy constructor | Not implemented; reported as a compile error |
+| `int[,]` cannot be synced, inspected or passed to .NET methods | It is an `object[]` that only the program understands |
+| An index past the end of a row in `int[,]` is not detected | Only the array that holds all elements checks its bounds |
 | No `is` test on an `object` for own structs, own enums and collections | They are arrays and numbers in Udon |
 | No `async` / `await` / coroutines / manual `IEnumerator` | No scheduler or coroutine runtime is provided |
 | No runtime generic construction | Udon cannot instantiate a generic type at runtime |

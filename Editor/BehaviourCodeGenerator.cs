@@ -376,7 +376,7 @@ namespace BetterUdon.Editor
                         storageType = UdonTypeSystem.GetUdonTypeName(field.Type);
                 }
 
-                Slot slot = _asm.AddSlot(GetSlotName(field), storageType, field.Type);
+                Slot slot = _asm.AddSlot(GetSlotName(field), storageType, Substitute(field.Type));
                 slot.Exported = exported;
                 slot.IsField = true;
                 slot.SyncMode = structSync ? null : syncMode;
@@ -533,6 +533,10 @@ namespace BetterUdon.Editor
                 delegateArray.ElementType.TypeKind == TypeKind.Delegate)
                 return false;
 
+            // Unity does not serialize them either.
+            if (IsMultidimensional(field.Type))
+                return false;
+
             // Objects are created by the program. The inspector cannot make one.
             if (HoldsObjects(field.Type))
                 return false;
@@ -577,6 +581,12 @@ namespace BetterUdon.Editor
         private void ValidateSyncedField(IFieldSymbol field, string syncMode)
         {
             SyntaxNode location = field.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+
+            if (IsMultidimensional(field.Type))
+            {
+                AddError($"'{field.Name}' has several dimensions, and Udon can only synchronise arrays with one.", location);
+                return;
+            }
 
             if (!IsExported(field))
             {
@@ -730,6 +740,9 @@ namespace BetterUdon.Editor
                     return _model.Compilation.CreateArrayTypeSymbol(element, array.Rank);
                 }
 
+                case INamedTypeSymbol _ when TryGetKeyValuePairTypes(type, out ITypeSymbol keyType, out ITypeSymbol valueType):
+                    return MakePairType(Substitute(keyType), Substitute(valueType));
+
                 case INamedTypeSymbol named when named.IsGenericType:
                 {
                     bool changed = false;
@@ -810,7 +823,7 @@ namespace BetterUdon.Editor
             return slot;
         }
 
-        private ITypeSymbol MakeArrayType(ITypeSymbol elementType)
+        private IArrayTypeSymbol MakeArrayType(ITypeSymbol elementType)
         {
             return _model.Compilation.CreateArrayTypeSymbol(elementType);
         }
@@ -937,6 +950,9 @@ namespace BetterUdon.Editor
 
             if (IsNumeric(sourceType) && IsNumeric(targetType))
                 return EmitNumericConversion(value, sourceType, targetType);
+
+            if (targetType.SpecialType == SpecialType.System_String && HasCompiledText(sourceType))
+                return EmitCompiledText(value, null);
 
             if (targetType.SpecialType == SpecialType.System_String && MayPrintObject(sourceType))
                 return EmitObjectToString(value, null);

@@ -176,6 +176,9 @@ namespace BetterUdon.Editor
 
         private bool IsKnownWhileCompiling(IFieldSymbol field)
         {
+            if (IsMultidimensional(field.Type))
+                return false;
+
             int diagnostics = _diagnostics.Count;
             EvaluateFieldInitializer(field);
 
