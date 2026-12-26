@@ -73,6 +73,7 @@ package. The rest is stand-ins:
 | Part | Replaces |
 | --- | --- |
 | `StandIns/` | The Unity and VRChat types that scripts use |
+| `StandInsSdk/` | Types of VRCSDK3.dll and VRCSDKBase.dll, in an assembly with the name of the real one |
 | `Harness/ExternRegistry.cs` | The SDK's list of functions that Udon can call |
 | `Harness/UdonProgram.cs` | VRChat's assembler |
 | `Harness/UdonVm.cs` | The Udon VM |

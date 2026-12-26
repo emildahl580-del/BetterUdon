@@ -57,6 +57,9 @@ namespace BetterUdon.Tests
             typeof(VRC.Udon.Common.Enums.EventTiming), typeof(TMPro.TextMeshPro),
             typeof(VRC.SDKBase.Networking), typeof(VRC.SDKBase.VRCPlayerApi), typeof(VRC.SDKBase.VRCUrl),
             typeof(VRC.Udon.Common.DeserializationResult), typeof(VRC.Udon.Common.SerializationResult),
+            typeof(VRC.SDK3.Persistence.PlayerData), typeof(VRC.SDK3.Persistence.PlayerData.Info), typeof(VRC.SDK3.Persistence.PlayerData.State),
+            typeof(VRC.SDK3.Data.DataToken), typeof(VRC.SDK3.Data.DataList), typeof(VRC.SDK3.Components.VRCObjectPool),
+            typeof(VRC.SDK3.Components.VRCPickup), typeof(VRC.SDK3.Video.Components.Base.BaseVRCVideoPlayer), typeof(IEnumerable<string>),
         }).ToArray();
 
         /// <summary>Members that the stand-ins have but Udon does not, for tests of the resulting error.</summary>
@@ -150,8 +153,8 @@ namespace BetterUdon.Tests
 
             foreach (FieldInfo field in type.GetFields(flags))
             {
-                // Object.name and friends are properties; only public data such as Vector3.x lands here.
-                if (field.IsLiteral || !type.IsValueType && !field.IsStatic)
+                // Object.name and friends are properties; only public data such as Vector3.x or VRCObjectPool.Pool lands here.
+                if (field.IsLiteral || !type.IsValueType && !field.IsStatic && type.Assembly.GetName().Name != "VRCSDK3")
                     continue;
 
                 Type receiver = field.IsStatic ? null : type;

@@ -26,6 +26,18 @@
   call of `Array.IndexOf` where the SDK has it.
 - `list.IndexOf(float.NaN)` finds `NaN` when that function is used, like in C#.
 
+### Fixed
+
+- `TrackingData`, `PlayerData.Info`, `DataToken` and the other structs of the VRChat SDK were compiled like structs of
+  your own, so their values were wrong or the program stopped.
+- `new GameObject[n]` and other arrays of Unity objects have their exact type, so SDK members such as
+  `Renderer.sharedMaterials` and `VRCObjectPool.Pool` accept them.
+- `foreach` over `PlayerData.GetKeys` works.
+- `GetComponentInChildren<T>(true)` and `GetComponentInParent<T>(true)` include inactive objects.
+- Members of `VRCPickup`, `VRCStation` and the video players that come from their base classes, `==` between two
+  `DataToken`, and `base.OnDeserialization(...)` compile.
+- Scripts that call functions with `out` arguments, such as `TryGetValue` of a `DataDictionary`, are optimized too.
+
 ## 3.0.0
 
 This version adds most of everyday C#, and many programs that compiled but gave wrong results now match C#. Some worlds

@@ -36,6 +36,10 @@ namespace UnityEngine
         public T GetComponent<T>() => _gameObject.GetComponent<T>();
         public Component GetComponent(Type type) => _gameObject.GetComponent(type);
         public Component[] GetComponents(Type type) => _gameObject.GetComponents(type);
+        public T GetComponentInChildren<T>() => _gameObject.GetComponentInChildren<T>();
+        public T GetComponentInChildren<T>(bool includeInactive) => _gameObject.GetComponentInChildren<T>(includeInactive);
+        public Component GetComponentInChildren(Type type) => _gameObject.GetComponentInChildren(type);
+        public Component GetComponentInChildren(Type type, bool includeInactive) => _gameObject.GetComponentInChildren(type, includeInactive);
 
         internal virtual void ActiveChanged(bool active) { }
 
@@ -95,6 +99,12 @@ namespace UnityEngine
         public T GetComponent<T>() => _components.OfType<T>().FirstOrDefault();
         public Component GetComponent(Type type) => _components.FirstOrDefault(type.IsInstanceOfType);
         public Component[] GetComponents(Type type) => _components.Where(type.IsInstanceOfType).ToArray();
+
+        // There are no children here. Like Unity, an inactive object finds itself only with includeInactive.
+        public T GetComponentInChildren<T>() => GetComponentInChildren<T>(false);
+        public T GetComponentInChildren<T>(bool includeInactive) => includeInactive || activeSelf ? GetComponent<T>() : default;
+        public Component GetComponentInChildren(Type type) => GetComponentInChildren(type, false);
+        public Component GetComponentInChildren(Type type, bool includeInactive) => includeInactive || activeSelf ? GetComponent(type) : null;
 
         internal void Add(Component component)
         {

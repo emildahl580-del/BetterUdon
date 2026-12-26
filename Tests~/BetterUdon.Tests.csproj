@@ -38,6 +38,7 @@
     </AssemblyAttribute>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="3.11.0" />
     <ProjectReference Include="StandIns/StandIns.csproj" />
+    <ProjectReference Include="StandInsSdk/StandInsSdk.csproj" />
     <ProjectReference Include="Runtime/Runtime.csproj" />
   </ItemGroup>
 </Project>

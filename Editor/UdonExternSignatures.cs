@@ -59,6 +59,19 @@ namespace BetterUdon.Editor
         public static string ArrayConstructor(ITypeSymbol arrayType)
         {
             string arrayTypeName = GetArrayTypeName(arrayType);
+
+            // Elements are read and written as object, which works for every array of references. The array itself has to
+            // have the right type, because functions such as Renderer.set_sharedMaterials do not take an object[].
+            if (arrayTypeName == "SystemObjectArray" && arrayType is IArrayTypeSymbol { Rank: 1 } array &&
+                !UdonTypeSystem.IsBehaviour(array.ElementType) &&
+                UdonTypeSystem.ToSystemType(array.ElementType) is Type elementType &&
+                typeof(UnityEngine.Object).IsAssignableFrom(elementType) && elementType != typeof(VRC.Udon.UdonBehaviour))
+            {
+                string exact = UdonTypeSystem.GetUdonTypeName(arrayType);
+                if (UdonRegistry.Instance.HasExtern($"{exact}.__ctor__SystemInt32__{exact}"))
+                    arrayTypeName = exact;
+            }
+
             return $"{arrayTypeName}.__ctor__SystemInt32__{arrayTypeName}";
         }
 
@@ -80,6 +93,33 @@ namespace BetterUdon.Editor
         public static ITypeSymbol RemapBaseType(ITypeSymbol type)
         {
             return type;
+        }
+
+        /// <summary>
+        /// Udon lists the members of some types under another type than the one that declares them: those of
+        /// VRC.SDKBase.VRC_Pickup under VRC.SDK3.Components.VRCPickup, and those that VRCUnityVideoPlayer overrides
+        /// under BaseVRCVideoPlayer.
+        /// </summary>
+        private static string FindExposed(string signature, ISymbol member)
+        {
+            if (UdonRegistry.Instance.HasExtern(signature))
+                return signature;
+
+            string rest = signature.Substring(signature.IndexOf('.'));
+            List<string> owners = new List<string>();
+
+            for (ISymbol current = Overridden(member); current != null; current = Overridden(current))
+                owners.Add(GetContainingTypeName(current.ContainingType));
+
+            if (member.ContainingNamespace?.ToDisplayString() == "VRC.SDKBase")
+                owners.Add("VRCSDK3Components" + member.ContainingType.Name.Replace("_", string.Empty));
+
+            return owners.Select(owner => owner + rest).FirstOrDefault(UdonRegistry.Instance.HasExtern) ?? signature;
+        }
+
+        private static ISymbol Overridden(ISymbol member)
+        {
+            return member is IMethodSymbol method ? method.OverriddenMethod : (member as IPropertySymbol)?.OverriddenProperty;
         }
 
         public static string Method(IMethodSymbol method)
@@ -113,27 +153,27 @@ namespace BetterUdon.Editor
                 ? "__" + UdonTypeSystem.GetUdonTypeName(method.ContainingType)
                 : "__" + UdonTypeSystem.GetUdonTypeName(method.ReturnType);
 
-            return $"{typeName}.{methodName}{paramStr}{returnStr}";
+            return FindExposed($"{typeName}.{methodName}{paramStr}{returnStr}", method);
         }
 
         public static string FieldGet(IFieldSymbol field)
         {
             string typeName = GetContainingTypeName(field.ContainingType);
             string fieldName = field.Name.Trim('_');
-            return $"{typeName}.__get_{fieldName}__{UdonTypeSystem.GetUdonTypeName(field.Type)}";
+            return FindExposed($"{typeName}.__get_{fieldName}__{UdonTypeSystem.GetUdonTypeName(field.Type)}", field);
         }
 
         public static string FieldSet(IFieldSymbol field)
         {
             string typeName = GetContainingTypeName(field.ContainingType);
             string fieldName = field.Name.Trim('_');
-            return $"{typeName}.__set_{fieldName}__{UdonTypeSystem.GetUdonTypeName(field.Type)}";
+            return FindExposed($"{typeName}.__set_{fieldName}__{UdonTypeSystem.GetUdonTypeName(field.Type)}", field);
         }
 
         public static string PropertyGet(IPropertySymbol property)
         {
             string typeName = GetContainingTypeName(property.ContainingType);
-            return $"{typeName}.__get_{property.Name}__{UdonTypeSystem.GetUdonTypeName(property.Type)}";
+            return FindExposed($"{typeName}.__get_{property.Name}__{UdonTypeSystem.GetUdonTypeName(property.Type)}", property);
         }
 
         public static string PropertySet(IPropertySymbol property)
@@ -141,7 +181,7 @@ namespace BetterUdon.Editor
             string typeName = GetContainingTypeName(property.ContainingType);
 
             // Property setters are registered with an explicit void return.
-            return $"{typeName}.__set_{property.Name}__{UdonTypeSystem.GetUdonTypeName(property.Type)}__SystemVoid";
+            return FindExposed($"{typeName}.__set_{property.Name}__{UdonTypeSystem.GetUdonTypeName(property.Type)}__SystemVoid", property);
         }
 
         /// <summary>
@@ -184,7 +224,7 @@ namespace BetterUdon.Editor
         /// </summary>
         public static string Operator(IMethodSymbol operatorMethod)
         {
-            string parameters = string.Join("_", operatorMethod.Parameters.Select(p => UdonTypeSystem.GetUdonTypeName(p.Type)));
+            string parameters = string.Join("_", operatorMethod.Parameters.Select(p => UdonTypeSystem.GetUdonTypeName(p.Type) + (p.RefKind != RefKind.None ? "Ref" : string.Empty)));
             string declared = $"{GetContainingTypeName(operatorMethod.ContainingType)}.__{operatorMethod.Name}__{parameters}" +
                               $"__{UdonTypeSystem.GetUdonTypeName(operatorMethod.ReturnType)}";
             string renamed = RenamedOperator(operatorMethod);
@@ -305,9 +345,13 @@ namespace BetterUdon.Editor
                     if (!string.IsNullOrEmpty(definition.fullName))
                     {
                         _definitions.Add(definition.fullName);
+                        // Outputs also lists the ref and out parameters, which are inputs already, and arrays that the
+                        // function fills. Only the result has an operand of its own.
                         _arities[definition.fullName] = new UdonNodeArity(
                             definition.Inputs != null ? definition.Inputs.Count : 0,
-                            definition.Outputs != null ? definition.Outputs.Count : 0);
+                            definition.Outputs == null || definition.fullName.EndsWith("__SystemVoid", StringComparison.Ordinal)
+                                ? 0
+                                : Math.Min(definition.Outputs.Count, 1));
                     }
                 }
 
