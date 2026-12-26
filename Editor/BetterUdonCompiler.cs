@@ -221,7 +221,18 @@ namespace BetterUdon.Editor
             do
             {
                 generator = new BehaviourCodeGenerator(model, classSymbol, optimizationFlags, methodsThatRecurse);
-                assembly = generator.Compile();
+
+                try
+                {
+                    assembly = generator.Compile();
+                }
+                catch (Exception e)
+                {
+                    // Code after an error is incomplete and can make the compiler fail. The error is what matters then.
+                    generator.ReportCrash(e);
+                    result.Diagnostics.AddRange(generator.Diagnostics);
+                    return result;
+                }
             }
             while (generator.FoundRecursion);
 

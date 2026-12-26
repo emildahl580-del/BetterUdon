@@ -477,22 +477,7 @@ namespace BetterUdon.Editor
             // before the arguments, and a handler may change the invocation list while it runs.
             Slot ids = Hold(forcedReceiver ?? EmitExpression(GetInvokedDelegate(invocation)));
 
-            int lastSideEffect = LastSideEffect(invocation.ArgumentList);
-            SeparatedSyntaxList<ArgumentSyntax> written = invocation.ArgumentList.Arguments;
-
-            if (written.Count != signature.Parameters.Length || written.Any(argument => argument.NameColon != null))
-            {
-                AddError($"Calling a delegate needs all {signature.Parameters.Length} argument(s), in order and without names.", invocation);
-                return null;
-            }
-
-            LValue[] references = new LValue[written.Count];
-            List<Slot> arguments = new List<Slot>();
-
-            for (int i = 0; i < written.Count; i++)
-                arguments.Add(IsReference(signature.Parameters[i])
-                    ? EmitReferenceArgument(written[i], signature.Parameters[i], out references[i])
-                    : Hold(EmitExpression(written[i].Expression), i < lastSideEffect));
+            List<Slot> arguments = EmitConstructorArguments(signature, invocation.ArgumentList, invocation, out LValue[] references);
 
             if (ids == null)
                 return null;
