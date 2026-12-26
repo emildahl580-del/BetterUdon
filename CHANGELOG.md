@@ -85,6 +85,8 @@
   delegates are optimized like others. Both need far fewer instructions and heap slots.
 - Variables captured by a lambda are shared with the method, as in C#. `Action a = () => count++;` now changes
   `count`, and every loop iteration captures its own variable. They used to be copied.
+- Large behaviours compile much faster. Sharing heap slots between temporaries took most of the time, and more than twice as
+  long for a program of twice the size. The generated programs are the same.
 - `[RecursiveMethod]` is no longer needed for recursion. It still compiles a method once instead of at every call.
 - A struct in a variable of an interface type is a compile error.
 

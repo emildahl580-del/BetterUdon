@@ -49,14 +49,56 @@ namespace BetterUdon.Editor
         private sealed class Block
         {
             public int Index;
-            public readonly List<string> Labels = new List<string>();
             public readonly List<Operation> Operations = new List<Operation>();
             public readonly List<int> Successors = new List<int>();
-            public readonly HashSet<string> Use = new HashSet<string>(StringComparer.Ordinal);
-            public readonly HashSet<string> Def = new HashSet<string>(StringComparer.Ordinal);
-            public readonly HashSet<string> LiveIn = new HashSet<string>(StringComparer.Ordinal);
-            public readonly HashSet<string> LiveOut = new HashSet<string>(StringComparer.Ordinal);
+            public readonly SlotSet LiveIn = new SlotSet();
+            public readonly SlotSet LiveOut = new SlotSet();
             public bool DynamicExit;
+        }
+
+        /// <summary>Slots with a number each, so that sets of them are bits instead of strings.</summary>
+        private sealed class SlotNumbers
+        {
+            private readonly Dictionary<string, int> _numbers = new Dictionary<string, int>(StringComparer.Ordinal);
+
+            public readonly List<string> Names = new List<string>();
+
+            /// <summary>
+            /// Numbers the slots in the order in which the program uses them. Temporaries that are used together
+            /// then share a page of a <see cref="SlotSet"/>.
+            /// </summary>
+            public SlotNumbers(List<Operation> operations, HashSet<string> only = null)
+            {
+                foreach (Operation operation in operations)
+                {
+                    foreach (string use in operation.Uses)
+                        Add(use, only);
+
+                    if (operation.Def != null)
+                        Add(operation.Def, only);
+
+                    foreach (string byRefDef in operation.ByRefDefs)
+                        Add(byRefDef, only);
+                }
+
+                if (only == null)
+                    return;
+
+                foreach (string name in only)
+                    Add(name, null);
+            }
+
+            /// <summary>The number of a slot, or -1 when it does not take part.</summary>
+            public int Of(string name) => name != null && _numbers.TryGetValue(name, out int number) ? number : -1;
+
+            private void Add(string name, HashSet<string> only)
+            {
+                if (_numbers.ContainsKey(name) || (only != null && !only.Contains(name)))
+                    return;
+
+                _numbers.Add(name, Names.Count);
+                Names.Add(name);
+            }
         }
 
         public static void Optimize(AssemblyBuilder assembly, UdonOptimizationFlags flags)
@@ -789,25 +831,14 @@ namespace BetterUdon.Editor
                     candidates.Add(slot.Name);
             }
 
-            Dictionary<string, HashSet<string>> interference = BuildInterference(lines, operations, candidates);
+            SlotNumbers numbers = new SlotNumbers(operations, candidates);
+            SlotSet[] conflicts = BuildInterference(lines, operations, numbers);
 
-            if (interference == null)
+            if (conflicts == null || numbers.Names.Count == 0)
                 return;
 
-            Dictionary<string, string> groups = CoalesceCopies(operations, candidates, interference, slots);
-            Dictionary<string, Slot> colors = ColorGroups(groups, interference, slots);
-            Dictionary<string, string> repName = new Dictionary<string, string>(StringComparer.Ordinal);
-
-            foreach (KeyValuePair<string, string> pair in groups)
-            {
-                string root = Find(pair.Value, groups);
-
-                if (!repName.ContainsKey(pair.Key))
-                    repName[pair.Key] = colors[root].Name;
-            }
-
-            if (repName.Count == 0)
-                return;
+            int[] groups = CoalesceCopies(operations, numbers, conflicts, slots);
+            Dictionary<string, string> repName = ColorGroups(assembly, numbers, groups, conflicts);
 
             for (int i = 0; i < lines.Count; i++)
             {
@@ -860,118 +891,142 @@ namespace BetterUdon.Editor
                    string.IsNullOrEmpty(slot.AddressLabel);
         }
 
-        private static Dictionary<string, HashSet<string>> BuildInterference(
+        /// <summary>
+        /// For every numbered slot, the slots that hold a value at the same time. Null when there are too many.
+        /// </summary>
+        private static SlotSet[] BuildInterference(
             List<AssemblyBuilder.Line> lines,
             List<Operation> operations,
-            HashSet<string> candidates)
+            SlotNumbers numbers)
         {
             List<Block> blocks = BuildBlocks(lines, operations);
-            ComputeLiveness(blocks, operations);
-
-            Dictionary<string, HashSet<string>> interference =
-                new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            ComputeLiveness(blocks, numbers);
 
             // Interference is quadratic in the number of simultaneously live values. A pathological
             // program should lose the optional slot reuse, not lock up the editor.
             const long MaxEdges = 1000000;
-            long edgeCount = 0;
-            bool tooComplex = false;
+            long ends = 0;
 
-            void AddEdge(string a, string b)
+            SlotSet[] conflicts = new SlotSet[numbers.Names.Count];
+
+            for (int i = 0; i < conflicts.Length; i++)
+                conflicts[i] = new SlotSet();
+
+            void AddEdge(int a, int b)
             {
-                if (tooComplex || a == null || b == null || a == b)
-                    return;
+                if (conflicts[a].Add(b))
+                    ends++;
 
-                if (!candidates.Contains(a) || !candidates.Contains(b))
-                    return;
-
-                if (!interference.TryGetValue(a, out HashSet<string> set))
-                {
-                    set = new HashSet<string>(StringComparer.Ordinal);
-                    interference[a] = set;
-                }
-
-                if (!set.Add(b))
-                    return;
-
-                edgeCount++;
-
-                if (!interference.TryGetValue(b, out HashSet<string> reverse))
-                {
-                    reverse = new HashSet<string>(StringComparer.Ordinal);
-                    interference[b] = reverse;
-                }
-
-                reverse.Add(a);
-
-                if (edgeCount > MaxEdges)
-                    tooComplex = true;
+                if (conflicts[b].Add(a))
+                    ends++;
             }
+
+            // Connects a slot to all others in the set. The set contains the slot itself.
+            void AddEdges(int slot, SlotSet others)
+            {
+                ends += conflicts[slot].UnionWith(others);
+
+                if (conflicts[slot].Remove(slot))
+                    ends--;
+            }
+
+            List<int> added = new List<int>();
 
             foreach (Block block in blocks)
             {
-                if (tooComplex)
-                    break;
-
-                HashSet<string> live = new HashSet<string>(block.LiveOut, StringComparer.Ordinal);
+                SlotSet live = block.LiveOut.Clone();
+                int skippedSource = -1, skippedTarget = -1;
 
                 for (int i = block.Operations.Count - 1; i >= 0; i--)
                 {
                     Operation operation = block.Operations[i];
+                    int def = numbers.Of(operation.Def);
 
-                    List<string> point = new List<string>(live);
+                    // A copy source and destination may share a slot: after the copy they hold the same
+                    // value, and later definitions still create an edge.
+                    int source = operation.Opcode == "COPY" && operation.Operands.Count == 1 && def >= 0
+                        ? numbers.Of(operation.Operands[0])
+                        : -1;
+                    bool isFreeCopy = source >= 0 && source != def && !conflicts[source].Contains(def);
+
+                    if (skippedSource >= 0 && live.Contains(skippedSource) && live.Contains(skippedTarget))
+                        AddEdge(skippedSource, skippedTarget);
+
+                    // Everything the operation touches is live at the same time as what is live after it.
+                    added.Clear();
 
                     foreach (string use in operation.Uses)
-                    {
-                        if (!point.Contains(use))
-                            point.Add(use);
-                    }
+                        AddLive(use);
 
-                    if (operation.Def != null && !point.Contains(operation.Def))
-                        point.Add(operation.Def);
+                    AddLive(operation.Def);
 
                     foreach (string byRefDef in operation.ByRefDefs)
+                        AddLive(byRefDef);
+
+                    if (i == block.Operations.Count - 1)
                     {
-                        if (!point.Contains(byRefDef))
-                            point.Add(byRefDef);
+                        foreach (int slot in live)
+                            AddEdges(slot, live);
                     }
-
-                    string copySource = operation.Opcode == "COPY" && operation.Operands.Count == 1
-                        ? operation.Operands[0]
-                        : null;
-
-                    for (int a = 0; a < point.Count; a++)
+                    else
                     {
-                        for (int b = a + 1; b < point.Count; b++)
+                        // The other pairs were live together at the next operation, and have their edge.
+                        foreach (int slot in added)
                         {
-                            // A copy source and destination may share a slot: after the copy they
-                            // hold the same value, and later definitions still create an edge.
-                            if (copySource != null && operation.Def != null &&
-                                ((point[a] == copySource && point[b] == operation.Def) ||
-                                 (point[b] == copySource && point[a] == operation.Def)))
-                            {
-                                continue;
-                            }
+                            AddEdges(slot, live);
 
-                            AddEdge(point[a], point[b]);
+                            foreach (int other in live)
+                            {
+                                if (other != slot && conflicts[other].Add(slot))
+                                    ends++;
+                            }
                         }
                     }
 
-                    if (operation.Def != null)
-                        live.Remove(operation.Def);
+                    if (isFreeCopy && conflicts[source].Remove(def))
+                    {
+                        conflicts[def].Remove(source);
+                        ends -= 2;
+                    }
 
-                    foreach (string byRefDef in operation.ByRefDefs)
-                        live.Remove(byRefDef);
+                    skippedSource = isFreeCopy ? source : -1;
+                    skippedTarget = def;
+
+                    if (ends / 2 > MaxEdges)
+                        return null;
+
+                    RemoveDefinitions(operation, numbers, live);
 
                     foreach (string use in operation.Uses)
-                        live.Add(use);
+                        AddLive(use);
+                }
+
+                void AddLive(string name)
+                {
+                    int number = numbers.Of(name);
+
+                    if (number >= 0 && live.Add(number))
+                        added.Add(number);
                 }
             }
 
-            if (tooComplex)
-                return null;
+            return conflicts;
+        }
 
-            return interference;
+        private static void RemoveDefinitions(Operation operation, SlotNumbers numbers, SlotSet live)
+        {
+            int def = numbers.Of(operation.Def);
+
+            if (def >= 0)
+                live.Remove(def);
+
+            foreach (string byRefDef in operation.ByRefDefs)
+            {
+                int number = numbers.Of(byRefDef);
+
+                if (number >= 0)
+                    live.Remove(number);
+            }
         }
 
         /// <summary>
@@ -995,28 +1050,29 @@ namespace BetterUdon.Editor
             }
 
             List<Block> blocks = BuildBlocks(lines, parsed.Operations);
-            ComputeLiveness(blocks, parsed.Operations);
+            SlotNumbers numbers = new SlotNumbers(parsed.Operations);
+            SlotSet liveAcrossEvents = new SlotSet();
+            ComputeLiveness(blocks, numbers);
 
             foreach (Block block in blocks)
             {
-                HashSet<string> live = new HashSet<string>(block.LiveOut, StringComparer.Ordinal);
+                SlotSet live = block.LiveOut.Clone();
 
                 for (int i = block.Operations.Count - 1; i >= 0; i--)
                 {
                     Operation operation = block.Operations[i];
-
-                    if (operation.Def != null)
-                        live.Remove(operation.Def);
-
-                    foreach (string byRefDef in operation.ByRefDefs)
-                        live.Remove(byRefDef);
+                    RemoveDefinitions(operation, numbers, live);
 
                     if (operation.Opcode == "EXTERN" && CanStartEvent(lines[operation.InstructionLine].Operand))
-                        result.UnionWith(live);
+                        liveAcrossEvents.UnionWith(live);
 
-                    live.UnionWith(operation.Uses);
+                    foreach (string use in operation.Uses)
+                        live.Add(numbers.Of(use));
                 }
             }
+
+            foreach (int slot in liveAcrossEvents)
+                result.Add(numbers.Names[slot]);
 
             return result;
         }
@@ -1077,7 +1133,6 @@ namespace BetterUdon.Editor
                         blocks.Add(current);
                     }
 
-                    current.Labels.Add(line.Label);
                     labelBlock[line.Label] = current.Index;
                     forceNew = false;
                     continue;
@@ -1146,283 +1201,215 @@ namespace BetterUdon.Editor
             return blocks;
         }
 
-        private static void ComputeLiveness(List<Block> blocks, List<Operation> operations)
+        private static void ComputeLiveness(List<Block> blocks, SlotNumbers numbers)
         {
-            HashSet<string> allSlots = new HashSet<string>(StringComparer.Ordinal);
+            SlotSet[] uses = new SlotSet[blocks.Count];
+            SlotSet[] definitions = new SlotSet[blocks.Count];
+            List<int>[] predecessors = new List<int>[blocks.Count];
 
-            foreach (Operation operation in operations)
+            for (int i = 0; i < blocks.Count; i++)
             {
-                if (operation.Removed)
-                    continue;
-
-                foreach (string use in operation.Uses)
-                    allSlots.Add(use);
-
-                if (operation.Def != null)
-                    allSlots.Add(operation.Def);
-
-                foreach (string byRefDef in operation.ByRefDefs)
-                    allSlots.Add(byRefDef);
+                uses[i] = new SlotSet();
+                definitions[i] = new SlotSet();
+                predecessors[i] = new List<int>();
             }
 
             foreach (Block block in blocks)
             {
+                foreach (int successor in block.Successors)
+                    predecessors[successor].Add(block.Index);
+
                 foreach (Operation operation in block.Operations)
                 {
                     foreach (string use in operation.Uses)
                     {
-                        if (!block.Def.Contains(use))
-                            block.Use.Add(use);
+                        int number = numbers.Of(use);
+
+                        if (number >= 0 && !definitions[block.Index].Contains(number))
+                            uses[block.Index].Add(number);
                     }
 
-                    if (operation.Def != null)
-                        block.Def.Add(operation.Def);
+                    Define(operation.Def);
 
                     foreach (string byRefDef in operation.ByRefDefs)
-                        block.Def.Add(byRefDef);
+                        Define(byRefDef);
                 }
-            }
 
-            bool changed = true;
-
-            while (changed)
-            {
-                changed = false;
-
-                foreach (Block block in blocks)
+                void Define(string name)
                 {
-                    HashSet<string> liveOut = new HashSet<string>(StringComparer.Ordinal);
+                    int number = numbers.Of(name);
 
-                    foreach (int successor in block.Successors)
-                        liveOut.UnionWith(blocks[successor].LiveIn);
+                    if (number >= 0)
+                        definitions[block.Index].Add(number);
+                }
 
-                    if (block.DynamicExit)
-                        liveOut.UnionWith(allSlots);
+                if (block.DynamicExit)
+                {
+                    for (int number = 0; number < numbers.Names.Count; number++)
+                        block.LiveOut.Add(number);
+                }
+            }
 
-                    HashSet<string> liveIn = new HashSet<string>(block.Use, StringComparer.Ordinal);
+            // Values flow backwards, so the last block goes first. A block is looked at again when more
+            // is live at the start of one that follows it.
+            Stack<int> pending = new Stack<int>(Enumerable.Range(0, blocks.Count));
+            bool[] isPending = Enumerable.Repeat(true, blocks.Count).ToArray();
 
-                    foreach (string value in liveOut)
+            while (pending.Count > 0)
+            {
+                Block block = blocks[pending.Pop()];
+                isPending[block.Index] = false;
+
+                foreach (int successor in block.Successors)
+                    block.LiveOut.UnionWith(blocks[successor].LiveIn);
+
+                int added = block.LiveIn.UnionWith(uses[block.Index]) +
+                            block.LiveIn.UnionWith(block.LiveOut, definitions[block.Index]);
+
+                if (added == 0)
+                    continue;
+
+                foreach (int predecessor in predecessors[block.Index])
+                {
+                    if (!isPending[predecessor])
                     {
-                        if (!block.Def.Contains(value))
-                            liveIn.Add(value);
-                    }
-
-                    if (!SetsEqual(liveOut, block.LiveOut) || !SetsEqual(liveIn, block.LiveIn))
-                    {
-                        ReplaceSet(block.LiveOut, liveOut);
-                        ReplaceSet(block.LiveIn, liveIn);
-                        changed = true;
+                        isPending[predecessor] = true;
+                        pending.Push(predecessor);
                     }
                 }
             }
         }
 
-        private static bool SetsEqual(HashSet<string> a, HashSet<string> b)
-        {
-            return a.Count == b.Count && a.SetEquals(b);
-        }
-
-        private static void ReplaceSet(HashSet<string> target, HashSet<string> source)
-        {
-            target.Clear();
-            target.UnionWith(source);
-        }
-
-        private static Dictionary<string, string> CoalesceCopies(
+        /// <summary>
+        /// Lets the source and destination of a copy share a slot where nothing speaks against it. Returns the group
+        /// of every slot. Only the conflicts of groups are valid afterwards.
+        /// </summary>
+        private static int[] CoalesceCopies(
             List<Operation> operations,
-            HashSet<string> candidates,
-            Dictionary<string, HashSet<string>> interference,
+            SlotNumbers numbers,
+            SlotSet[] conflicts,
             Dictionary<string, Slot> slots)
         {
-            Dictionary<string, string> parent = new Dictionary<string, string>(StringComparer.Ordinal);
-            Dictionary<string, HashSet<string>> conflicts = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-
-            foreach (string candidate in candidates)
-            {
-                parent[candidate] = candidate;
-                conflicts[candidate] = new HashSet<string>(StringComparer.Ordinal);
-            }
-
-            foreach (KeyValuePair<string, HashSet<string>> pair in interference)
-            {
-                foreach (string neighbor in pair.Value)
-                {
-                    if (candidates.Contains(pair.Key) && candidates.Contains(neighbor))
-                        conflicts[pair.Key].Add(neighbor);
-                }
-            }
-
-            string FindRoot(string slot)
-            {
-                while (parent[slot] != slot)
-                {
-                    parent[slot] = parent[parent[slot]];
-                    slot = parent[slot];
-                }
-
-                return slot;
-            }
+            int[] parent = Enumerable.Range(0, numbers.Names.Count).ToArray();
 
             foreach (Operation operation in operations)
             {
                 if (operation.Opcode != "COPY" || operation.Def == null || operation.Operands.Count != 1)
                     continue;
 
-                string source = operation.Operands[0];
-                string destination = operation.Def;
+                int source = numbers.Of(operation.Operands[0]);
+                int destination = numbers.Of(operation.Def);
 
-                if (!candidates.Contains(source) || !candidates.Contains(destination))
-                    continue;
-
-                if (!slots.TryGetValue(source, out Slot sourceSlot) ||
-                    !slots.TryGetValue(destination, out Slot destinationSlot))
+                if (source < 0 || destination < 0 ||
+                    !string.Equals(slots[numbers.Names[source]].UdonType, slots[numbers.Names[destination]].UdonType, StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                if (!string.Equals(sourceSlot.UdonType, destinationSlot.UdonType, StringComparison.Ordinal))
-                    continue;
-
-                string a = FindRoot(source);
-                string b = FindRoot(destination);
+                int a = FindGroup(source, parent);
+                int b = FindGroup(destination, parent);
 
                 if (a == b || conflicts[a].Contains(b))
                     continue;
 
-                if (string.CompareOrdinal(a, b) > 0)
+                if (string.CompareOrdinal(numbers.Names[a], numbers.Names[b]) > 0)
                 {
-                    string swap = a;
+                    int swap = a;
                     a = b;
                     b = swap;
                 }
 
                 parent[b] = a;
 
-                HashSet<string> merged = new HashSet<string>(conflicts[a], StringComparer.Ordinal);
-                merged.UnionWith(conflicts[b]);
-                merged.Remove(a);
-                merged.Remove(b);
-                conflicts[a] = merged;
-
-                foreach (string other in merged)
+                foreach (int other in conflicts[b])
                 {
-                    if (conflicts.TryGetValue(other, out HashSet<string> set))
-                    {
-                        set.Remove(b);
-                        set.Add(a);
-                    }
+                    conflicts[other].Remove(b);
+                    conflicts[other].Add(a);
                 }
 
-                conflicts.Remove(b);
+                conflicts[a].UnionWith(conflicts[b]);
+                conflicts[b] = null;
             }
+
+            for (int i = 0; i < parent.Length; i++)
+                parent[i] = FindGroup(i, parent);
 
             return parent;
         }
 
-        private static Dictionary<string, Slot> ColorGroups(
-            Dictionary<string, string> groups,
-            Dictionary<string, HashSet<string>> interference,
-            Dictionary<string, Slot> slots)
+        private static int FindGroup(int slot, int[] parent)
         {
-            Dictionary<string, List<string>> members = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-
-            foreach (string slot in groups.Keys)
+            while (parent[slot] != slot)
             {
-                string root = Find(slot, groups);
-
-                if (!members.TryGetValue(root, out List<string> list))
-                {
-                    list = new List<string>();
-                    members[root] = list;
-                }
-
-                list.Add(slot);
+                parent[slot] = parent[parent[slot]];
+                slot = parent[slot];
             }
 
-            Dictionary<string, HashSet<string>> groupConflicts = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            return slot;
+        }
 
-            foreach (string root in members.Keys)
-                groupConflicts[root] = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>Returns the slot that every slot is replaced with.</summary>
+        private static Dictionary<string, string> ColorGroups(
+            AssemblyBuilder assembly,
+            SlotNumbers numbers,
+            int[] groups,
+            SlotSet[] conflicts)
+        {
+            // A group is stored in the first of its slots.
+            Slot[] firstMembers = new Slot[groups.Length];
 
-            foreach (KeyValuePair<string, HashSet<string>> pair in interference)
+            foreach (Slot slot in assembly.MutableSlots)
             {
-                if (!groups.ContainsKey(pair.Key))
-                    continue;
+                int number = numbers.Of(slot.Name);
 
-                string a = Find(pair.Key, groups);
-
-                foreach (string neighbor in pair.Value)
-                {
-                    if (!groups.ContainsKey(neighbor))
-                        continue;
-
-                    string b = Find(neighbor, groups);
-
-                    if (a != b)
-                    {
-                        groupConflicts[a].Add(b);
-                        groupConflicts[b].Add(a);
-                    }
-                }
+                if (number >= 0 && firstMembers[groups[number]] == null)
+                    firstMembers[groups[number]] = slot;
             }
 
-            List<string> ordered = members.Keys
-                .OrderByDescending(root => groupConflicts[root].Count)
-                .ThenBy(root => root, StringComparer.Ordinal)
+            List<int> ordered = Enumerable.Range(0, groups.Length)
+                .Where(slot => groups[slot] == slot)
+                .OrderByDescending(root => conflicts[root].Count)
+                .ThenBy(root => numbers.Names[root], StringComparer.Ordinal)
                 .ToList();
 
-            Dictionary<string, Slot> colors = new Dictionary<string, Slot>(StringComparer.Ordinal);
+            Slot[] colors = new Slot[groups.Length];
             Dictionary<string, List<Slot>> byType = new Dictionary<string, List<Slot>>(StringComparer.Ordinal);
+            HashSet<Slot> taken = new HashSet<Slot>();
 
-            foreach (string root in ordered)
+            foreach (int root in ordered)
             {
-                List<string> groupMembers = members[root];
-                string type = slots[groupMembers[0]].UdonType;
-                HashSet<string> neighborColors = new HashSet<string>(StringComparer.Ordinal);
+                string type = firstMembers[root].UdonType;
+                taken.Clear();
 
-                foreach (string neighbor in groupConflicts[root])
+                foreach (int neighbor in conflicts[root])
                 {
-                    if (colors.TryGetValue(neighbor, out Slot color))
-                        neighborColors.Add(color.Name);
+                    if (colors[neighbor] != null)
+                        taken.Add(colors[neighbor]);
                 }
 
-                Slot chosen = null;
-
-                if (byType.TryGetValue(type, out List<Slot> existing))
-                {
-                    foreach (Slot candidate in existing)
-                    {
-                        if (!neighborColors.Contains(candidate.Name))
-                        {
-                            chosen = candidate;
-                            break;
-                        }
-                    }
-                }
-                else
+                if (!byType.TryGetValue(type, out List<Slot> existing))
                 {
                     existing = new List<Slot>();
                     byType[type] = existing;
                 }
 
+                Slot chosen = existing.Find(slot => !taken.Contains(slot));
+
                 if (chosen == null)
                 {
-                    chosen = slots[groupMembers[0]];
+                    chosen = firstMembers[root];
                     existing.Add(chosen);
                 }
 
                 colors[root] = chosen;
             }
 
-            return colors;
-        }
+            Dictionary<string, string> replacements = new Dictionary<string, string>(StringComparer.Ordinal);
 
-        private static string Find(string slot, Dictionary<string, string> groups)
-        {
-            while (groups.TryGetValue(slot, out string next) && !string.Equals(next, slot, StringComparison.Ordinal))
-                slot = next;
+            for (int i = 0; i < groups.Length; i++)
+                replacements.Add(numbers.Names[i], colors[groups[i]].Name);
 
-            return slot;
+            return replacements;
         }
 
         #endregion
