@@ -742,6 +742,11 @@ What is different from Unity:
   that called `StartCoroutine`;
 - coroutines only run for the local player, like all code. Sync the state that the others have to see.
 
+Anything can change while a coroutine or an `async` method waits. Synced variables and the owner have the values of now
+afterwards, so check `Networking.IsOwner(gameObject)` again before you change synced variables. A player can have left:
+check `Utilities.IsValid(player)`. `NetworkCalling.CallingPlayer` is only known until the first wait, so store it in a
+variable before that. Arguments and local variables keep their values.
+
 ### 10.4 `async` and `await`
 
 An `async` method can return `void`, `Task` or `Task<T>`, and can be a lambda or a local function:
@@ -950,7 +955,7 @@ Rules:
 
 - synced fields can be public, private or hidden; `List<T>`, auto properties, tuples and nullable values cannot be synced;
 - a synced `string`, `VRCUrl` or array without a starting value starts empty, because VRChat does not send a behaviour while
-  one of its synced variables is null. Do not assign null to them either;
+  one of its synced variables is null. If one of them, or an element, is null when it is sent, it becomes empty;
 - the field type must be syncable (`UdonNetworkTypes.CanSync`);
 - synced fields are stored with their precise Udon type, not `SystemObject`;
 - interpolation is requested per field with `BetterUdonSyncMode.Linear` or `Smooth`.
@@ -971,6 +976,8 @@ with the same validation UdonSharp applies.
 Sync mode belongs to the **GameObject**, not the behaviour. Udon's `SyncMethod` setter applies to every
 `UdonBehaviour` on the object, so several behaviours on one object share one mode. A behaviour without synced variables
 follows the others. When one needs `Manual` and another `Continuous`, the editor logs a warning: put them on two objects.
+VRChat does not allow manual sync next to `VRCObjectSync`, so `Any` becomes `Continuous` there. Arrays and structs cannot be
+synced that way and need another object.
 
 ### 13.3 Network events and callables
 
@@ -987,8 +994,21 @@ public void Send() => SendCustomNetworkEvent(NetworkEventTarget.All, nameof(Appl
 The compiler validates public, non-static, void, at most eight parameters, no `ref`/`out`/`params`/
 defaults, no overloads, and a rate from 1 to 100 events per second (5 if you leave it out). Enums of your own are sent as
 numbers. When the name is known while compiling, as with `nameof`, the number and types of the arguments are checked too:
-VRChat does not convert them, so an `int` for a `float` parameter needs a cast. Parameter symbols are named `<Method>_<parameter>__param` and the client
-metadata uses the same names.
+VRChat does not convert them, so an `int` for a `float` parameter needs a cast. The method itself is checked as well: it has
+to exist, and without `[NetworkCallable]` it has to be a public void method without parameters. These mistakes are errors because
+VRChat only writes them to the log. `NetworkCalling.SendCustomNetworkEvent(door.udonBehaviour, ...)` gets the same checks.
+Parameter symbols are named `<Method>_<parameter>__param` and the client metadata uses the same names.
+
+Things to know about network events in VRChat:
+
+- `NetworkCalling.CallingPlayer` is the player who sent the event. Store it in a variable first: it is null again after a
+  `yield` or `await`, and after an event that this one sends to the local player.
+- An event for the local player, with `All` or `Self`, can run at once, before the line after `SendCustomNetworkEvent`.
+- Events also run for a player who is still loading, before `OnEnable` and `Start`. Variables with an initializer are ready
+  then, but what `Start` sets is not.
+- A method without `[NetworkCallable]` runs on every behaviour of the GameObject that has a method with that name. With
+  `[NetworkCallable]` only the behaviour that the event was sent to runs it.
+- Events above the rate of a method wait in a queue. `NetworkCalling.GetQueuedEvents` tells how many.
 
 ### 13.4 Change callbacks
 
@@ -1005,7 +1025,8 @@ private void OnHealthChanged()
 ```
 
 The callbacks run on `OnDeserialization`, when all variables have their new values and struct mirrors are unpacked, and
-before the user's `OnDeserialization` body. `_onVarChange_<name>` notes which variables changed.
+before the user's `OnDeserialization` body. `_onVarChange_<name>` notes which variables changed. Values that arrive before
+`Start` are reported after it, and values that VRChat delivers without `OnDeserialization` in the next frame.
 
 - They do not run for the player who changes the variable, and not when the same value arrives again. Someone who joins
   late gets a callback for each variable that differs from its starting value.
@@ -1096,6 +1117,7 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `WaitForFixedUpdate` or `WaitForEndOfFrame` | VRChat has no delayed event at those moments |
 | A `Stack<T>` or dictionary cannot be stored as `IEnumerable<T>` | Udon cannot tell at runtime which collection a variable holds |
 | An `object` that holds a struct, tuple or collection prints as `System.Object[]` | The array does not contain its C# type |
+| `==` on two `object` variables that hold numbers compares the numbers | C# compares whether they are the same box, so equal numbers are usually not `==` there. `Equals` works as in C# |
 | No record `GetHashCode`, own `PrintMembers` or own copy constructor | Not implemented; reported as a compile error |
 | `int[,]` cannot be synced, inspected or passed to .NET methods | It is an `object[]` that only the program understands |
 | An index past the end of a row in `int[,]` is not detected | Only the array that holds all elements checks its bounds |

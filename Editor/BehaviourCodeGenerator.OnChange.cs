@@ -54,6 +54,7 @@ namespace BetterUdon.Editor
                 _asm.Copy(old, callback.Previous);
                 _asm.Copy(ConstantSlot(_boolType, true), callback.Changed);
                 _asm.MarkLabel(end);
+                EmitArrivalNote();
                 Halt();
             }
         }

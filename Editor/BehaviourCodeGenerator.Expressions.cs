@@ -232,11 +232,14 @@ namespace BetterUdon.Editor
                 return NewSlot(GetType(identifier) ?? _objectType, "bad");
             }
 
+            if (IsUdonBehaviourField(symbol))
+                return Rebox(_remoteReceiver ?? _thisSlot, GetType(identifier));
+
             if (TryGetStaticSlot(symbol, out Slot staticSlot))
                 return MaybeCloneStruct(staticSlot);
 
             if (symbol is IEventSymbol remoteEvent && IsRemoteMemberOf(remoteEvent))
-                return EmitReadBehaviourMember(_remoteReceiver, HeapName(remoteEvent), remoteEvent.Type, identifier);
+                return EmitReadBehaviourMember(_remoteReceiver, remoteEvent, remoteEvent.Type, identifier);
 
             if (symbol is IEventSymbol eventSymbol && _fieldSlots.TryGetValue(eventSymbol, out Slot eventSlot))
                 return eventSlot;
@@ -301,6 +304,10 @@ namespace BetterUdon.Editor
             return NewSlot(GetType(identifier) ?? _objectType, "bad");
         }
 
+        /// <summary>A behaviour and its <c>udonBehaviour</c> are the same thing in the program.</summary>
+        private static bool IsUdonBehaviourField(ISymbol symbol) =>
+            symbol is IFieldSymbol { Name: "udonBehaviour" } && symbol.ContainingType?.ToDisplayString() == BetterUdonBaseTypeName;
+
         private Slot ReadExternMember(Slot instance, string signature, ITypeSymbol type, SyntaxNode node)
         {
             Slot result = NewSlot(type, "memb");
@@ -331,6 +338,9 @@ namespace BetterUdon.Editor
                 }
             }
 
+            if (IsUdonBehaviourField(symbol))
+                return Rebox(IsBehaviourReceiver(receiverSyntax) ? _remoteReceiver ?? _thisSlot : EmitExpression(receiverSyntax), GetType(memberAccess));
+
             if (TryGetStaticSlot(symbol, out Slot staticSlot))
                 return MaybeCloneStruct(staticSlot);
 
@@ -338,7 +348,7 @@ namespace BetterUdon.Editor
                 (IsRemoteMemberOf(otherEvent) || !IsBehaviourReceiver(receiverSyntax)))
             {
                 Slot eventOwner = IsBehaviourReceiver(receiverSyntax) ? _remoteReceiver : EmitExpression(receiverSyntax);
-                return EmitReadBehaviourMember(eventOwner, HeapName(otherEvent), otherEvent.Type, memberAccess);
+                return EmitReadBehaviourMember(eventOwner, otherEvent, otherEvent.Type, memberAccess);
             }
 
             if (symbol is IEventSymbol eventSymbol && IsBehaviourReceiver(receiverSyntax) &&
@@ -432,7 +442,7 @@ namespace BetterUdon.Editor
                     Slot receiver = EmitExpression(receiverSyntax);
 
                     if (GetBackingField(property) != null)
-                        return EmitReadBehaviourMember(receiver, HeapName(property), property.Type, memberAccess);
+                        return EmitReadBehaviourMember(receiver, property, property.Type, memberAccess);
 
                     if (AccessorHasBody(property.GetMethod))
                         return MaybeCloneStruct(InlineRemoteMethod(property.GetMethod, receiver, new List<Slot>(), memberAccess));
@@ -1062,6 +1072,9 @@ namespace BetterUdon.Editor
                     return EmitPropertyFromSlot(receiver, property, conditionalAccess);
                 }
 
+                if (IsUdonBehaviourField(symbol))
+                    return Rebox(receiver, GetType(memberBinding));
+
                 if (symbol is IFieldSymbol field)
                 {
                     if (UdonTypeSystem.HasLayout(receiver.Type))
@@ -1290,7 +1303,7 @@ namespace BetterUdon.Editor
             if (DerivesFromBetterUdon(receiverType) || DerivesFromBetterUdon(property.ContainingType))
             {
                 if (GetBackingField(property) != null)
-                    return EmitReadBehaviourMember(receiver, HeapName(property), property.Type, node);
+                    return EmitReadBehaviourMember(receiver, property, property.Type, node);
 
                 if (property.GetMethod != null && AccessorHasBody(property.GetMethod))
                     return MaybeCloneStruct(InlineRemoteMethod(property.GetMethod, receiver, new List<Slot>(), node));
@@ -1945,8 +1958,8 @@ namespace BetterUdon.Editor
                             if (GetBackingField(property) != null)
                             {
                                 lvalue = new CallbackLValue(property.Type,
-                                    clone => EmitReadBehaviourMember(receiver, HeapName(property), property.Type, memberAccess),
-                                    value => EmitWriteBehaviourMember(receiver, HeapName(property), ConvertTo(value, property.Type)));
+                                    clone => EmitReadBehaviourMember(receiver, property, property.Type, memberAccess),
+                                    value => EmitWriteBehaviourMember(receiver, property, ConvertTo(value, property.Type)));
                                 return true;
                             }
 

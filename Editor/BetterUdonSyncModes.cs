@@ -37,6 +37,22 @@ namespace BetterUdon.Editor
             }
         }
 
+        /// <summary>
+        /// VRChat refuses to build a world with VRCObjectSync next to manual sync, so continuous sync is used there,
+        /// unless the attribute or the variables ask for manual sync.
+        /// </summary>
+        /// <param name="needsManual">True with synced arrays or structs, which continuous sync cannot send.</param>
+        public static SyncNeed WithObjectSync(SyncNeed need, SyncType current, int syncModeOverride, bool needsManual)
+        {
+            switch (need)
+            {
+                case SyncNeed.Any: return current == SyncType.None ? need : SyncNeed.Continuous;
+                case SyncNeed.Events: return SyncNeed.Continuous;
+                case SyncNeed.Manual: return syncModeOverride == 4 || needsManual ? need : SyncNeed.Continuous;
+                default: return need;
+            }
+        }
+
         /// <param name="need">What the behaviour needs.</param>
         /// <param name="current">The mode that it has now.</param>
         /// <param name="others">The other behaviours on the GameObject. Those of other tools count as Any.</param>

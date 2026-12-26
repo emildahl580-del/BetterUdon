@@ -98,6 +98,8 @@ namespace BetterUdon.Editor
         /// </summary>
         public int SyncModeOverride { get; private set; }
 
+        public bool SyncNeedsManual => HasSyncedStructs || _syncedArrayFields.Count > 0;
+
         /// <summary>
         /// True when a synced field asks for interpolation, which requires continuous synchronisation
         /// instead of the manual mode that plain synced variables use.
@@ -137,50 +139,28 @@ namespace BetterUdon.Editor
             ValidateSyncModeOverride();
 
             ReportEventsThatNeverRun();
-            List<IMethodSymbol> methods = GetEntryPointCandidates();
+            ReportHiddenNetworkCallables();
+            List<IMethodSymbol> methods = GetEntryPointCandidates(_behaviourType);
 
             foreach (IMethodSymbol method in methods)
             {
                 if (IsCompilerIntrinsic(method))
                     continue;
 
-                if (IsNetworkCallable(method))
-                {
-                    TryEmitNetworkCallableEntryPoint(method);
-                    continue;
-                }
-
-                if (UdonRegistry.Instance.TryGetEvent(method.Name, out UdonEventDefinition eventDefinition))
-                {
-                    EmitEventEntryPoint(eventDefinition, method);
-                }
-                else if (method.DeclaredAccessibility == Accessibility.Public &&
-                         method.Parameters.Length == 0 &&
-                         method.ReturnsVoid &&
-                         !method.IsGenericMethod)
-                {
-                    EmitCustomEventEntryPoint(method);
-                }
+                PushTypeParameterMap(method.ContainingType);
+                EmitEntryPoint(method);
+                PopTypeParameterMap();
             }
 
             // Synced structs travel through mirrors that are packed when the client serialises, and
             // OnChange callbacks run when values arrive, so those entry points always have to exist.
             if (HasSyncedStructs || _syncedCallbacks.Count > 0)
             {
-                if (HasSyncedStructs && !_exportedEntryPoints.Contains("_onPreSerialization"))
-                {
-                    _asm.MarkEntryPoint("_onPreSerialization");
-                    _exportedEntryPoints.Add("_onPreSerialization");
-                    EmitPackSyncedStructs();
-                    Halt();
-                }
-
                 if (!_exportedEntryPoints.Contains("_onDeserialization"))
                 {
                     _asm.MarkEntryPoint("_onDeserialization");
                     _exportedEntryPoints.Add("_onDeserialization");
-                    EmitUnpackSyncedStructs();
-                    EmitSyncedCallbacks();
+                    EmitArrivedValues();
                     Halt();
                 }
 
@@ -192,18 +172,31 @@ namespace BetterUdon.Editor
                 }
 
                 EmitChangeDetection();
+                EmitArrivalEvents();
+            }
+
+            if (NeedsPreSerialization && !_exportedEntryPoints.Contains("_onPreSerialization"))
+            {
+                _asm.MarkEntryPoint("_onPreSerialization");
+                _exportedEntryPoints.Add("_onPreSerialization");
+                EmitBeforeSerialization();
+                Halt();
             }
 
             EmitCoroutineEntryPoints();
 
             // Other behaviours may use the variables before this one has received an event of its own.
-            foreach (string name in new[] { "_onEnable", "_start" })
+            foreach (string name in new[] { "_onEnable", "_start", InitializeEvent })
             {
-                if (_behaviourFields.RuntimeFields.Count == 0 || _exportedEntryPoints.Contains(name))
+                bool startsSync = name == "_start" && NotesArrivals;
+
+                if (_behaviourFields.RuntimeFields.Count == 0 && !startsSync || _exportedEntryPoints.Contains(name))
                     continue;
 
                 _asm.MarkEntryPoint(name);
                 _exportedEntryPoints.Add(name);
+                if (startsSync)
+                    EmitCallbacksAfterStart();
                 Halt();
             }
 
@@ -216,6 +209,10 @@ namespace BetterUdon.Editor
 
             EmitDeferredCode();
             RestoreStackOnThrow();
+
+            // Without this, a GameObject that is set to None would keep that mode and drop every event.
+            if (SyncModeOverride == 0 && !HasSyncedVariables && _usesNetworkEvents)
+                SyncModeOverride = 2;
 
             // Continuous sync cannot carry arrays.
             if (SyncNeedsContinuous)
@@ -251,16 +248,35 @@ namespace BetterUdon.Editor
             return _asm.BuildAssembly();
         }
 
+        private void EmitEntryPoint(IMethodSymbol method)
+        {
+            if (IsNetworkCallable(method))
+            {
+                TryEmitNetworkCallableEntryPoint(method);
+            }
+            else if (UdonRegistry.Instance.TryGetEvent(method.Name, out UdonEventDefinition eventDefinition))
+            {
+                EmitEventEntryPoint(eventDefinition, method);
+            }
+            else if (method.DeclaredAccessibility == Accessibility.Public &&
+                     method.Parameters.Length == 0 &&
+                     method.ReturnsVoid &&
+                     !method.IsGenericMethod)
+            {
+                EmitCustomEventEntryPoint(method);
+            }
+        }
+
         /// <summary>
         /// The methods of the behaviour and its base behaviours. Unity calls the most derived version of an
         /// event whatever its accessibility, so a method hides the ones it overrides or repeats.
         /// </summary>
-        private List<IMethodSymbol> GetEntryPointCandidates()
+        private List<IMethodSymbol> GetEntryPointCandidates(INamedTypeSymbol behaviourType)
         {
             List<IMethodSymbol> methods = new List<IMethodSymbol>();
             HashSet<string> seen = new HashSet<string>();
 
-            for (INamedTypeSymbol current = _behaviourType;
+            for (INamedTypeSymbol current = behaviourType;
                  current != null && current.ToDisplayString() != BetterUdonBaseTypeName;
                  current = current.BaseType)
             {
@@ -281,6 +297,9 @@ namespace BetterUdon.Editor
 
                     if (seen.Add(isEvent ? method.Name : $"{method.Name}`{method.Arity}({parameters})"))
                         methods.Add(method);
+                    else if (method.Name == "OnDeserialization" && SymbolEqualityComparer.Default.Equals(behaviourType, _behaviourType) &&
+                             methods.Any(m => m.Name == method.Name && m.Parameters.Length != method.Parameters.Length))
+                        AddError("OnDeserialization can be written with or without the result, but not both.", method.DeclaringSyntaxReferences[0].GetSyntax());
                 }
             }
 
@@ -360,6 +379,12 @@ namespace BetterUdon.Editor
 
         private void CreateFieldSlots()
         {
+            for (INamedTypeSymbol current = _behaviourType; current != null; current = current.BaseType)
+            {
+                foreach (IFieldSymbol field in current.GetMembers().OfType<IFieldSymbol>().Where(f => f.IsStatic && GetSyncMode(f) != null))
+                    AddError($"'{field.Name}' is static, and Udon can only synchronise variables of an object.", field.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
+            }
+
             foreach (IFieldSymbol field in GetSerializableFields(_behaviourType))
             {
                 string syncMode = GetSyncMode(field);
@@ -400,6 +425,10 @@ namespace BetterUdon.Editor
                     slot.InitialValue = GetEmptySyncValue(field.Type);
 
                 _fieldSlots.Add(field, slot);
+
+                // The methods of a generic base class name the field of the definition.
+                if (!_fieldSlots.ContainsKey(field.OriginalDefinition))
+                    _fieldSlots.Add(field.OriginalDefinition, slot);
 
                 if (slot.Exported)
                     _asm.AddExport(slot.Name);
@@ -477,6 +506,12 @@ namespace BetterUdon.Editor
             if (method == null)
             {
                 AddError($"OnChange '{name}' was not found on '{_behaviourType.Name}'. It must be a parameterless method or a property with a setter.", location);
+                return;
+            }
+
+            if (IsEnumerator(method.ReturnType))
+            {
+                AddError($"OnChange cannot start the coroutine '{name}'. Name a void method that calls StartCoroutine({name}()).", location);
                 return;
             }
 
@@ -669,9 +704,11 @@ namespace BetterUdon.Editor
         /// <summary>
         /// Reads <c>[BetterUdonBehaviourSyncMode]</c> from the behaviour or a base behaviour.
         /// </summary>
-        private void ReadSyncModeOverride()
+        private void ReadSyncModeOverride() => SyncModeOverride = GetSyncMode(_behaviourType);
+
+        private static int GetSyncMode(INamedTypeSymbol behaviourType)
         {
-            for (INamedTypeSymbol current = _behaviourType; current != null; current = current.BaseType)
+            for (INamedTypeSymbol current = behaviourType; current != null; current = current.BaseType)
             {
                 AttributeData attribute = current.GetAttributes().FirstOrDefault(a =>
                     a.AttributeClass?.ToDisplayString() == "BetterUdon.BetterUdonBehaviourSyncModeAttribute");
@@ -679,10 +716,11 @@ namespace BetterUdon.Editor
                 if (attribute != null && attribute.ConstructorArguments.Length > 0 &&
                     attribute.ConstructorArguments[0].Value is int value)
                 {
-                    SyncModeOverride = value;
-                    return;
+                    return value;
                 }
             }
+
+            return 0;
         }
 
         /// <summary>
