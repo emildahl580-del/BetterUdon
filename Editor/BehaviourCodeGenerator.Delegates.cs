@@ -18,8 +18,6 @@ namespace BetterUdon.Editor
         private readonly List<IMethodSymbol> _delegateMethods = new List<IMethodSymbol>();
         private readonly Dictionary<IMethodSymbol, List<ISymbol>> _lambdaCaptures =
             new Dictionary<IMethodSymbol, List<ISymbol>>(SymbolEqualityComparer.Default);
-        private readonly Stack<Dictionary<ISymbol, Slot>> _capturedSlotMaps =
-            new Stack<Dictionary<ISymbol, Slot>>();
 
         private static bool TryGetDelegateInvoke(ITypeSymbol type, out IMethodSymbol invoke)
         {
@@ -180,94 +178,6 @@ namespace BetterUdon.Editor
 
             AddError($"Delegate target '{method.Name}' needs a behaviour reference.", node);
             return false;
-        }
-
-        private List<ISymbol> GetLambdaCaptures(IMethodSymbol lambda)
-        {
-            if (_lambdaCaptures.TryGetValue(lambda, out List<ISymbol> cached))
-                return cached;
-
-            List<ISymbol> captures = new List<ISymbol>();
-            SyntaxNode node = lambda.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-
-            if (node != null)
-            {
-                foreach (IdentifierNameSyntax identifier in node.DescendantNodes().OfType<IdentifierNameSyntax>())
-                {
-                    ISymbol symbol = GetSymbolInfo(identifier).Symbol;
-
-                    if (symbol is ILocalSymbol local &&
-                        !SymbolEqualityComparer.Default.Equals(local.ContainingSymbol, lambda) &&
-                        !captures.Contains(local, SymbolEqualityComparer.Default))
-                        captures.Add(local);
-
-                    if (symbol is IParameterSymbol parameter &&
-                        !SymbolEqualityComparer.Default.Equals(parameter.ContainingSymbol, lambda) &&
-                        !captures.Contains(parameter, SymbolEqualityComparer.Default))
-                        captures.Add(parameter);
-                }
-            }
-
-            _lambdaCaptures[lambda] = captures;
-            return captures;
-        }
-
-        private Slot CreateLambdaClosure(IMethodSymbol method, SyntaxNode node)
-        {
-            List<ISymbol> captures = GetLambdaCaptures(method);
-            if (captures.Count == 0)
-                return null;
-
-            Slot closure = NewSlot(_objectArrayType, "closure");
-            CreateObjectArray(closure, captures.Count);
-
-            for (int i = 0; i < captures.Count; i++)
-            {
-                Slot value = FindLocal(captures[i]);
-                if (value == null)
-                {
-                    AddError($"Unable to capture '{captures[i].Name}' in a lambda.", node);
-                    continue;
-                }
-
-                StoreStructField(closure, i, MaybeCloneStruct(value));
-            }
-
-            return closure;
-        }
-
-        private List<Slot> PushCapturedScope(IMethodSymbol method, Slot closure)
-        {
-            List<ISymbol> captures = GetLambdaCaptures(method);
-            if (captures.Count == 0 || closure == null)
-                return null;
-
-            Dictionary<ISymbol, Slot> map =
-                new Dictionary<ISymbol, Slot>(SymbolEqualityComparer.Default);
-            List<Slot> temporaries = new List<Slot>(captures.Count);
-
-            for (int i = 0; i < captures.Count; i++)
-            {
-                ITypeSymbol type = captures[i] is ILocalSymbol local ? local.Type : ((IParameterSymbol)captures[i]).Type;
-                Slot temporary = NewSlot(Substitute(type), "capture");
-                PushObjectArrayIndex(closure, i, temporary);
-                map[captures[i]] = temporary;
-                temporaries.Add(temporary);
-            }
-
-            _capturedSlotMaps.Push(map);
-            return temporaries;
-        }
-
-        private void PopCapturedScope(Slot closure, List<Slot> temporaries)
-        {
-            if (temporaries == null)
-                return;
-
-            _capturedSlotMaps.Pop();
-
-            for (int i = 0; i < temporaries.Count; i++)
-                StoreStructField(closure, i, temporaries[i]);
         }
 
         private int GetDelegateMethodId(IMethodSymbol method)
@@ -619,13 +529,14 @@ namespace BetterUdon.Editor
                 string notThisLabel = NewLabel("delegateNotThis");
                 _asm.JumpIfFalse(matches, notThisLabel);
 
-                List<Slot> captured = PushCapturedScope(method, closure);
+                Slot value;
 
-                Slot value = method.IsStatic
-                    ? InlineMethod(method, null, arguments, invocation)
-                    : InlineRemoteMethod(method, target, arguments, invocation);
-
-                PopCapturedScope(closure, captured);
+                using (PushCapturedScope(method, closure))
+                {
+                    value = method.IsStatic
+                        ? InlineMethod(method, null, arguments, invocation)
+                        : InlineRemoteMethod(method, target, arguments, invocation);
+                }
 
                 if (result != null && value != null)
                     Copy(ConvertTo(value, result.Type), result);

@@ -466,6 +466,10 @@ namespace BetterUdon.Editor
             if (IsListType(field.Type, out _))
                 return false;
 
+            // Unity does not serialise nullables or tuples.
+            if (UdonTypeSystem.IsNullable(field.Type, out _) || field.Type is INamedTypeSymbol { IsTupleType: true })
+                return false;
+
             // Delegates are runtime callable state, not a serialisable Udon public variable.
             if (field.Type.TypeKind == TypeKind.Delegate)
                 return false;
@@ -845,8 +849,14 @@ namespace BetterUdon.Editor
 
             ITypeSymbol sourceType = value.Type;
 
+            if (TryConvertNullable(value, targetType, out Slot nullableResult))
+                return nullableResult;
+
             if (sourceType != null && SymbolEqualityComparer.Default.Equals(sourceType, targetType))
                 return cloneStructs ? MaybeCloneStruct(value) : value;
+
+            if (targetType is INamedTypeSymbol { IsTupleType: true } && sourceType is INamedTypeSymbol { IsTupleType: true })
+                return ConvertTuple(value, targetType);
 
             if (UdonTypeSystem.IsUserStruct(targetType) && sourceType != null && UdonTypeSystem.IsUserStruct(sourceType))
                 return cloneStructs ? MaybeCloneStruct(value) : value;

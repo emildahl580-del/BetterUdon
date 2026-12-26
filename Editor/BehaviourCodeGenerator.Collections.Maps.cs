@@ -298,7 +298,8 @@ namespace BetterUdon.Editor
                 ITypeSymbol type = Substitute(local.Type);
                 Slot slot = DeclareLocal(local, type, local.Name);
                 EmitDefaultValue(slot, type);
-                return new SlotLValue(this, slot);
+                BoxIfCaptured(local);
+                return LocalLValue(FindLocal(local));
             }
 
             return EmitLValue(expression);
@@ -366,6 +367,7 @@ namespace BetterUdon.Editor
 
                 ArrayElementLValue item = new ArrayElementLValue(this, items, index, arrayType, elementType);
                 Copy(item.Get(true), element);
+                BoxIfCaptured(elementSymbol);
 
                 _loops.Push(new LoopContext { BreakLabel = endLabel, ContinueLabel = incrementLabel });
                 EmitStatement(forEachStatement.Statement);
@@ -423,6 +425,7 @@ namespace BetterUdon.Editor
 
                 ArrayElementLValue item = new ArrayElementLValue(this, items, index, arrayType, elementType);
                 Copy(item.Get(true), element);
+                BoxIfCaptured(elementSymbol);
 
                 _loops.Push(new LoopContext { BreakLabel = endLabel, ContinueLabel = incrementLabel });
                 EmitStatement(forEachStatement.Statement);

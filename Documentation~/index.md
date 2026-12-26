@@ -397,12 +397,14 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | `in` | inline, copy in only |
 | Named / optional / `params` | argument-to-parameter binding, constants, packing |
 | Local functions | inlined; captures resolve to enclosing slots |
+| Tuples | `object[]`, like a struct |
+| `T?` | object slot holding null or the boxed value; operators test for null first |
 | Auto properties | backing field slot |
 | Properties with bodies | accessor bodies inlined on get and set |
 | `?.` | null test and guarded block |
 | `??` / `??=` | control flow |
 | `is null` / `is not null` | equality against an object-typed null constant |
-| `switch` / `when` | equality chain with guard |
+| `switch` / `when` | chain of pattern tests with guards |
 | `?:` | branch and convert both arms to the result type |
 | `nameof(x)` | compile-time string |
 | String interpolation | string `op_Addition` concatenation |
@@ -425,7 +427,8 @@ bodies behave like normal C#.
 
 ### 6.3 Patterns and switch expressions
 
-`is` supports null, type, declaration and property patterns:
+`is`, `switch` statements and switch expressions share the same patterns: constant, relational, type,
+declaration, `var`, property, tuple, and combinations with `and`, `or` and `not`:
 
 ```csharp
 if (target is Enemy enemy)
@@ -435,8 +438,8 @@ if (target is Enemy { Health: > 0 })
     ...
 ```
 
-Property patterns read through the same dispatch/storage paths as ordinary property access. Switch
-expressions support constant, relational, `when` and discard arms:
+Property patterns read through the same dispatch/storage paths as ordinary property access. The matched
+value is evaluated once and compared in its own type:
 
 ```csharp
 string label = health switch
@@ -568,8 +571,8 @@ private void Configure()
 ```
 
 `+=` and `-=` add and remove subscribers. Invocation loops over the entries and inlines each target.
-A captured variable is snapshotted in the closure at delegate creation and written back after the
-invocation; it is not a shared variable alias.
+A captured variable is shared: it lives in a one element `object[]` that the method and every lambda
+point to. A new one is created each time the declaration runs, so each loop iteration has its own.
 
 `event` fields use the same representation, so multi-subscriber events work:
 
@@ -886,7 +889,9 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `lock`, `unsafe`, threads or native code | Not exposed by Udon |
 | No `record struct` | Requires C# 10; the project compiles as C# 9 |
 | No list patterns | Require C# 11; the project compiles as C# 9 |
-| Closure identity is snapshot-based | Captures copy values rather than sharing a variable cell |
+| Delegate targets must be seen first | A delegate call only reaches targets assigned above it in the program |
+| No nested calls of one delegate signature | Targets are inlined, so an `Action` cannot invoke another `Action` |
+| No helper classes | Plain and static classes of your own are not compiled |
 | BCL surface is limited | Only SDK externs and implemented intrinsics are callable |
 | No open-world type checks | Dispatch and `is`/`as` use the project's closed-world type table |
 

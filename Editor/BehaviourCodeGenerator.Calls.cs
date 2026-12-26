@@ -84,6 +84,9 @@ namespace BetterUdon.Editor
             if (IsDelegateInvoke(method))
                 return EmitDelegateInvocation(method, invocation);
 
+            if (TryEmitNullableMethod(method, invocation, out Slot nullableResult))
+                return nullableResult;
+
             if (TryEmitListMethod(method, invocation, out Slot listResult))
                 return listResult;
 
@@ -195,7 +198,8 @@ namespace BetterUdon.Editor
 
                     Slot local = DeclareLocal(declaredLocal, Substitute(declaredLocal.Type), declaredLocal.Name);
                     bound[target] = local;
-                    refTargets[target] = new SlotLValue(this, local);
+                    BoxIfCaptured(declaredLocal);
+                    refTargets[target] = LocalLValue(FindLocal(declaredLocal));
                     continue;
                 }
 
@@ -360,6 +364,13 @@ namespace BetterUdon.Editor
                 Extern(signature, $"call to '{method.Name}'", byRefInputs.ToArray());
             else
                 Extern(signature, $"call to '{method.Name}'");
+
+            // A captured 'out var' lives in a box, so the extern wrote into its plain slot instead.
+            for (int i = 0; i < refTargets.Length; i++)
+            {
+                if (refTargets[i] is StructFieldLValue boxed)
+                    boxed.Set(bound[i]);
+            }
 
             return externResult;
         }
@@ -924,6 +935,8 @@ namespace BetterUdon.Editor
                                 Copy(ConvertTo(arguments[i], parameterType), parameterSlot);
                             else
                                 EmitDefaultValue(parameterSlot, parameterType);
+
+                            BoxIfCaptured(parameter);
                         }
 
                         if (instance != null)
@@ -1017,6 +1030,13 @@ namespace BetterUdon.Editor
                 Slot set = CreateList(hashSetElementType, arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
                 ApplySequenceInitializer(set, hashSetElementType, initializer, true);
                 return set;
+            }
+
+            if (UdonTypeSystem.IsNullable(type, out _))
+            {
+                Slot nullable = NewSlot(type, "nullable");
+                Copy(arguments.Count > 0 ? ConvertTo(arguments[0], type) : ConstantSlot(_objectType, null), nullable);
+                return nullable;
             }
 
             if (UdonTypeSystem.IsUserStruct(type))
@@ -1176,24 +1196,10 @@ namespace BetterUdon.Editor
                 return NewSlot(_objectType, "bad");
             }
 
-            Slot arraySlot = NewSlot(arrayType, "arr");
-
             if (initializer != null)
-            {
-                int size = initializer.Expressions.Count;
-                CreateArray(arraySlot, arrayType, IntConstant(size));
+                return EmitArrayInitializer(initializer, arrayType, node);
 
-                for (int i = 0; i < size; i++)
-                {
-                    ArrayElementLValue element = new ArrayElementLValue(this, arraySlot, IntConstant(i), arrayType, arraySymbol.ElementType);
-                    Slot value;
-                    if (!TryEmitDelegateValue(initializer.Expressions[i], arraySymbol.ElementType, initializer.Expressions[i], out value))
-                        value = EmitExpression(initializer.Expressions[i]);
-                    element.Set(value);
-                }
-
-                return arraySlot;
-            }
+            Slot arraySlot = NewSlot(arrayType, "arr");
 
             SyntaxNode rankNode = node;
             ExpressionSyntax sizeExpression = null;
@@ -1216,6 +1222,32 @@ namespace BetterUdon.Editor
             // a reference to an object[] and the default of a reference is null.
             if (UdonTypeSystem.IsUserStruct(arraySymbol.ElementType))
                 FillDefaultStructs(arraySlot, arrayType, sizeSlot, arraySymbol.ElementType, node);
+
+            return arraySlot;
+        }
+
+        private Slot EmitArrayInitializer(InitializerExpressionSyntax initializer, ITypeSymbol arrayType, SyntaxNode node)
+        {
+            Slot arraySlot = NewSlot(arrayType, "arr");
+
+            if (!(arrayType is IArrayTypeSymbol { Rank: 1 } arraySymbol))
+            {
+                AddError("Multidimensional array initializers are not supported. Use an array of arrays.", node);
+                return arraySlot;
+            }
+
+            int size = initializer.Expressions.Count;
+            CreateArray(arraySlot, arrayType, IntConstant(size));
+
+            for (int i = 0; i < size; i++)
+            {
+                ArrayElementLValue element = new ArrayElementLValue(this, arraySlot, IntConstant(i), arrayType, arraySymbol.ElementType);
+
+                if (!TryEmitDelegateValue(initializer.Expressions[i], arraySymbol.ElementType, initializer.Expressions[i], out Slot value))
+                    value = EmitExpression(initializer.Expressions[i]);
+
+                element.Set(value);
+            }
 
             return arraySlot;
         }
@@ -1287,6 +1319,18 @@ namespace BetterUdon.Editor
 
             if (expression is DefaultExpressionSyntax)
                 return GetDefaultValue(targetType);
+
+            if (UdonTypeSystem.IsNullable(targetType, out ITypeSymbol underlying))
+                return IsNullExpression(expression) ? null : EvaluateStaticExpression(expression, underlying);
+
+            if (expression is InitializerExpressionSyntax arrayInitializer && targetType is IArrayTypeSymbol)
+                return BuildStaticArray(targetType, arrayInitializer);
+
+            if (expression is TupleExpressionSyntax tuple &&
+                TryGetTupleElements(targetType ?? GetType(tuple), tuple.Arguments.Count, out List<IFieldSymbol> elements))
+            {
+                return elements.Select((element, i) => EvaluateStaticExpression(tuple.Arguments[i].Expression, element.Type)).ToArray();
+            }
 
             Optional<object> constant;
             try
