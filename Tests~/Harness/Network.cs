@@ -66,7 +66,9 @@ namespace BetterUdon.Tests
 
         #region What a test does
 
-        public Player Join(string name)
+        /// <param name="start">False for a player whose behaviours have not had their first frame. Only network events
+        /// run before that, because UdonBehaviour holds back all others until OnEnable and Start ran.</param>
+        public Player Join(string name, bool start = true)
         {
             Player joined = new Player { Id = ++_lastId, Name = name };
             _players.Add(joined);
@@ -86,13 +88,28 @@ namespace BetterUdon.Tests
                     string created = joined.World.Behaviours.Single(b => b.Value == udon).Key;
                     if (ValuesBeforeStart && _players[0] != joined)
                         Receive(joined, created, Collect(_players.Single(p => p.Id == _players[0].Owners[created]), created));
-                });
+                }) { RunsOnEnable = start };
                 joined.World.Create(_type, Root);
             });
 
             foreach (string name_ in joined.World.Behaviours.Keys)
                 joined.Owners[name_] = _players[0] == joined ? joined.Id : _players[0].Owners[name_];
 
+            if (start)
+                Welcome(joined);
+
+            return joined;
+        }
+
+        /// <summary>The first frame of a player who joined without <c>start</c>.</summary>
+        public void Start(Player player)
+        {
+            RaiseOnAll(player, "_onEnable");
+            Welcome(player);
+        }
+
+        private void Welcome(Player joined)
+        {
             RaiseOnAll(joined, "_start");
 
             foreach (Player player in _players)
@@ -108,8 +125,6 @@ namespace BetterUdon.Tests
                 if (owner != joined && !ValuesBeforeStart && VmOf(owner, behaviour).Program.SyncModes.Count > 0)
                     Serialize(owner, behaviour, new List<Player> { joined });
             }
-
-            return joined;
         }
 
         public void Leave(Player left)
@@ -226,7 +241,7 @@ namespace BetterUdon.Tests
                     throw new UdonException($"parameter {i} of '{eventName}' is {call.Parameters[i].Type.Name}, but {parameters[i].GetType().Name} was sent");
             }
 
-            (string, object)[] arguments = parameters.Select((p, i) => (call.Parameters[i].Name, Copy(p))).ToArray();
+            (string, object)[] arguments = parameters.Select((p, i) => (call.Parameters[i].Name, Copy(p ?? DefaultOf(call.Parameters[i].Type)))).ToArray();
             int owner = sender.Owners[name];
 
             foreach (Player receiver in _players)
@@ -235,14 +250,19 @@ namespace BetterUdon.Tests
                     target == NetworkEventTarget.Self && receiver != sender)
                     continue;
 
+                void Run() => NetworkCalling.WithNetworkCallingContext(receiver.Apis[sender.Id], () => Raise(receiver, name, eventName, arguments));
+
                 if (receiver == sender)
-                    Raise(receiver, name, eventName, arguments);
+                    Run();
                 else
-                    _messages.Enqueue(() => Raise(receiver, name, eventName, arguments));
+                    _messages.Enqueue(Run);
             }
         }
 
         #endregion
+
+        /// <summary>VRChat: a null arrives as the default value of the type.</summary>
+        private static object DefaultOf(Type type) => type.IsValueType ? Activator.CreateInstance(type) : null;
 
         private static object Copy(object value) => value is Array array ? array.Clone() : value;
 

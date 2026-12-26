@@ -304,6 +304,7 @@ public class DocSyncDoor : BetterUdonBehaviour
 
     [NetworkCallable(30)]
     public void Apply(int amount, string label) => Debug.Log(amount + label);
+    public void Open() => Debug.Log("opened");
 
     public void TestToggle()
     {

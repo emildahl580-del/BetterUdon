@@ -45,6 +45,27 @@
 - Static synced variables, and arrays in structs of a synced array, are errors now. They compiled and did not sync.
 - Sync settings are saved in instances of prefabs.
 
+### Fixed
+
+- Network events that VRChat refuses while the world runs are errors now: to a method that does not exist, is private,
+  static or returns a value, to a built-in event such as `Interact`, to a behaviour with sync mode `None`, with null for a
+  number, and with a value that cannot be sent. Before, VRChat only wrote a line to its log. The checks now also cover
+  `other?.SendCustomNetworkEvent`, `NetworkCalling.SendCustomNetworkEvent`, named arguments and names chosen with `? :`.
+- `other?.SendCustomNetworkEvent(...)` was compared with a method of the sender that has the same name.
+- Named arguments in another order, as in `SendCustomNetworkEvent(eventName: ..., target: ...)`, stopped the behaviour. This
+  was wrong for all methods of `BetterUdonBehaviour`.
+- A behaviour with network events and no synced variables gets a sync mode, also when its object was set to `None`.
+- Using a private or `[NonSerialized]` variable such as `List<string> items = new List<string>()` through another
+  behaviour before that one had its first frame found null, or lost the value that was written. This happened in `Start`,
+  with objects that were never active, and in network events for a player who is still loading.
+- A built-in event that runs again inside itself, such as `OnOwnershipTransferred` that calls `SetOwner`, kept the arguments
+  of the inner one.
+- `udonBehaviour` of a behaviour works in code, for example for `NetworkCalling.SendCustomNetworkEvent`.
+- Events with parameters, `[NetworkCallable]` methods and lambdas in generic base classes compile.
+- `[NetworkCallable]` on a static or abstract method is an error instead of being ignored.
+- A third argument for `SendCustomEventDelayedSeconds` and `SendCustomEventDelayedFrames` of an `UdonBehaviour` was ignored.
+- `SendCustomEvent` as a delegate is an error with advice. It compiled to a program that stopped.
+
 ## 3.0.0
 
 This version adds most of everyday C#, and many programs that compiled but gave wrong results now match C#. Some worlds
