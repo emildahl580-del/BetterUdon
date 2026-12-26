@@ -282,7 +282,8 @@ namespace BetterUdon.Editor
             ITypeSymbol codeType = _model.Compilation.GetSpecialType(SpecialType.System_Collections_IEnumerator);
 
             AddEvent("Wait", () => CallCoroutines("WaitEnded", _udonThisSlot));
-            AddEvent("Again", () => CallCoroutines("WaitEndedAgain", _udonThisSlot));
+            AddEvent("Again", () => CallCoroutines("WaitEndedAgain", _udonThisSlot, ConstantSlot(_boolType, false)));
+            AddEvent("AgainFrame", () => CallCoroutines("WaitEndedAgain", _udonThisSlot, ConstantSlot(_boolType, true)));
             AddEvent("Continue", () => CallCoroutines("Run", _udonThisSlot, Argument("Continue_routine", routineType)));
             AddEvent("Start", () => Copy(CallCoroutines("Start", _udonThisSlot, Argument("Start_0", codeType), Argument("Start_1", _stringType)),
                 Argument("Start_result", routineType)));

@@ -26,6 +26,11 @@
   call of `Array.IndexOf` where the SDK has it.
 - `list.IndexOf(float.NaN)` finds `NaN` when that function is used, like in C#.
 
+### Fixed
+
+- Coroutines that a trigger, `FixedUpdate` or anything else before `Update` started no longer wait forever.
+- `OnChange` with the name of a coroutine is an error now. It compiled, but the coroutine never ran.
+
 ## 3.0.0
 
 This version adds most of everyday C#, and many programs that compiled but gave wrong results now match C#. Some worlds

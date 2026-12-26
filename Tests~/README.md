@@ -95,7 +95,7 @@ the same as the C#, as long as Udon works the way the stand-ins do.
   when an initial value has the wrong type, where the package in Unity catches the error and logs a warning, and it
   reports values left on the stack.
 - **Unity itself.** Only a few members exist, and their results come from the stand-ins. There are no physics,
-  rendering or prefabs. Frames only exist for coroutines and always take 1/64 s. `Destroy`, the delayed events of a
+  rendering or prefabs. Frames only exist for coroutines and async methods and always take 1/64 s. `Destroy`, the delayed events of a
   case and `RequestSerialization` are only logged. `Instantiate` is missing.
 - **The network.** `Harness/Network.cs` runs a behaviour for several players: ownership, serialization, events, late joiners
   and player events, with the rules of `UdonBehaviour.cs` and ClientSim in SDK 3.10.6 and of VRChat's documentation. What

@@ -43,6 +43,7 @@ namespace BetterUdon.Tests
             _type = Program.Cases.Behaviours.Single(t => t.Name == typeName);
             _level = level;
             Networking.Simulation = this;
+            PlayerLoop.Reset();
         }
 
         public void Dispose() => Networking.Simulation = null;
@@ -129,6 +130,19 @@ namespace BetterUdon.Tests
             }
         }
 
+        /// <summary>
+        /// Runs frames for all players, and what is on its way arrives before the Update of each. The order in the
+        /// client is not known. This is the harder one, because the clock of the delayed events is then a frame behind.
+        /// </summary>
+        public void Frames(int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                PlayerLoop.BeforeUpdate(1, Deliver);
+                PlayerLoop.RunFrames(1);
+            }
+        }
+
         /// <summary>Behaviours with continuous sync are sent all the time, without RequestSerialization.</summary>
         public void SendContinuous()
         {
@@ -175,6 +189,16 @@ namespace BetterUdon.Tests
 
             if (sender.Owners[name] == sender.Id && ModeOf(sender, name) == Networking.SyncType.Manual)
                 _messages.Enqueue(() => Serialize(sender, name, _players.Where(p => p != sender).ToList()));
+        }
+
+        public Action AsNow(Action action)
+        {
+            Player player = _current;
+            return () =>
+            {
+                if (player == null || _players.Contains(player))
+                    As(player, action);
+            };
         }
 
         public void SendEvent(UdonBehaviour behaviour, NetworkEventTarget target, string eventName, object[] parameters)

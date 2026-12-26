@@ -473,6 +473,12 @@ namespace BetterUdon.Editor
                 return;
             }
 
+            if (IsEnumerator(method.ReturnType))
+            {
+                AddError($"OnChange cannot start the coroutine '{name}'. Name a void method that calls StartCoroutine({name}()).", location);
+                return;
+            }
+
             AddSyncedCallback(field, method, null);
         }
 
