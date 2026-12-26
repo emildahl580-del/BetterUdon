@@ -27,9 +27,6 @@ namespace BetterUdon.Editor
                 return NewSlot(type, "bad");
             }
 
-            if (IsInsideGeneric(type))
-                _createdGenericClasses.Add(type);
-
             StructLayout layout = GetStructLayout(type);
             Slot result = NewObjectArraySlot(layout.Size, type);
             StoreStructField(result, 0, ConstantSlot(_stringType, ClassMarker(type)));

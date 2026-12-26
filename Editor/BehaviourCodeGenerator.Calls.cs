@@ -274,7 +274,7 @@ namespace BetterUdon.Editor
 
                 if (parameter.IsParams && Substitute(parameter.Type) is IArrayTypeSymbol paramsArrayType)
                 {
-                    bound[i] = PackParams(invocation.ArgumentList, paramsStartArgument >= 0 ? paramsStartArgument : invocation.ArgumentList.Arguments.Count, paramsArrayType);
+                    bound[i] = PackParams(invocation.ArgumentList, paramsStartArgument >= 0 ? paramsStartArgument : invocation.ArgumentList.Arguments.Count, paramsArrayType, PrintsArguments(method));
                     continue;
                 }
 
@@ -392,11 +392,8 @@ namespace BetterUdon.Editor
                 // A list argument was already replaced by an array of its elements.
                 bool converted = byReference || IsListType(method.Parameters[i].Type, out _);
 
-                // Unity would print the array behind the object.
-                bool isLogged = MayPrintObject(arguments[i]?.Type) && GetFullName(method.ContainingType) == "UnityEngine.Debug";
-
                 _asm.Push(converted ? arguments[i]
-                    : ConvertTo(isLogged ? EmitObjectToString(arguments[i], invocation) : arguments[i], method.Parameters[i].Type));
+                    : ConvertTo(PrintsArguments(method) ? EmitPrintable(arguments[i], invocation) : arguments[i], method.Parameters[i].Type));
                 operandIndex++;
             }
 
@@ -513,7 +510,17 @@ namespace BetterUdon.Editor
         /// <summary>
         /// Collects the arguments from <paramref name="startArgument"/> onwards into an array.
         /// </summary>
-        private Slot PackParams(ArgumentListSyntax argumentList, int startArgument, IArrayTypeSymbol arrayType)
+        /// <summary>
+        /// Externs that turn their arguments into text. They would print the array behind an object.
+        /// </summary>
+        private static bool PrintsArguments(IMethodSymbol method)
+        {
+            return method.ContainingType.SpecialType == SpecialType.System_String && method.Name != "Equals" ||
+                   GetFullName(method.ContainingType) == "UnityEngine.Debug" ||
+                   GetFullName(method.ContainingType) == "System.Text.StringBuilder";
+        }
+
+        private Slot PackParams(ArgumentListSyntax argumentList, int startArgument, IArrayTypeSymbol arrayType, bool isPrinted = false)
         {
             List<ExpressionSyntax> values = new List<ExpressionSyntax>();
 
@@ -533,7 +540,8 @@ namespace BetterUdon.Editor
             for (int i = 0; i < values.Count; i++)
             {
                 ArrayElementLValue element = new ArrayElementLValue(this, arraySlot, IntConstant(i), arrayType, arrayType.ElementType);
-                element.Set(EmitCollectionArgument(values[i], arrayType.ElementType));
+                Slot value = EmitCollectionArgument(values[i], arrayType.ElementType);
+                element.Set(isPrinted ? EmitPrintable(value, values[i]) : value);
             }
 
             return arraySlot;

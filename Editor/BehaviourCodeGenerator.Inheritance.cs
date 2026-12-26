@@ -33,10 +33,6 @@ namespace BetterUdon.Editor
 
         private readonly List<ObjectDispatcher> _objectDispatchers = new List<ObjectDispatcher>();
 
-        /// <summary>Constructed generic classes that the program creates.</summary>
-        private readonly HashSet<INamedTypeSymbol> _createdGenericClasses =
-            new HashSet<INamedTypeSymbol>(SymbolEqualityComparer.Default);
-
         private readonly Dictionary<ITypeSymbol, bool> _typesWithObjects = new Dictionary<ITypeSymbol, bool>(SymbolEqualityComparer.Default);
         private List<INamedTypeSymbol> _projectClasses;
 
@@ -76,11 +72,11 @@ namespace BetterUdon.Editor
             return false;
         }
 
-        /// <summary>The classes an object of static type <paramref name="type"/> can have, as far as known.</summary>
+        /// <summary>The classes an object of static type <paramref name="type"/> can have.</summary>
         private List<INamedTypeSymbol> GetPossibleClasses(ITypeSymbol type)
         {
             return GetProjectClasses().Where(candidate => !candidate.IsAbstract && !IsInsideGeneric(candidate))
-                .Concat(_createdGenericClasses)
+                .Concat(GetConstructedClasses())
                 .Where(candidate => IsAssignableTo(candidate, type))
                 .ToList();
         }
@@ -239,6 +235,12 @@ namespace BetterUdon.Editor
             // Values of an interface that behaviours implement too.
             if (!IsAlwaysObject(instance.Type))
             {
+                if (isObjectMember && method.Name == "ToString" && MayHoldObject(instance.Type))
+                {
+                    result = EmitToString(EmitPrintable(instance, invocation), _objectType, _stringType);
+                    return true;
+                }
+
                 if (!isObjectMember || method.Name != "ToString" || !MayPrintObject(instance.Type))
                     return false;
 
@@ -277,6 +279,41 @@ namespace BetterUdon.Editor
                 result = EmitInheritedFromObject(method, instance, arguments, invocation);
 
             return isObjectMember;
+        }
+
+        /// <summary>True for a variable of type <c>object</c>, when the project has classes that it can hold.</summary>
+        private bool MayHoldObject(ITypeSymbol type)
+        {
+            return type?.SpecialType == SpecialType.System_Object && GetProjectClasses().Count > 0;
+        }
+
+        /// <summary>
+        /// What an extern has to print for a value: the text of an object of a project class, otherwise the
+        /// value itself.
+        /// </summary>
+        private Slot EmitPrintable(Slot value, SyntaxNode node)
+        {
+            if (MayPrintObject(value?.Type))
+                return EmitObjectToString(value, node);
+
+            if (!MayHoldObject(value?.Type) || value.IsConstant)
+                return value;
+
+            Slot result = NewSlot(_objectType, "printable");
+            string endLabel = NewLabel("printableEnd");
+            Copy(value, result);
+            _asm.JumpIfFalse(EmitHasClassName(value, node), endLabel);
+
+            ObjectDispatcher dispatcher = GetObjectDispatcher(GetObjectMethod("ToString"), (INamedTypeSymbol)_objectType,
+                Enumerable.Empty<ITypeSymbol>(), _stringType);
+            Slot text = EmitBlockCall(dispatcher.Block, new List<Slot> { value });
+
+            // A tuple can start with text as well, but no class has that name.
+            _asm.JumpIfFalse(EmitIsNotNull(text, node), endLabel);
+            Copy(text, result);
+
+            _asm.MarkLabel(endLabel);
+            return result;
         }
 
         /// <summary>True for a type whose values can be objects, which Udon would print as an array.</summary>
@@ -566,6 +603,30 @@ namespace BetterUdon.Editor
 
         #endregion
 
+        /// <summary>True for a value that is an array which starts with text, as every object does.</summary>
+        private Slot EmitHasClassName(Slot value, SyntaxNode node)
+        {
+            Slot result = NewSlot(_boolType, "hasClassName");
+            string endLabel = NewLabel("hasClassNameEnd");
+            Copy(ConstantSlot(_boolType, false), result);
+
+            _asm.JumpIfFalse(EmitIsArrayObject(value, node), endLabel);
+            _asm.JumpIfFalse(EmitBinaryOperator(ArrayLength(value), IntConstant(0), _intType, "op_GreaterThan", _boolType, node), endLabel);
+
+            Slot first = NewSlot(_objectType, "marker");
+            PushObjectArrayIndex(value, 0, first);
+            _asm.JumpIfFalse(EmitIsNotNull(first, node), endLabel);
+
+            Slot firstType = NewSlot(_systemTypeSymbol, "markerType");
+            _asm.Push(first);
+            _asm.Push(firstType);
+            Extern("SystemObject.__GetType__SystemType", "type test");
+            Copy(EmitBoxedEquals(firstType, ConstantSlot(_systemTypeSymbol, typeof(string), "SystemType")), result);
+
+            _asm.MarkLabel(endLabel);
+            return result;
+        }
+
         #region Type tests
 
         /// <summary>
@@ -584,37 +645,19 @@ namespace BetterUdon.Editor
             Slot result = NewSlot(_boolType, "isClass");
             string endLabel = NewLabel("isClassEnd");
             Copy(ConstantSlot(_boolType, false), result);
-            _asm.JumpIfFalse(isObject ? EmitIsNotNull(value, node) : EmitIsArrayObject(value, node), endLabel);
-
-            if (!isObject)
-            {
-                Slot hasElements = EmitBinaryOperator(ArrayLength(value), IntConstant(0), _intType, "op_GreaterThan", _boolType, node);
-                _asm.JumpIfFalse(hasElements, endLabel);
-            }
+            _asm.JumpIfFalse(isObject ? EmitIsNotNull(value, node) : EmitHasClassName(value, node), endLabel);
 
             bool isSingleClass = targetType.TypeKind == TypeKind.Class && !GetProjectClasses().Any(candidate =>
                 !SymbolEqualityComparer.Default.Equals(candidate, targetType.OriginalDefinition) && DerivesFromDefinition(candidate, targetType));
 
-            Slot marker = NewSlot(_objectType, "marker");
-            PushObjectArrayIndex(value, 0, marker);
-
             if (isSingleClass)
             {
+                Slot marker = NewSlot(_objectType, "marker");
+                PushObjectArrayIndex(value, 0, marker);
                 Copy(EmitBoxedEquals(marker, ConstantSlot(_stringType, ClassMarker(targetType))), result);
             }
             else
             {
-                // The first element of another array, such as a list, is not text.
-                if (!isObject)
-                {
-                    _asm.JumpIfFalse(EmitIsNotNull(marker, node), endLabel);
-                    Slot markerType = NewSlot(_systemTypeSymbol, "markerType");
-                    _asm.Push(marker);
-                    _asm.Push(markerType);
-                    Extern("SystemObject.__GetType__SystemType", "type test");
-                    _asm.JumpIfFalse(EmitBoxedEquals(markerType, ConstantSlot(_systemTypeSymbol, typeof(string), "SystemType")), endLabel);
-                }
-
                 ObjectDispatcher test = GetObjectDispatcher(null, (INamedTypeSymbol)targetType, Enumerable.Empty<ITypeSymbol>(), _boolType);
                 Copy(EmitBlockCall(test.Block, new List<Slot> { value }), result);
             }
