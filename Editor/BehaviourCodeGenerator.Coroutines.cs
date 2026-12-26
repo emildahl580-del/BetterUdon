@@ -265,9 +265,6 @@ namespace BetterUdon.Editor
 
             List<Slot> arguments = method.Parameters.Select((parameter, i) => GetParameterSlot(definition.ArgumentSymbols[i], parameter.Type)).ToList();
 
-            for (int i = 0; i < arguments.Count && definition.ArgumentTypes != null; i++)
-                definition.ArgumentTypes[i] = method.Parameters[i].Type;
-
             CallCoroutines("Start", _udonThisSlot, InlineMethod(method, _udonThisSlot, arguments, null), ConstantSlot(_stringType, method.Name));
             Halt();
         }

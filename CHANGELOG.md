@@ -32,6 +32,10 @@
   your own, so their values were wrong or the program stopped.
 - `new GameObject[n]` and other arrays of Unity objects have their exact type, so SDK members such as
   `Renderer.sharedMaterials` and `VRCObjectPool.Pool` accept them.
+- Events that Udon never runs, such as `Awake`, `OnApplicationQuit` and `OnVideoPlay`, are reported with what to use
+  instead. They compiled and did nothing.
+- Events with wrong arguments, and `OnOwnershipRequest` that does not return `bool`, are reported.
+- `OnJointBreak` and `OnJointBreak2D` receive their argument.
 - `foreach` over `PlayerData.GetKeys` works.
 - `GetComponentInChildren<T>(true)` and `GetComponentInParent<T>(true)` include inactive objects.
 - Members of `VRCPickup`, `VRCStation` and the video players that come from their base classes, `==` between two

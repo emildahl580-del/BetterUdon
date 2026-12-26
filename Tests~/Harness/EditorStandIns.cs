@@ -56,7 +56,7 @@ namespace BetterUdon.Editor
 
 namespace VRC.Udon.Graph
 {
-    internal sealed class UdonNodeParameter { public string name; }
+    internal sealed class UdonNodeParameter { public string name; public Type type; }
 
     internal sealed class UdonNodeDefinition
     {
@@ -72,16 +72,134 @@ namespace VRC.Udon.EditorBindings
 
     internal sealed class UdonEditorInterface
     {
-        // Name of the C# method, then the names of the arguments that Udon passes.
-        private static readonly string[][] _events =
+        // Every event of SDK 3.10.6, with the types and names of the arguments that the node definitions give.
+        private static readonly string[] _events =
         {
-            new[] { "Start" }, new[] { "Update" }, new[] { "LateUpdate" }, new[] { "FixedUpdate" },
-            new[] { "OnEnable" }, new[] { "OnDisable" }, new[] { "Interact" },
-            new[] { "OnPlayerJoined", "player" }, new[] { "OnPlayerLeft", "player" },
-            new[] { "OnOwnershipRequest", "requester", "newOwner" }, new[] { "OnOwnershipTransferred", "player" },
-            new[] { "OnMasterTransferred", "newMaster" },
-            new[] { "OnPreSerialization" }, new[] { "OnPostSerialization", "result" },
-            new[] { "OnDeserialization", "result" },
+            "Custom(System.String EventName, System.Int32 MaxEventsPerSecond)",
+            "FixedUpdate()",
+            "InputDrop(System.Boolean boolValue, VRC.Udon.Common.UdonInputEventArgs args)",
+            "InputGrab(System.Boolean boolValue, VRC.Udon.Common.UdonInputEventArgs args)",
+            "InputJump(System.Boolean boolValue, VRC.Udon.Common.UdonInputEventArgs args)",
+            "InputLookHorizontal(System.Single floatValue, VRC.Udon.Common.UdonInputEventArgs args)",
+            "InputLookVertical(System.Single floatValue, VRC.Udon.Common.UdonInputEventArgs args)",
+            "InputMoveHorizontal(System.Single floatValue, VRC.Udon.Common.UdonInputEventArgs args)",
+            "InputMoveVertical(System.Single floatValue, VRC.Udon.Common.UdonInputEventArgs args)",
+            "InputUse(System.Boolean boolValue, VRC.Udon.Common.UdonInputEventArgs args)",
+            "Interact()",
+            "LateUpdate()",
+            "MidiControlChange(System.Int32 channel, System.Int32 number, System.Int32 value)",
+            "MidiNoteOff(System.Int32 channel, System.Int32 number, System.Int32 velocity)",
+            "MidiNoteOn(System.Int32 channel, System.Int32 number, System.Int32 velocity)",
+            "OnAnimatorIK(System.Int32 layerIndex)",
+            "OnAnimatorMove()",
+            "OnAsyncGpuReadbackComplete(VRC.SDK3.Rendering.VRCAsyncGPUReadbackRequest request)",
+            "OnAvatarChanged(VRC.SDKBase.VRCPlayerApi player)",
+            "OnAvatarEyeHeightChanged(VRC.SDKBase.VRCPlayerApi player, System.Single prevEyeHeightAsMeters)",
+            "OnBecameInvisible()",
+            "OnBecameVisible()",
+            "OnCollisionEnter(UnityEngine.Collision other)",
+            "OnCollisionEnter2D(UnityEngine.Collision2D other)",
+            "OnCollisionExit(UnityEngine.Collision other)",
+            "OnCollisionExit2D(UnityEngine.Collision2D other)",
+            "OnCollisionStay(UnityEngine.Collision other)",
+            "OnCollisionStay2D(UnityEngine.Collision2D other)",
+            "OnContactEnter(VRC.Dynamics.ContactEnterInfo contactInfo)",
+            "OnContactExit(VRC.Dynamics.ContactExitInfo contactInfo)",
+            "OnControllerColliderHit(UnityEngine.ControllerColliderHit hit)",
+            "OnControllerColliderHitPlayer(VRC.SDK3.ControllerColliderPlayerHit hit)",
+            "OnDeserialization(VRC.Udon.Common.DeserializationResult result)",
+            "OnDestroy()",
+            "OnDisable()",
+            "OnDroneTriggerEnter(VRC.SDKBase.VRCDroneApi drone)",
+            "OnDroneTriggerExit(VRC.SDKBase.VRCDroneApi drone)",
+            "OnDroneTriggerStay(VRC.SDKBase.VRCDroneApi drone)",
+            "OnDrop()",
+            "OnEnable()",
+            "OnImageLoadError(VRC.SDK3.Image.IVRCImageDownload IVRCImageDownload)",
+            "OnImageLoadSuccess(VRC.SDK3.Image.IVRCImageDownload IVRCImageDownload)",
+            "OnInputMethodChanged(VRC.SDKBase.VRCInputMethod inputMethod)",
+            "OnJointBreak(System.Single breakForce)",
+            "OnJointBreak2D(UnityEngine.Joint2D brokenJoint)",
+            "OnLanguageChanged(System.String language)",
+            "OnListAvailableProducts(VRC.Economy.IProduct[] result)",
+            "OnListProductOwners(VRC.Economy.IProduct result, System.String[] owners)",
+            "OnListPurchases(VRC.Economy.IProduct[] result, VRC.SDKBase.VRCPlayerApi player)",
+            "OnMasterTransferred(VRC.SDKBase.VRCPlayerApi newMaster)",
+            "OnMouseDown()",
+            "OnMouseDrag()",
+            "OnMouseEnter()",
+            "OnMouseExit()",
+            "OnMouseOver()",
+            "OnMouseUp()",
+            "OnMouseUpAsButton()",
+            "OnOwnershipRequest(VRC.SDKBase.VRCPlayerApi requester, VRC.SDKBase.VRCPlayerApi newOwner)",
+            "OnOwnershipTransferred(VRC.SDKBase.VRCPlayerApi player)",
+            "OnParticleCollision(UnityEngine.GameObject other)",
+            "OnParticleTrigger()",
+            "OnPersistenceUsageUpdated()",
+            "OnPhysBoneGrabbed(VRC.Dynamics.PhysBoneGrabbedInfo physBoneInfo)",
+            "OnPhysBonePosed(VRC.Dynamics.PhysBonePosedInfo physBoneInfo)",
+            "OnPhysBoneReleased(VRC.Dynamics.PhysBoneReleasedInfo physBoneInfo)",
+            "OnPhysBoneUnPosed(VRC.Dynamics.PhysBoneUnPosedInfo physBoneInfo)",
+            "OnPickup()",
+            "OnPickupUseDown()",
+            "OnPickupUseUp()",
+            "OnPlayerCollisionEnter(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerCollisionExit(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerCollisionStay(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerDataStorageExceeded(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerDataStorageWarning(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerDataUpdated(VRC.SDKBase.VRCPlayerApi player, VRC.SDK3.Persistence.PlayerData+Info[] infos)",
+            "OnPlayerJoined(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerLeft(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerObjectStorageExceeded(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerObjectStorageWarning(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerParticleCollision(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerRespawn(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerRestored(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerSuspendChanged(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerTriggerEnter(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerTriggerExit(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPlayerTriggerStay(VRC.SDKBase.VRCPlayerApi player)",
+            "OnPostRender()",
+            "OnPostSerialization(VRC.Udon.Common.SerializationResult result)",
+            "OnPreCull()",
+            "OnPreRender()",
+            "OnPreSerialization()",
+            "OnProductEvent(VRC.Economy.IProduct result, VRC.SDKBase.VRCPlayerApi player)",
+            "OnPurchaseConfirmed(VRC.Economy.IProduct result, VRC.SDKBase.VRCPlayerApi player, System.Boolean purchasedNow)",
+            "OnPurchaseConfirmedMultiple(VRC.Economy.IProduct result, VRC.SDKBase.VRCPlayerApi player, System.Boolean purchasedNow, System.Int32 quantity)",
+            "OnPurchaseExpired(VRC.Economy.IProduct result, VRC.SDKBase.VRCPlayerApi player)",
+            "OnPurchasesLoaded(VRC.Economy.IProduct[] result, VRC.SDKBase.VRCPlayerApi player)",
+            "OnRenderImage(UnityEngine.RenderTexture src, UnityEngine.RenderTexture dest)",
+            "OnRenderObject()",
+            "OnScreenUpdate(VRC.SDK3.Platform.ScreenUpdateData data)",
+            "OnSpawn()",
+            "OnStationEntered(VRC.SDKBase.VRCPlayerApi player)",
+            "OnStationExited(VRC.SDKBase.VRCPlayerApi player)",
+            "OnStringLoadError(VRC.SDK3.StringLoading.IVRCStringDownload IVRCStringDownload)",
+            "OnStringLoadSuccess(VRC.SDK3.StringLoading.IVRCStringDownload IVRCStringDownload)",
+            "OnTransformChildrenChanged()",
+            "OnTransformParentChanged()",
+            "OnTriggerEnter(UnityEngine.Collider other)",
+            "OnTriggerEnter2D(UnityEngine.Collider2D other)",
+            "OnTriggerExit(UnityEngine.Collider other)",
+            "OnTriggerExit2D(UnityEngine.Collider2D other)",
+            "OnTriggerStay(UnityEngine.Collider other)",
+            "OnTriggerStay2D(UnityEngine.Collider2D other)",
+            "OnVariableChange(System.String name, System.Object newValue, System.Object oldValue)",
+            "OnVideoEnd()",
+            "OnVideoError(VRC.SDK3.Components.Video.VideoError videoError)",
+            "OnVideoLoop()",
+            "OnVideoReady()",
+            "OnVideoStart()",
+            "OnVRCCameraSettingsChanged(VRC.SDK3.Rendering.VRCCameraSettings camera)",
+            "OnVRCPlusMassGift(VRC.SDKBase.VRCPlayerApi gifter, System.Int32 numGifts)",
+            "OnVRCQualitySettingsChanged()",
+            "OnWillRenderObject()",
+            "PostLateUpdate()",
+            "Start()",
+            "Update()",
         };
 
         public IEnumerable<UdonNodeDefinition> GetNodeDefinitions() =>
@@ -93,13 +211,22 @@ namespace VRC.Udon.EditorBindings
             if (prefix != "Event_")
                 throw new NotSupportedException(prefix);
 
-            return _events.Select(e => Definition(prefix + e[0], 0, e.Skip(1)));
+            return _events.Select(e => e.TrimEnd(')').Split('(')).Select(e => new UdonNodeDefinition
+            {
+                fullName = prefix + e[0],
+                Outputs = e[1].Split(new[] { ", " }, StringSplitOptions.RemoveEmptyEntries).Select(o => o.Split(' '))
+                    .Select(o => new UdonNodeParameter { type = FindType(o[0]), name = o[1] }).ToList(),
+            });
         }
 
         /// <summary>Like the SDK, this lists ref and out parameters twice: here and as inputs.</summary>
         private static IEnumerable<string> OutputsOf(Extern function) =>
             Enumerable.Range(0, function.InputCount).Where(i => function.WritesBack[i]).Select(i => "output" + i)
                 .Concat(function.HasOutput ? new[] { "result" } : new string[0]);
+
+        /// <summary>Null for a type that has no stand-in.</summary>
+        private static Type FindType(string name) =>
+            AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(name)).FirstOrDefault(t => t != null);
 
         private static UdonNodeDefinition Definition(string name, int inputs, IEnumerable<string> outputs) => new UdonNodeDefinition
         {

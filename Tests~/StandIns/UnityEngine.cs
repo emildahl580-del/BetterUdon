@@ -52,6 +52,10 @@ namespace UnityEngine
 
     public class Behaviour : Component { public bool enabled { get; set; } = true; }
 
+    public class Collider : Component { }
+    public class Collision { }
+    public class Joint2D : Behaviour { }
+
     public class Transform : Component, System.Collections.IEnumerable
     {
         public System.Collections.IEnumerator GetEnumerator() { for (int i = 0; i < childCount; i++) yield return GetChild(i); }

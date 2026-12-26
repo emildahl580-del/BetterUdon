@@ -1142,6 +1142,10 @@ The compiler reports these with the line in your code and the same advice.
 | `GetInvocationList` | A `List<Action>` |
 | `HttpClient`, `Uri` | `VRCStringDownloader`, `VRCImageDownloader`, `VRCUrl` |
 | `PlayerPrefs`, `Resources` | `PlayerData`, a public field |
+| `Awake` | `Start` or `OnEnable` |
+| `OnGUI` | A Canvas |
+| `OnApplicationPause`, `OnApplicationQuit` | `OnPlayerSuspendChanged`, `OnPlayerLeft` |
+| `OnVideoPlay`, `OnVideoPause` | `OnVideoStart`, the video player's `IsPlaying` in `Update` |
 
 Additional authoring notes:
 

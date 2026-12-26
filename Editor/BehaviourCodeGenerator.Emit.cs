@@ -528,9 +528,8 @@ namespace BetterUdon.Editor
             _asm.MarkEntryPoint(definition.UdonName);
             _exportedEntryPoints.Add(definition.UdonName);
 
-            if (method.Parameters.Length != definition.ArgumentSymbols.Length)
+            if (!ValidateEventMethod(definition, method))
             {
-                AddError($"{method.Name} must take {definition.ArgumentSymbols.Length} argument(s) to match the Udon event.", method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
                 Halt();
                 return;
             }
@@ -567,9 +566,6 @@ namespace BetterUdon.Editor
                 for (int i = 0; i < method.Parameters.Length; i++)
                 {
                     Slot parameterSlot = GetParameterSlot(definition.ArgumentSymbols[i], method.Parameters[i].Type);
-
-                    if (definition.ArgumentTypes != null)
-                        definition.ArgumentTypes[i] = method.Parameters[i].Type;
 
                     _scopes[_scopes.Count - 1][method.Parameters[i]] = parameterSlot;
                     arguments.Add(parameterSlot);

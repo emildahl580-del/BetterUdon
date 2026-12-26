@@ -136,6 +136,7 @@ namespace BetterUdon.Editor
             ReadSyncModeOverride();
             ValidateSyncModeOverride();
 
+            ReportEventsThatNeverRun();
             List<IMethodSymbol> methods = GetEntryPointCandidates();
 
             foreach (IMethodSymbol method in methods)
@@ -269,7 +270,13 @@ namespace BetterUdon.Editor
                         method.IsAbstract || method.DeclaringSyntaxReferences.Length == 0)
                         continue;
 
-                    bool isEvent = UdonRegistry.Instance.TryGetEvent(method.Name, out _);
+                    bool isEvent = UdonRegistry.Instance.TryGetEvent(method.Name, out UdonEventDefinition definition);
+
+                    // 'void Update(float speed)' is a method like any other when there is also an 'Update()'.
+                    if (isEvent && method.Parameters.Length != definition.ArgumentSymbols.Length &&
+                        FindEventMethod(method.Name, definition) != null)
+                        continue;
+
                     string parameters = string.Join(",", method.Parameters.Select(p => p.Type.ToDisplayString()));
 
                     if (seen.Add(isEvent ? method.Name : $"{method.Name}`{method.Arity}({parameters})"))
