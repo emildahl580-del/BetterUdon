@@ -85,7 +85,7 @@ namespace VRC.Udon.EditorBindings
         };
 
         public IEnumerable<UdonNodeDefinition> GetNodeDefinitions() =>
-            ExternRegistry.All.Select(e => Definition(e.Signature, e.InputCount, e.HasOutput ? new[] { "result" } : new string[0]))
+            ExternRegistry.All.Select(e => Definition(e.Signature, e.InputCount, OutputsOf(e)))
                 .Concat(GetNodeDefinitions("Event_"));
 
         public IEnumerable<UdonNodeDefinition> GetNodeDefinitions(string prefix)
@@ -95,6 +95,11 @@ namespace VRC.Udon.EditorBindings
 
             return _events.Select(e => Definition(prefix + e[0], 0, e.Skip(1)));
         }
+
+        /// <summary>Like the SDK, this lists ref and out parameters twice: here and as inputs.</summary>
+        private static IEnumerable<string> OutputsOf(Extern function) =>
+            Enumerable.Range(0, function.InputCount).Where(i => function.WritesBack[i]).Select(i => "output" + i)
+                .Concat(function.HasOutput ? new[] { "result" } : new string[0]);
 
         private static UdonNodeDefinition Definition(string name, int inputs, IEnumerable<string> outputs) => new UdonNodeDefinition
         {

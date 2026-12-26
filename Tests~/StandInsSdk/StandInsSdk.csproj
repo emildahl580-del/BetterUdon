@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- The compiler decides what is a user type by assembly name, and most of the SDK is in assemblies without a dot. -->
+    <AssemblyName>VRCSDK3</AssemblyName>
+    <LangVersion>9</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../StandIns/StandIns.csproj" />
+  </ItemGroup>
+</Project>

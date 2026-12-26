@@ -379,7 +379,16 @@ namespace BetterUdon.Editor
                 }
             }
 
-            Slot externResult = method.ReturnsVoid ? null : NewSlot(method.ReturnType, "call");
+            // The program has its own form of an IEnumerable<T>, which the object that the function returns has not.
+            bool returnsSequence = method.ReturnType.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T;
+
+            if (returnsSequence && ((INamedTypeSymbol)method.ReturnType).TypeArguments[0].SpecialType != SpecialType.System_String)
+            {
+                AddError($"'{method.ContainingType.Name}.{method.Name}' returns an IEnumerable<T>, and Udon has no function to read one.", invocation);
+                return NewSlot(method.ReturnType, "bad");
+            }
+
+            Slot externResult = method.ReturnsVoid ? null : NewSlot(returnsSequence ? _objectType : method.ReturnType, "call");
 
             List<int> byRefInputs = new List<int>();
             int operandIndex = 0;
@@ -423,7 +432,29 @@ namespace BetterUdon.Editor
                     refTargets[i].Set(bound[i]);
             }
 
-            return externResult;
+            return returnsSequence ? EmitReadTexts(externResult, method.ReturnType) : externResult;
+        }
+
+        /// <summary>
+        /// Reads an <c>IEnumerable&lt;string&gt;</c> of the SDK, such as the keys of PlayerData. The only functions that
+        /// take one are Join and Concat, so the texts are joined and split again.
+        /// </summary>
+        private Slot EmitReadTexts(Slot sequence, ITypeSymbol type)
+        {
+            Slot separator = ConstantSlot(_stringType, "\u0001");
+            Slot joined = NewSlot(_stringType, "joined");
+            _asm.Push(separator);
+            _asm.Push(sequence);
+            _asm.Push(joined);
+            Extern("SystemString.__Join__SystemString_SystemCollectionsGenericIEnumerableSystemString__SystemString", "reading an IEnumerable<string>");
+
+            Slot texts = NewSlot(_model.Compilation.CreateArrayTypeSymbol(_stringType), "texts");
+            _asm.Push(joined);
+            _asm.Push(separator);
+            _asm.Push(ConstantSlot(_model.Compilation.GetTypeByMetadataName("System.StringSplitOptions"), StringSplitOptions.RemoveEmptyEntries));
+            _asm.Push(texts);
+            Extern("SystemString.__Split__SystemString_SystemStringSplitOptions__SystemStringArray", "reading an IEnumerable<string>");
+            return ConvertTo(texts, type);
         }
 
         /// <summary>
@@ -666,11 +697,11 @@ namespace BetterUdon.Editor
                     break;
 
                 case "GetComponentInChildren":
-                    signature = $"{containingTypeName}.__GetComponentInChildren__SystemType__UnityEngineComponent";
+                    signature = $"{containingTypeName}.__GetComponentInChildren__SystemType{(method.Parameters.Length > 0 ? "_SystemBoolean" : string.Empty)}__UnityEngineComponent";
                     break;
 
                 case "GetComponentInParent":
-                    signature = $"{containingTypeName}.__GetComponentInParent__SystemType__UnityEngineComponent";
+                    signature = $"{containingTypeName}.__GetComponentInParent__SystemType{(method.Parameters.Length > 0 ? "_SystemBoolean" : string.Empty)}__UnityEngineComponent";
                     break;
 
                 default:
@@ -719,11 +750,23 @@ namespace BetterUdon.Editor
                 return true;
             }
 
+            // GetComponentInChildren<T>(includeInactive)
+            Slot includeInactive = null;
+
+            if (method.Parameters.Length > 0)
+            {
+                includeInactive = invocation.ArgumentList.Arguments.Count > 0
+                    ? ConvertTo(EmitExpression(invocation.ArgumentList.Arguments[0].Expression), _boolType)
+                    : EmitDefaultArgument(method.Parameters[0], _boolType);
+            }
+
             Slot typeSlot = ConstantSlot(_systemTypeSymbol, systemType, "SystemType");
             Slot componentSlot = NewSlot(_componentTypeSymbol, "component");
 
             _asm.Push(instance);
             _asm.Push(typeSlot);
+            if (includeInactive != null)
+                _asm.Push(includeInactive);
             _asm.Push(componentSlot);
             Extern(signature, $"'{method.Name}<{typeArgument.Name}>'");
 
@@ -960,6 +1003,12 @@ namespace BetterUdon.Editor
                     Extern("VRCSDKBaseNetworking.__SetOwner__VRCSDKBaseVRCPlayerApi_UnityEngineGameObject__SystemVoid", "Networking.SetOwner");
                     return null;
                 }
+
+                // 'base.OnDeserialization(result)': the versions of BetterUdonBehaviour do nothing.
+                case "OnPreSerialization":
+                case "OnDeserialization":
+                case "OnPostSerialization":
+                    return null;
 
                 default:
                     AddError($"'{method.Name}' is not supported inside Udon code.", invocation);

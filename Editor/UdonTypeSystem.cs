@@ -45,7 +45,7 @@ namespace BetterUdon.Editor
 
         private static readonly HashSet<string> _externAssemblyPrefixes = new HashSet<string>
         {
-            "mscorlib", "netstandard", "System", "UnityEngine", "Unity.", "VRC.", "UdonSharp",
+            "mscorlib", "netstandard", "System", "UnityEngine", "Unity.", "VRC.", "VRCSDK", "VRCCore", "VRCEconomy", "UdonSharp",
             "TMPro", "TextMeshPro", "nunit", "Newtonsoft", "Sirenix", "Cinemachine", "DOTween",
             "BestHTTP", "UnityEditor", "Bee", "Roslyn", "Microsoft.",
         };
