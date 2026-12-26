@@ -155,7 +155,7 @@ The details that matter:
 
 ## Install
 
-BetterUdon is a Unity package. `main` is the 2.x line; use a pinned tag if you want a fixed point.
+BetterUdon is a Unity package. `main` is the 3.x line; use a pinned tag if you want a fixed point.
 
 1. Open **Window > Package Manager**.
 2. Press **+** → **Add package from git URL…**
@@ -167,16 +167,10 @@ BetterUdon is a Unity package. `main` is the 2.x line; use a pinned tag if you w
    https://github.com/emildahl580-del/BetterUdon.git
    ```
 
-   Pinned 2.3 release:
+   Pinned 3.0 release:
 
    ```
-   https://github.com/emildahl580-del/BetterUdon.git#v2.3.0
-   ```
-
-   Development branch:
-
-   ```
-   https://github.com/emildahl580-del/BetterUdon.git#feature-expansion
+   https://github.com/emildahl580-del/BetterUdon.git#v3.0.0
    ```
 
 Requires **VRChat SDK – Worlds 3.5 or newer**. The package declares `com.vrchat.worlds` as a
@@ -185,7 +179,7 @@ Requires **VRChat SDK – Worlds 3.5 or newer**. The package declares `com.vrcha
 ### Other installs
 
 - **Local clone** — `git clone https://github.com/emildahl580-del/BetterUdon.git Packages/com.betterudon`.
-- **Zip** — take `BetterUdon-2.3.0.zip` from the
+- **Zip** — take `BetterUdon-3.0.0.zip` from the
   [releases page](https://github.com/emildahl580-del/BetterUdon/releases) and extract it into `Packages/`.
 - **Copy** — copy the package folder into your project's `Packages/` directory.
 
@@ -415,7 +409,7 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
   `finally` and `using` blocks of calling methods do not run.
 - No `async` / `await`, coroutine scheduling or manual `IEnumerator` objects.
 - No runtime generics or generic behaviour components.
-- No `lock`, `unsafe`, threads or native code.
+- No `unsafe`, threads or native code.
 - `record struct` needs C# 10 and list patterns need C# 11; the project compiles as C# 9, so those
   syntaxes are unavailable.
 - `checked` is not supported, because Udon does not detect overflow. `^1` and `1..3` only work directly inside `[...]`.

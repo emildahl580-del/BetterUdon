@@ -1,6 +1,6 @@
 # BetterUdon — A C# to Udon Compiler for VRChat Worlds
 
-**Version 2.3.0**
+**Version 3.0.0**
 
 BetterUdon compiles C# into ordinary Udon assembly for VRChat worlds. It uses VRChat's assembler and
 runs on the stock Udon VM. There is no BetterUdon runtime, no custom interpreter and no hidden scene
@@ -24,6 +24,17 @@ it is a limitation of the transpiler's representation:
 
 BetterUdon starts from those facts. It uses **Roslyn** to understand the project's real C# and lowers a
 much larger language onto the same VM. The result is still stock Udon; the gain is in the compiler.
+
+### What 3.0 adds
+
+| Area | Before | 3.0 |
+| --- | --- | --- |
+| Your own classes | None | Objects, inheritance, interfaces, records and static helper classes |
+| Values | Structs | Tuples, nullable values, anonymous types and `int[,]` |
+| Queries | None | LINQ and `from ... select`, compiled to loops |
+| Recursion | `[RecursiveMethod]` | Found by the compiler, no attribute needed |
+| Lambdas | Copied captured variables | Share them with the method, as in C# |
+| Collection errors | A default value or a wrong length | Log an error and end the event, like an exception |
 
 ### What 2.0 adds
 
@@ -497,7 +508,7 @@ working. A behaviour that called this one continues after the call, because Udon
 `finally` and `using` blocks of calling methods do not run. Within a method, `using` and `finally` run on every
 other way out: at the end, and on `return`, `break`, `continue`, `goto case` and `throw`.
 
-`checked`, `lock`, `unsafe`, `async` / `await`, coroutine scheduling and manual `IEnumerator` objects are
+`checked`, `unsafe`, `async` / `await`, coroutine scheduling and manual `IEnumerator` objects are
 also outside the compiler's model.
 
 ---
