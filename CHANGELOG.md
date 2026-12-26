@@ -126,6 +126,16 @@ Recompile afterwards with **Tools > BetterUdon > Compile All Programs**.
 - A behaviour without synced variables no longer changes the sync mode of the others on its GameObject. With
   `NoVariableSync` it switched them to continuous sync, which stopped arrays and structs. A warning says when two
   behaviours on one GameObject need different modes.
+- A base behaviour that reads or writes one of its own `virtual` properties reaches the override. It used its own version,
+  and an `abstract` property did not compile.
+- An override with only a getter or only a setter keeps the other one of the base type. Writes through a base variable were
+  lost.
+- `base[i]` in an indexer of your own class is the indexer of the base class. The program did not stop.
+- A behaviour can have a private variable, auto property or overridden auto property with the same name as one in its base
+  behaviour.
+- `enemy.LastHit.damage` compiles when `LastHit` is a property of another behaviour with only a getter.
+- `[NonSerialized] public` and `public readonly` variables start with the value from the code and are not shown in the
+  inspector. Any initializer works for them.
 - Generic methods of your own generic classes, such as `box.Map(x => x.Name)` on a `Box<T>`, return their value. Their type
   parameters were unknown, so a delegate in them was never called and the result was empty.
 - `unit.stats.hp -= unit.Hit()` changes the current struct when `Hit` puts another one in `unit.stats`. The change was

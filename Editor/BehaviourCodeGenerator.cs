@@ -379,7 +379,7 @@ namespace BetterUdon.Editor
                         storageType = UdonTypeSystem.GetUdonTypeName(field.Type);
                 }
 
-                Slot slot = _asm.AddSlot(GetSlotName(field), storageType, Substitute(field.Type));
+                Slot slot = _asm.AddSlot(HeapName(field), storageType, Substitute(field.Type));
                 slot.Exported = exported;
                 slot.IsField = true;
                 slot.SyncMode = structSync ? null : syncMode;
@@ -526,6 +526,10 @@ namespace BetterUdon.Editor
             }
 
             if (HasAttribute(field, "UnityEngine.HideInInspector"))
+                return false;
+
+            // Unity does not save these, so their value comes from the code and not from the inspector.
+            if (GetSyncMode(field) == null && (field.IsReadOnly || HasAttribute(field, "System.NonSerializedAttribute")))
                 return false;
 
             return true;
