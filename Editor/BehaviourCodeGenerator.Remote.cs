@@ -58,12 +58,24 @@ namespace BetterUdon.Editor
             if (isInterface)
                 receiver = Rebox(receiver, method.ContainingType);
 
+            // Once for the whole method instead of at every use.
+            bool initializes = !isInterface && !_initializedReceivers.Contains(receiver) && UsesInitializedVariables(method);
+
+            if (initializes)
+            {
+                EmitEnsureInitialized(receiver);
+                _initializedReceivers.Add(receiver);
+            }
+
             try
             {
                 return InlineMethod(method, receiver, arguments, node, out parameterSlots);
             }
             finally
             {
+                if (initializes)
+                    _initializedReceivers.Remove(receiver);
+
                 _remoteReceiver = previousReceiver;
                 _remoteType = previousType;
             }
@@ -79,7 +91,7 @@ namespace BetterUdon.Editor
             }
 
             if (GetBackingField(property) != null)
-                return EmitReadBehaviourMember(_remoteReceiver, HeapName(property), property.Type, node);
+                return EmitReadBehaviourMember(_remoteReceiver, property, property.Type, node);
 
             if (AccessorHasBody(property.GetMethod))
                 return MaybeCloneStruct(InlineMethod(property.GetMethod, _remoteReceiver, new List<Slot>(), node));
@@ -101,8 +113,8 @@ namespace BetterUdon.Editor
             if (backing != null)
             {
                 return new CallbackLValue(property.Type,
-                    clone => EmitReadBehaviourMember(_remoteReceiver, HeapName(property), property.Type, node),
-                    value => EmitWriteBehaviourMember(_remoteReceiver, HeapName(property), ConvertTo(value, property.Type)));
+                    clone => EmitReadBehaviourMember(_remoteReceiver, property, property.Type, node),
+                    value => EmitWriteBehaviourMember(_remoteReceiver, property, ConvertTo(value, property.Type)));
             }
 
             if (AccessorHasBody(property.GetMethod) || AccessorHasBody(property.SetMethod))
@@ -142,7 +154,7 @@ namespace BetterUdon.Editor
         {
             for (INamedTypeSymbol current = _behaviourType; current != null; current = current.BaseType)
             {
-                if (SymbolEqualityComparer.Default.Equals(current, type))
+                if (SymbolEqualityComparer.Default.Equals(current.OriginalDefinition, type?.OriginalDefinition))
                     return true;
             }
 

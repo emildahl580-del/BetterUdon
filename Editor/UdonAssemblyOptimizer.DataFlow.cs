@@ -74,7 +74,7 @@ namespace BetterUdon.Editor
                     Forget(written);
 
                 // Another event can change fields. What only the compiler knows is saved while such an event runs.
-                if (operation.Opcode == "EXTERN" && CanStartEvent(lines[operation.InstructionLine].Operand))
+                if (operation.Opcode == "EXTERN" && CanStartEvent(lines[operation.InstructionLine]))
                 {
                     foreach (string copy in sources.Where(pair => !IsPrivate(slots[pair.Value])).Select(pair => pair.Key).ToList())
                         sources.Remove(copy);

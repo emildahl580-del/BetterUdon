@@ -224,3 +224,12 @@ public class OwnMissingPlayers : BetterUdonBehaviour
         Debug.Log(players.Contains(null) + " " + players.IndexOf(Networking.LocalPlayer));
     }
 }
+
+/// <summary>Takes the object in Start. What arrived before that still has to be shown.</summary>
+public class OwnAtStart : BetterUdonBehaviour
+{
+    [BetterUdonSynced(OnChange = nameof(Changed))] public int level;
+    public void Start() => TakeOwnership();
+    private void Changed() => Debug.Log("level " + level);
+    public void Add() { TakeOwnership(); level++; RequestSerialization(); }
+}

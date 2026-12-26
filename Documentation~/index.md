@@ -989,8 +989,21 @@ public void Send() => SendCustomNetworkEvent(NetworkEventTarget.All, nameof(Appl
 The compiler validates public, non-static, void, at most eight parameters, no `ref`/`out`/`params`/
 defaults, no overloads, and a rate from 1 to 100 events per second (5 if you leave it out). Enums of your own are sent as
 numbers. When the name is known while compiling, as with `nameof`, the number and types of the arguments are checked too:
-VRChat does not convert them, so an `int` for a `float` parameter needs a cast. Parameter symbols are named `<Method>_<parameter>__param` and the client
-metadata uses the same names.
+VRChat does not convert them, so an `int` for a `float` parameter needs a cast. The method itself is checked as well: it has
+to exist, and without `[NetworkCallable]` it has to be a public void method without parameters. These mistakes are errors because
+VRChat only writes them to the log. `NetworkCalling.SendCustomNetworkEvent(door.udonBehaviour, ...)` gets the same checks.
+Parameter symbols are named `<Method>_<parameter>__param` and the client metadata uses the same names.
+
+Things to know about network events in VRChat:
+
+- `NetworkCalling.CallingPlayer` is the player who sent the event. Store it in a variable first: it is null again after a
+  `yield` or `await`, and after an event that this one sends to the local player.
+- An event for the local player, with `All` or `Self`, can run at once, before the line after `SendCustomNetworkEvent`.
+- Events also run for a player who is still loading, before `OnEnable` and `Start`. Variables with an initializer are ready
+  then, but what `Start` sets is not.
+- A method without `[NetworkCallable]` runs on every behaviour of the GameObject that has a method with that name. With
+  `[NetworkCallable]` only the behaviour that the event was sent to runs it.
+- Events above the rate of a method wait in a queue. `NetworkCalling.GetQueuedEvents` tells how many.
 
 ### 13.4 Change callbacks
 

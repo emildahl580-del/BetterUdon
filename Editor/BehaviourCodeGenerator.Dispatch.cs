@@ -282,7 +282,7 @@ namespace BetterUdon.Editor
 
                 if (implementation.GetMethod != null && GetBackingField(implementation) != null)
                 {
-                    value = EmitReadBehaviourMember(receiver, HeapName(implementation), implementation.Type, node);
+                    value = EmitReadBehaviourMember(receiver, implementation, implementation.Type, node);
                 }
                 else if (implementation.GetMethod != null &&
                          implementation.GetMethod.DeclaringSyntaxReferences.Length > 0)
@@ -292,7 +292,7 @@ namespace BetterUdon.Editor
                 }
                 else if (implementation.GetMethod != null)
                 {
-                    value = EmitReadBehaviourMember(receiver, HeapName(implementation), implementation.Type, node);
+                    value = EmitReadBehaviourMember(receiver, implementation, implementation.Type, node);
                 }
 
                 if (value != null)
@@ -367,7 +367,7 @@ namespace BetterUdon.Editor
 
                 if (implementation.SetMethod != null && GetBackingField(implementation) != null)
                 {
-                    EmitWriteBehaviourMember(receiver, HeapName(implementation),
+                    EmitWriteBehaviourMember(receiver, implementation,
                         ConvertTo(value, implementation.Type));
                 }
                 else if (implementation.SetMethod != null &&
@@ -382,7 +382,7 @@ namespace BetterUdon.Editor
                 }
                 else if (implementation.SetMethod != null)
                 {
-                    EmitWriteBehaviourMember(receiver, HeapName(implementation),
+                    EmitWriteBehaviourMember(receiver, implementation,
                         ConvertTo(value, implementation.Type));
                 }
 

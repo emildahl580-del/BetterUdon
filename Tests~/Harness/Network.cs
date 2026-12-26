@@ -86,9 +86,11 @@ namespace BetterUdon.Tests
 
         #region What a test does
 
+        /// <param name="start">False for a player whose behaviours have not had their first frame. Only network events,
+        /// custom events and values reach them, because UdonBehaviour holds back all others until OnEnable and Start ran.</param>
         /// <param name="inactive">Whether the object of the behaviour is inactive in the scene.</param>
         /// <param name="valuesFirst">Whether the current values arrive before Start, which happens when loading takes long.</param>
-        public Player Join(string name, bool inactive = false, bool valuesFirst = false)
+        public Player Join(string name, bool start = true, bool inactive = false, bool valuesFirst = false)
         {
             valuesFirst |= ValuesBeforeStart;
             Player joined = new Player { Id = ++_lastId, Name = name };
@@ -126,6 +128,17 @@ namespace BetterUdon.Tests
                     waiting.Dequeue()();
             }
 
+            if (start)
+                Welcome(joined, !valuesFirst);
+
+            return joined;
+        }
+
+        /// <summary>The first frame of a player who joined without <c>start</c>.</summary>
+        public void Start(Player player) => Welcome(player, true);
+
+        private void Welcome(Player joined, bool sendValues)
+        {
             foreach (UdonBehaviour behaviour in joined.World.Behaviours.Values)
                 As(joined, behaviour.Start);
 
@@ -135,10 +148,8 @@ namespace BetterUdon.Tests
                     RaiseOnAll(player, "_onPlayerJoined", ("onPlayerJoinedPlayer", player.Apis[other.Id]));
             }
 
-            if (!valuesFirst)
+            if (sendValues)
                 SendCurrentValues(joined);
-
-            return joined;
         }
 
         /// <summary>Someone who joins late gets the current values without the owner asking for it, but no old events.</summary>
@@ -325,7 +336,7 @@ namespace BetterUdon.Tests
                     throw new UdonException($"parameter {i} of '{eventName}' is {call.Parameters[i].Type.Name}, but {parameters[i].GetType().Name} was sent");
             }
 
-            (string, object)[] arguments = parameters.Select((p, i) => (call.Parameters[i].Name, Copy(p))).ToArray();
+            (string, object)[] arguments = parameters.Select((p, i) => (call.Parameters[i].Name, Copy(p ?? DefaultOf(call.Parameters[i].Type)))).ToArray();
             int owner = sender.Owners[name];
 
             foreach (Player receiver in _players)
@@ -334,10 +345,12 @@ namespace BetterUdon.Tests
                     target == NetworkEventTarget.Self && receiver != sender)
                     continue;
 
+                void Run() => NetworkCalling.WithNetworkCallingContext(receiver.Apis[sender.Id], () => RaiseBeforeStart(receiver, name, eventName, arguments));
+
                 if (receiver == sender)
-                    Raise(receiver, name, eventName, arguments);
+                    Run();
                 else
-                    _messages.Enqueue(() => Raise(receiver, name, eventName, arguments));
+                    _messages.Enqueue(Run);
             }
         }
 
@@ -350,6 +363,9 @@ namespace BetterUdon.Tests
             else
                 _messages.Enqueue(message);
         }
+
+        /// <summary>VRChat: a null arrives as the default value of the type.</summary>
+        private static object DefaultOf(Type type) => type.IsValueType ? Activator.CreateInstance(type) : null;
 
         private static object Copy(object value) => value is Array array ? array.Clone() : value;
 
@@ -392,10 +408,13 @@ namespace BetterUdon.Tests
                 Raise(player, behaviour, eventName, arguments);
         }
 
-        private bool Raise(Player player, string behaviour, string eventName, params (string, object)[] arguments)
+        private bool Raise(Player player, string behaviour, string eventName, params (string, object)[] arguments) =>
+            player.World.Behaviours[behaviour].HasStarted && RaiseBeforeStart(player, behaviour, eventName, arguments);
+
+        private bool RaiseBeforeStart(Player player, string behaviour, string eventName, params (string, object)[] arguments)
         {
             UdonVm vm = VmOf(player, behaviour);
-            if (!vm.HasEvent(eventName) || !player.World.Behaviours[behaviour].HasStarted)
+            if (!vm.HasEvent(eventName))
                 return false;
 
             As(player, () =>

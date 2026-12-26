@@ -298,7 +298,7 @@ namespace BetterUdon.Editor
         /// </summary>
         private void EmitStaticInitialization()
         {
-            Slot ready = _asm.AddSlot("__staticsReady", "SystemBoolean", _boolType);
+            Slot ready = _asm.AddSlot(ReadySymbol, "SystemBoolean", _boolType);
             ready.InitialValue = false;
             Slot entry = NewSlot(_intType, "staticsEntry");
 

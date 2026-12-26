@@ -194,7 +194,7 @@ namespace BetterUdon.Tests
             {
                 bool inactive = random.Next(3) == 0, valuesFirst = random.Next(3) == 0;
                 steps.Add("P" + ++joined + " joins" + (inactive ? " inactive" : "") + (valuesFirst ? " with values first" : ""));
-                network.Join("P" + joined, inactive, valuesFirst);
+                network.Join("P" + joined, true, inactive, valuesFirst);
             }
 
             void Settle()

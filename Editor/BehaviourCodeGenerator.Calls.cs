@@ -106,6 +106,9 @@ namespace BetterUdon.Editor
             if (IsCompilerIntrinsic(method))
                 return EmitIntrinsic(method, invocation, forcedReceiver);
 
+            if (!ValidateStaticNetworkEvent(method, invocation))
+                return null;
+
             if (IsCoroutineMethod(method))
                 return EmitCoroutineMethod(method, invocation, forcedReceiver);
 
@@ -804,6 +807,20 @@ namespace BetterUdon.Editor
         private Slot UpdateTiming() =>
             ConstantSlot(_objectType, VRC.Udon.Common.Enums.EventTiming.Update, EventTimingType);
 
+        /// <summary>The arguments of a call by parameter. Optional ones that the call leaves out are null.</summary>
+        private static ExpressionSyntax[] OrderArguments(IMethodSymbol method, InvocationExpressionSyntax invocation)
+        {
+            ExpressionSyntax[] result = new ExpressionSyntax[method.Parameters.Length];
+
+            for (int i = 0; i < invocation.ArgumentList.Arguments.Count; i++)
+            {
+                ArgumentSyntax argument = invocation.ArgumentList.Arguments[i];
+                result[argument.NameColon == null ? i : IndexOfParameter(method, argument.NameColon.Name.Identifier.ValueText)] = argument.Expression;
+            }
+
+            return result;
+        }
+
         private Slot EmitIntrinsic(IMethodSymbol method, InvocationExpressionSyntax invocation, Slot forcedReceiver)
         {
             // These APIs are also callable on *another* behaviour, which is how BetterUdon behaviours
@@ -818,10 +835,16 @@ namespace BetterUdon.Editor
                     receiver = target;
             }
 
+            // Evaluated in the order they are written, and passed in the order of the parameters.
             int lastSideEffect = LastSideEffect(invocation.ArgumentList);
-            List<Slot> arguments = invocation.ArgumentList.Arguments
-                .Select((a, i) => Hold(EmitExpression(a.Expression), i < lastSideEffect))
-                .ToList();
+            ExpressionSyntax[] ordered = OrderArguments(method, invocation);
+            Slot[] arguments = new Slot[ordered.Length];
+
+            for (int i = 0; i < invocation.ArgumentList.Arguments.Count; i++)
+            {
+                ExpressionSyntax argument = invocation.ArgumentList.Arguments[i].Expression;
+                arguments[System.Array.IndexOf(ordered, argument)] = Hold(EmitExpression(argument), i < lastSideEffect);
+            }
 
             string signature;
 
@@ -838,7 +861,7 @@ namespace BetterUdon.Editor
                     _asm.Push(receiver);
                     _asm.Push(ConvertTo(arguments[0], _stringType));
                     _asm.Push(ConvertTo(arguments[1], _floatType));
-                    _asm.Push(UpdateTiming());
+                    _asm.Push(arguments.ElementAtOrDefault(2) ?? UpdateTiming());
                     Extern($"{UdonReceiverType}.__SendCustomEventDelayedSeconds__SystemString_SystemSingle_{EventTimingType}__SystemVoid", "SendCustomEventDelayedSeconds");
                     return null;
 
@@ -846,7 +869,7 @@ namespace BetterUdon.Editor
                     _asm.Push(receiver);
                     _asm.Push(ConvertTo(arguments[0], _stringType));
                     _asm.Push(ConvertTo(arguments[1], _intType));
-                    _asm.Push(UpdateTiming());
+                    _asm.Push(arguments.ElementAtOrDefault(2) ?? UpdateTiming());
                     Extern($"{UdonReceiverType}.__SendCustomEventDelayedFrames__SystemString_SystemInt32_{EventTimingType}__SystemVoid", "SendCustomEventDelayedFrames");
                     return null;
 
@@ -878,9 +901,16 @@ namespace BetterUdon.Editor
                     // SendCustomNetworkEvent(NetworkEventTarget target, string eventName[, params object[]])
                     const string targetType = "VRCUdonCommonInterfacesNetworkEventTarget";
 
-                    int parameterCount = arguments.Count - 2;
+                    int parameterCount = arguments.Length - 2;
 
-                    if (!ValidateNetworkEvent(invocation))
+                    ExpressionSyntax sentBy = invocation.Expression switch
+                    {
+                        MemberAccessExpressionSyntax access => access.Expression,
+                        MemberBindingExpressionSyntax _ => invocation.FirstAncestorOrSelf<ConditionalAccessExpressionSyntax>()?.Expression,
+                        _ => null
+                    };
+
+                    if (!ValidateNetworkEvent(sentBy, ordered, invocation))
                         return null;
 
                     if (parameterCount > 8)

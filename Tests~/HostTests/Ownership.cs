@@ -69,5 +69,14 @@ namespace BetterUdon.Tests
             network.Run(ann, "Off");
             Expect(network, "Ann switches it off", "Bob: lamp 0");
         });
+
+        [HostTest]
+        public static void ValuesFromBeforeTheTransfer() => Play("OwnAtStart", network =>
+        {
+            network.Run(network.Join("Ann"), "Add");
+            Expect(network, "Ann adds", "");
+            network.Join("Bob", valuesFirst: true);
+            Expect(network, "Bob joins", "Bob: level 1");
+        });
     }
 }
