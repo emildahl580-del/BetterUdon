@@ -167,7 +167,7 @@ namespace BetterUdon.Editor
 
         private bool CanDeconstruct(ITypeSymbol type, IMethodSymbol method)
         {
-            return method != null && IsUserDefinedMethod(method) &&
+            return method != null && (IsUserDefinedMethod(method) || IsRecordMember(method)) &&
                    (method.IsStatic || method.ReducedFrom != null || UdonTypeSystem.HasLayout(type));
         }
 

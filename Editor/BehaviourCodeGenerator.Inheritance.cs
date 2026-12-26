@@ -223,6 +223,10 @@ namespace BetterUdon.Editor
 
             IMethodSymbol known = FindImplementation(type, method);
 
+            // A record can contain another one of its kind, so comparing or printing it can lead back here.
+            if (IsRecordMember(known) && (known.Name == "Equals" || known.Name == "ToString"))
+                return true;
+
             return known != null && IsPolymorphic(known) && (known.IsAbstract || GetProjectClasses().Any(candidate =>
                 !SymbolEqualityComparer.Default.Equals(candidate, type.OriginalDefinition) &&
                 DerivesFromDefinition(candidate, type) &&
@@ -278,7 +282,12 @@ namespace BetterUdon.Editor
             }
 
             if (!IsPolymorphic(method))
-                return false;
+            {
+                if (IsRecordMember(method))
+                    result = EmitRecordMember(SubstituteMember(method), instance, arguments, invocation);
+
+                return IsRecordMember(method);
+            }
 
             bool isBaseCall = invocation.Expression is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax _ };
 
@@ -299,8 +308,10 @@ namespace BetterUdon.Editor
 
             if (isObjectMember)
                 result = EmitInheritedFromObject(method, instance, arguments, invocation);
+            else if (IsRecordMember(method))
+                result = EmitRecordMember(SubstituteMember(method), instance, arguments, invocation);
 
-            return isObjectMember;
+            return isObjectMember || IsRecordMember(method);
         }
 
         /// <summary>True for a variable of type <c>object</c>, when the project has classes that it can hold.</summary>
@@ -358,6 +369,9 @@ namespace BetterUdon.Editor
 
             if (implementation.ContainingType.SpecialType == SpecialType.System_Object)
                 return EmitInheritedFromObject(implementation, receiver, arguments, node);
+
+            if (IsRecordMember(implementation))
+                return EmitRecordMember(implementation, receiver, arguments, node);
 
             if (implementation.AssociatedSymbol is IPropertySymbol property && GetBackingField(property) is IFieldSymbol backing)
             {

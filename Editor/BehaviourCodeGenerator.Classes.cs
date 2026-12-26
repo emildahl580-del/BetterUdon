@@ -21,12 +21,6 @@ namespace BetterUdon.Editor
         private Slot EmitClassCreation(INamedTypeSymbol type, IMethodSymbol constructor, List<Slot> arguments,
             InitializerExpressionSyntax initializer, SyntaxNode node)
         {
-            if (type.IsRecord)
-            {
-                AddError($"'{type.Name}' is a record, which is not supported. Use a class or a struct.", node);
-                return NewSlot(type, "bad");
-            }
-
             StructLayout layout = GetStructLayout(type);
             Slot result = NewObjectArraySlot(layout.Size, type);
             StoreStructField(result, 0, ConstantSlot(_stringType, ClassMarker(type)));
@@ -58,6 +52,12 @@ namespace BetterUdon.Editor
         {
             if (constructor == null)
                 return;
+
+            if (IsPrimaryConstructor(constructor, out RecordDeclarationSyntax record))
+            {
+                RunPrimaryConstructor(constructor, record, instance, arguments);
+                return;
+            }
 
             if (!constructor.IsImplicitlyDeclared)
             {

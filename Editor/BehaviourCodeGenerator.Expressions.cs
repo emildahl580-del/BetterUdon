@@ -195,6 +195,9 @@ namespace BetterUdon.Editor
                 case IsPatternExpressionSyntax isPattern:
                     return EmitIsPattern(isPattern);
 
+                case WithExpressionSyntax with:
+                    return EmitWith(with);
+
                 case ConditionalAccessExpressionSyntax conditionalAccess:
                     return EmitConditionalAccess(conditionalAccess);
 
@@ -521,6 +524,16 @@ namespace BetterUdon.Editor
 
                 AddError($"Unable to resolve the operator '{binary.OperatorToken.ValueText}'.", binary);
                 return NewSlot(GetType(binary) ?? _objectType, "bad");
+            }
+
+            if (IsRecordMember(operatorMethod))
+            {
+                bool withNull = Unwrap(binary.Left).IsKind(SyntaxKind.NullLiteralExpression) ||
+                                Unwrap(binary.Right).IsKind(SyntaxKind.NullLiteralExpression);
+                Slot equal = withNull
+                    ? EmitBinaryOperator(left, right, _objectType, "op_Equality", _boolType, binary)
+                    : EmitObjectEquality(left, right, Substitute(operatorMethod.ContainingType), binary);
+                return kind == SyntaxKind.EqualsExpression ? equal : EmitLogicalNot(equal);
             }
 
             if (IsUserDefinedMethod(operatorMethod))
