@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -20,13 +21,14 @@ namespace BetterUdon.Editor
         private Slot EmitClassCreation(INamedTypeSymbol type, IMethodSymbol constructor, List<Slot> arguments,
             InitializerExpressionSyntax initializer, SyntaxNode node)
         {
-            if (type.IsRecord || type.BaseType?.SpecialType != SpecialType.System_Object)
+            if (type.IsRecord)
             {
-                AddError(type.IsRecord
-                    ? $"'{type.Name}' is a record, which is not supported. Use a class or a struct."
-                    : $"'{type.Name}' inherits from '{type.BaseType?.Name}'. Inheritance between your own classes is not supported yet.", node);
+                AddError($"'{type.Name}' is a record, which is not supported. Use a class or a struct.", node);
                 return NewSlot(type, "bad");
             }
+
+            if (IsInsideGeneric(type))
+                _createdGenericClasses.Add(type);
 
             StructLayout layout = GetStructLayout(type);
             Slot result = NewObjectArraySlot(layout.Size, type);
@@ -43,14 +45,7 @@ namespace BetterUdon.Editor
                 StoreStructField(result, layout.GetIndex(field), defaultValue);
             }
 
-            List<IFieldSymbol> initialized = layout.Fields.Where(field => GetFieldInitializer(field) != null).ToList();
-            bool hold = initialized.Any(field => MayHaveSideEffects(GetFieldInitializer(field)));
-            arguments = arguments.Select(argument => Hold(argument, hold)).ToList();
-
-            EmitFieldInitializers(type, constructor, result, layout, initialized, node);
-
-            if (constructor != null && !constructor.IsImplicitlyDeclared)
-                InlineMethod(constructor, result, arguments, node);
+            RunConstructor(constructor, result, arguments, node);
 
             if (initializer != null)
                 ApplyInitializer(result, type, initializer);
@@ -58,15 +53,18 @@ namespace BetterUdon.Editor
             return result;
         }
 
-        private void EmitFieldInitializers(INamedTypeSymbol type, IMethodSymbol constructor, Slot instance,
-            StructLayout layout, List<IFieldSymbol> fields, SyntaxNode node)
+        /// <summary>
+        /// Runs what C# runs for a constructor of a class: the initializers of its variables, the constructor
+        /// of the base class and then the body. A written constructor does the first two itself.
+        /// </summary>
+        private void RunConstructor(IMethodSymbol constructor, Slot instance, List<Slot> arguments, SyntaxNode node)
         {
-            if (fields.Count == 0 || constructor == null)
+            if (constructor == null)
                 return;
 
-            if (!_typesBeingInitialized.Add(type))
+            if (!constructor.IsImplicitlyDeclared)
             {
-                AddError($"A variable of '{type.Name}' is initialized with another '{type.Name}', which would never end.", node);
+                InlineMethod(constructor, instance, arguments, node);
                 return;
             }
 
@@ -79,12 +77,59 @@ namespace BetterUdon.Editor
 
             try
             {
+                EmitFieldInitializers(constructor.ContainingType, node);
+                RunBaseConstructor(constructor.ContainingType, node);
+            }
+            finally
+            {
+                _thisSlot = previousThis;
+                _thisIsStruct = previousThisIsStruct;
+                PopTypeParameterMap();
+            }
+        }
+
+        /// <summary>Runs the base constructor that C# calls when none is named.</summary>
+        private void RunBaseConstructor(INamedTypeSymbol type, SyntaxNode node)
+        {
+            INamedTypeSymbol baseType = ((INamedTypeSymbol)Substitute(type)).BaseType;
+
+            if (baseType == null || baseType.SpecialType == SpecialType.System_Object)
+                return;
+
+            IMethodSymbol constructor = baseType.InstanceConstructors
+                .Where(candidate => candidate.Parameters.All(p => p.HasExplicitDefaultValue || p.IsParams))
+                .OrderBy(candidate => candidate.Parameters.Length)
+                .FirstOrDefault();
+
+            RunConstructor(constructor, _thisSlot, EmitConstructorArguments(constructor, null, node), node);
+        }
+
+        /// <summary>Runs the initializers that <paramref name="type"/> itself declares, on <c>this</c>.</summary>
+        private void EmitFieldInitializers(INamedTypeSymbol type, SyntaxNode node)
+        {
+            type = (INamedTypeSymbol)Substitute(type);
+
+            List<IFieldSymbol> fields = type.GetMembers().OfType<IFieldSymbol>()
+                .Where(field => !field.IsStatic && !field.IsConst && GetFieldInitializer(field) != null)
+                .ToList();
+
+            if (fields.Count == 0)
+                return;
+
+            if (!_typesBeingInitialized.Add(type))
+            {
+                AddError($"A variable of '{type.Name}' is initialized with another '{type.Name}', which would never end.", node);
+                return;
+            }
+
+            try
+            {
                 using (PushScope())
                 {
                     foreach (IFieldSymbol field in fields)
                     {
                         ExpressionSyntax value = GetFieldInitializer(field);
-                        LValue target = new StructFieldLValue(this, instance, layout.GetIndex(field), Substitute(field.Type));
+                        LValue target = ObjectFieldLValue(_thisSlot, field);
 
                         if (!TryEmitDelegateAssignment(target, value, value))
                             SetIfPresent(target, EmitInitializerValue(value, target.Type));
@@ -93,17 +138,16 @@ namespace BetterUdon.Editor
             }
             finally
             {
-                _thisSlot = previousThis;
-                _thisIsStruct = previousThisIsStruct;
-                PopTypeParameterMap();
                 _typesBeingInitialized.Remove(type);
             }
         }
 
+        private const string ClassMarkerPrefix = "class ";
+
         /// <summary>
         /// Stored in every object. The prefix keeps it apart from text in other arrays, such as a tuple.
         /// </summary>
-        private static string ClassMarker(ITypeSymbol type) => "class " + type.ToDisplayString();
+        private static string ClassMarker(ITypeSymbol type) => ClassMarkerPrefix + GetRuntimeName(type);
 
         /// <summary>The variable behind an event of <paramref name="container"/>, or of <c>this</c>.</summary>
         private bool TryGetObjectEvent(IEventSymbol eventSymbol, Slot container, bool hold, out LValue lvalue)
@@ -118,26 +162,54 @@ namespace BetterUdon.Editor
             return lvalue != null;
         }
 
-        /// <summary>Reads or writes a property of a struct or an object that is already in a slot.</summary>
-        private LValue ObjectPropertyLValue(Slot receiver, IPropertySymbol property, SyntaxNode node)
+        /// <summary>
+        /// Reads or writes a property or indexer of a struct or an object that is already in a slot.
+        /// </summary>
+        private LValue ObjectPropertyLValue(Slot receiver, IPropertySymbol property, SyntaxNode node, IReadOnlyList<Slot> index = null)
         {
-            if (GetBackingField(property) is IFieldSymbol backing)
-                return new StructFieldLValue(this, receiver, GetStructLayout(receiver.Type).GetIndex(backing), Substitute(property.Type));
+            if (GetBackingField(property) is IFieldSymbol backing && !IsVirtualObjectProperty(property))
+                return ObjectFieldLValue(receiver, backing);
+
+            List<Slot> arguments = index?.ToList() ?? new List<Slot>();
 
             return new CallbackLValue(property.Type,
-                clone => InlineMethod(property.GetMethod, receiver, new List<Slot>(), node),
-                value => InlineMethod(property.SetMethod, receiver, new List<Slot> { value }, node));
+                clone =>
+                {
+                    Slot value = EmitAccessorCall(property, p => p.GetMethod, "getter", receiver, arguments, node);
+                    return clone ? MaybeCloneStruct(value) : value;
+                },
+                value => EmitAccessorCall(property, p => p.SetMethod, "setter", receiver, arguments.Append(value).ToList(), node));
+        }
+
+        private Slot EmitAccessorCall(IPropertySymbol property, Func<IPropertySymbol, IMethodSymbol> getAccessor, string kind,
+            Slot receiver, List<Slot> arguments, SyntaxNode node)
+        {
+            IMethodSymbol accessor = null;
+
+            // An override can declare only one of the two accessors.
+            for (IPropertySymbol current = property; current != null && accessor == null; current = current.OverriddenProperty)
+                accessor = getAccessor(current);
+
+            if (accessor == null)
+            {
+                AddError($"'{property.Name}' has no {kind}.", node);
+                return NewSlot(property.Type, "bad");
+            }
+
+            return UdonTypeSystem.IsUserStruct(receiver?.Type)
+                ? InlineMethod(accessor, receiver, arguments, node)
+                : EmitObjectCall(accessor, receiver, arguments, node);
         }
 
         /// <summary>
-        /// The member that implements an interface member when the receiver is known to be a struct or an
-        /// object, which is the case for a constrained type parameter.
+        /// The member that implements an interface member when the receiver is known to be a struct,
+        /// which is the case for a constrained type parameter.
         /// </summary>
         private bool TryFindImplementation<T>(T member, Slot receiver, out T implementation) where T : class, ISymbol
         {
             implementation = null;
 
-            if (receiver?.Type == null || !UdonTypeSystem.HasLayout(receiver.Type))
+            if (receiver?.Type == null || !UdonTypeSystem.IsUserStruct(receiver.Type))
                 return false;
 
             if (member.ContainingType.TypeKind != TypeKind.Interface)
@@ -150,40 +222,9 @@ namespace BetterUdon.Editor
 
         #region Members of object
 
-        private static IMethodSymbol FindOverride(ITypeSymbol type, string name)
+        private IMethodSymbol GetObjectMethod(string name)
         {
-            return type.GetMembers(name).OfType<IMethodSymbol>().FirstOrDefault(method => method.IsOverride);
-        }
-
-        /// <summary>Members that a class inherits from <c>object</c>, which would see the array behind it.</summary>
-        private bool TryEmitObjectMember(IMethodSymbol method, InvocationExpressionSyntax invocation, Slot forcedReceiver, out Slot result)
-        {
-            result = null;
-            ExpressionSyntax receiver = (invocation.Expression as MemberAccessExpressionSyntax)?.Expression;
-            bool isThis = forcedReceiver == null && (receiver == null || IsBehaviourReceiver(receiver));
-            ITypeSymbol type = isThis ? _thisSlot.Type : forcedReceiver?.Type ?? GetType(receiver);
-
-            if (!UdonTypeSystem.IsUserClass(type))
-                return false;
-
-            switch (method.Name)
-            {
-                case "ToString" when isThis:
-                    result = ConstantSlot(_stringType, GetRuntimeName(type));
-                    return true;
-
-                case "ToString":
-                    result = EmitObjectToString(forcedReceiver ?? EmitExpression(receiver), invocation);
-                    return true;
-
-                case "GetType":
-                    AddError($"'GetType' is not supported on '{type.Name}'. Use 'is' to test for a class.", invocation);
-                    result = NewSlot(method.ReturnType, "bad");
-                    return true;
-
-                default:
-                    return false;
-            }
+            return _objectType.GetMembers(name).OfType<IMethodSymbol>().First(method => !method.IsStatic);
         }
 
         /// <summary>What C# makes of an object in text: its own ToString, its class name, or nothing for null.</summary>
@@ -191,15 +232,14 @@ namespace BetterUdon.Editor
         {
             Slot result = NewSlot(_stringType, "text");
             string endLabel = NewLabel("textEnd");
-            ITypeSymbol type = value.Type;
 
             Copy(ConstantSlot(_stringType, null), result);
             _asm.JumpIfFalse(EmitIsNotNull(value, node), endLabel);
 
-            IMethodSymbol toString = FindOverride(type, "ToString");
-            Copy(toString != null
-                ? InlineMethod(toString, value, new List<Slot>(), node)
-                : ConstantSlot(_stringType, GetRuntimeName(type)), result);
+            Func<Slot> onObject = () => EmitObjectCall(GetObjectMethod("ToString"), value, new List<Slot>(), node);
+            Copy(IsAlwaysObject(value.Type)
+                ? onObject()
+                : EmitForReceiver(value.Type, value, _stringType, onObject, () => EmitToString(value, value.Type, _stringType), node), result);
 
             _asm.MarkLabel(endLabel);
             return result;
@@ -226,17 +266,20 @@ namespace BetterUdon.Editor
         /// <summary>
         /// How collections compare objects: with the class's own Equals when it has one, otherwise by reference.
         /// </summary>
-        private Slot EmitObjectEquality(Slot left, Slot right, INamedTypeSymbol type, SyntaxNode node)
+        private Slot EmitObjectEquality(Slot left, Slot right, ITypeSymbol type, SyntaxNode node)
         {
             Slot same = EmitBinaryOperator(left, right, _objectType, "op_Equality", _boolType, node);
 
+            IMethodSymbol objectEquals = GetObjectMethod("Equals");
             IMethodSymbol equals = type.AllInterfaces
                 .Where(i => i.ConstructedFrom.ToDisplayString() == "System.IEquatable<T>" &&
                             SymbolEqualityComparer.Default.Equals(i.TypeArguments[0], type))
-                .Select(i => type.FindImplementationForInterfaceMember(i.GetMembers("Equals")[0]) as IMethodSymbol)
-                .FirstOrDefault() ?? FindOverride(type, "Equals");
+                .Select(i => i.GetMembers("Equals")[0] as IMethodSymbol)
+                .FirstOrDefault() ?? objectEquals;
 
-            if (equals == null)
+            // Without an Equals of its own a class is compared by reference.
+            if (equals == objectEquals && !GetProjectClasses().Any(candidate => DerivesFromDefinition(candidate, type) &&
+                    FindImplementation(candidate, objectEquals).ContainingType.SpecialType != SpecialType.System_Object))
                 return same;
 
             Slot result = NewSlot(_boolType, "objectsEqual");
@@ -250,44 +293,13 @@ namespace BetterUdon.Editor
             _asm.MarkLabel(differentLabel);
             _asm.JumpIfFalse(EmitIsNotNull(left, node), endLabel);
             _asm.JumpIfFalse(EmitIsNotNull(right, node), endLabel);
-            Copy(InlineMethod(equals, left, new List<Slot> { right }, node), result);
+            Copy(EmitObjectCall(equals, left, new List<Slot> { right }, node), result);
 
             _asm.MarkLabel(endLabel);
             return result;
         }
 
         #endregion
-
-        /// <summary>Tests whether a value is an object of <paramref name="targetType"/>.</summary>
-        private Slot EmitClassTest(Slot value, ITypeSymbol sourceType, ITypeSymbol targetType, SyntaxNode node)
-        {
-            if (SymbolEqualityComparer.Default.Equals(sourceType, targetType))
-                return EmitIsNotNull(value, node);
-
-            if (sourceType?.SpecialType != SpecialType.System_Object)
-                return ConstantSlot(_boolType, false);
-
-            Slot result = NewSlot(_boolType, "isClass");
-            string endLabel = NewLabel("isClassEnd");
-            Copy(ConstantSlot(_boolType, false), result);
-            _asm.JumpIfFalse(EmitIsNotNull(value, node), endLabel);
-
-            Slot runtimeType = NewSlot(_systemTypeSymbol, "runtimeType");
-            _asm.Push(value);
-            _asm.Push(runtimeType);
-            Extern("SystemObject.__GetType__SystemType", "type test");
-            _asm.JumpIfFalse(EmitBoxedEquals(runtimeType, ConstantSlot(_systemTypeSymbol, typeof(object[]), "SystemType")), endLabel);
-
-            Slot hasElements = EmitBinaryOperator(ArrayLength(value), IntConstant(0), _intType, "op_GreaterThan", _boolType, node);
-            _asm.JumpIfFalse(hasElements, endLabel);
-
-            Slot marker = NewSlot(_objectType, "marker");
-            PushObjectArrayIndex(value, 0, marker);
-            Copy(EmitBoxedEquals(marker, ConstantSlot(_stringType, ClassMarker(targetType))), result);
-
-            _asm.MarkLabel(endLabel);
-            return result;
-        }
 
         private Slot EmitBoxedEquals(Slot left, Slot right)
         {
@@ -299,13 +311,13 @@ namespace BetterUdon.Editor
             return result;
         }
 
-        /// <summary>True for a class of the project, and for arrays and collections of one.</summary>
+        /// <summary>True for a class or interface of the project, and for arrays and collections of one.</summary>
         private static bool HoldsObjects(ITypeSymbol type)
         {
             if (type is IArrayTypeSymbol array)
                 return HoldsObjects(array.ElementType);
 
-            return UdonTypeSystem.IsUserClass(type) ||
+            return UdonTypeSystem.IsUserClass(type) || UdonTypeSystem.IsUserInterface(type) ||
                    type is INamedTypeSymbol { TypeKind: TypeKind.Class } named && named.TypeArguments.Any(HoldsObjects);
         }
     }

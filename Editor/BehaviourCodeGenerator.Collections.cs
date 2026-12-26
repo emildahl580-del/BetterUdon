@@ -289,8 +289,8 @@ namespace BetterUdon.Editor
             if (UdonTypeSystem.IsUserStruct(type))
                 return EmitStructEquality(left, right, type, false, node);
 
-            if (UdonTypeSystem.IsUserClass(type))
-                return EmitObjectEquality(left, right, (INamedTypeSymbol)type, node);
+            if (IsAlwaysObject(type))
+                return EmitObjectEquality(left, right, type, node);
 
             // Text and boxed values are compared by content, so two references can be equal.
             if (type?.SpecialType == SpecialType.System_String)

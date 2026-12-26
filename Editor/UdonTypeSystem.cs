@@ -126,6 +126,12 @@ namespace BetterUdon.Editor
             return IsUserStruct(type) || IsUserClass(type);
         }
 
+        public static bool IsUserInterface(ITypeSymbol type)
+        {
+            return type?.TypeKind == TypeKind.Interface && type.DeclaringSyntaxReferences.Length > 0 &&
+                   !IsExternAssembly(type.ContainingAssembly);
+        }
+
         /// <summary>
         /// <c>T?</c> for a value type. Stored in an object slot that holds null or the boxed value.
         /// </summary>
@@ -251,6 +257,7 @@ namespace BetterUdon.Editor
             {
                 if (arrayType.ElementType is IArrayTypeSymbol ||
                     HasLayout(arrayType.ElementType) ||
+                    IsUserInterface(arrayType.ElementType) ||
                     arrayType.ElementType.TypeKind == TypeKind.Delegate)
                     return "SystemObjectArray";
 
@@ -262,7 +269,7 @@ namespace BetterUdon.Editor
                 return GetUdonTypeName(arrayType.ElementType) + "Array";
             }
 
-            if (type.TypeKind == TypeKind.Delegate || IsUserClass(type))
+            if (type.TypeKind == TypeKind.Delegate || IsUserClass(type) || IsUserInterface(type))
                 return "SystemObject";
 
             if (type.TypeKind == TypeKind.Enum && type is INamedTypeSymbol enumType)
@@ -505,43 +512,65 @@ namespace BetterUdon.Editor
     {
         public readonly INamedTypeSymbol Symbol;
         public readonly List<IFieldSymbol> Fields = new List<IFieldSymbol>();
-        private readonly List<IEventSymbol> _events = new List<IEventSymbol>();
-        private readonly int _firstField;
         private readonly Dictionary<IFieldSymbol, int> _indices = new Dictionary<IFieldSymbol, int>(SymbolEqualityComparer.Default);
+        private readonly Dictionary<IEventSymbol, int> _events = new Dictionary<IEventSymbol, int>(SymbolEqualityComparer.Default);
 
         public StructLayout(INamedTypeSymbol symbol)
         {
             Symbol = symbol;
-            _firstField = UdonTypeSystem.IsUserClass(symbol) ? 1 : 0;
 
+            if (!UdonTypeSystem.IsUserClass(symbol))
+            {
+                AddFields(symbol);
+                return;
+            }
+
+            // The first element is the name of the class.
+            Size = 1;
+            Stack<INamedTypeSymbol> types = new Stack<INamedTypeSymbol>();
+
+            for (INamedTypeSymbol type = symbol; type.SpecialType != SpecialType.System_Object; type = type.BaseType)
+                types.Push(type);
+
+            // Base classes come first, so an object can be read with the layout of any of them.
+            foreach (INamedTypeSymbol type in types)
+            {
+                AddFields(type);
+
+                // Roslyn does not list the variable behind an event. One with its own accessors has none.
+                foreach (IEventSymbol member in type.GetMembers().OfType<IEventSymbol>())
+                {
+                    if (!member.IsStatic && member.AddMethod?.IsImplicitlyDeclared != false)
+                        _events[member] = Size++;
+                }
+            }
+        }
+
+        public int Size { get; private set; }
+
+        private void AddFields(INamedTypeSymbol type)
+        {
             // The member list of a tuple holds each element twice, by position and by name.
-            IEnumerable<IFieldSymbol> fields = symbol.IsTupleType
-                ? symbol.TupleElements
-                : symbol.GetMembers().OfType<IFieldSymbol>();
+            IEnumerable<IFieldSymbol> fields = type.IsTupleType
+                ? type.TupleElements
+                : type.GetMembers().OfType<IFieldSymbol>();
 
             foreach (IFieldSymbol field in fields)
             {
                 if (field.IsStatic || field.IsConst)
                     continue;
 
-                _indices[field] = _firstField + Fields.Count;
+                _indices[field] = Size++;
                 Fields.Add(field);
-            }
-
-            // Roslyn does not list the variable behind an event. One with its own accessors has none.
-            if (_firstField > 0)
-            {
-                _events.AddRange(symbol.GetMembers().OfType<IEventSymbol>()
-                    .Where(e => !e.IsStatic && e.AddMethod?.IsImplicitlyDeclared != false));
             }
         }
 
-        public int Size => _firstField + Fields.Count + _events.Count;
-
         public int GetIndex(IEventSymbol eventSymbol)
         {
-            int index = _events.FindIndex(e => e.Name == eventSymbol.Name);
-            return index < 0 ? -1 : _firstField + Fields.Count + index;
+            if (_events.TryGetValue(eventSymbol, out int index))
+                return index;
+
+            return _events.Where(pair => pair.Key.Name == eventSymbol.Name).Select(pair => pair.Value).DefaultIfEmpty(-1).Max();
         }
 
         public int GetIndex(IFieldSymbol field)
@@ -565,13 +594,9 @@ namespace BetterUdon.Editor
 
             // A constructed generic struct exposes fields that are distinct symbols from the ones the
             // generic method body was bound against. Layout order is still the same.
-            foreach (IFieldSymbol candidate in Fields)
-            {
-                if (candidate.Name == field.Name)
-                    return _indices[candidate];
-            }
-
-            return -1;
+            // The last one is the class's own when a base class has a variable with the same name.
+            IFieldSymbol named = Fields.LastOrDefault(candidate => candidate.Name == field.Name);
+            return named != null ? _indices[named] : -1;
         }
 
         private static string PositionalName(IFieldSymbol element) =>

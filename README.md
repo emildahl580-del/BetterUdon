@@ -14,8 +14,9 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
 
 - **Structs with real value semantics**: constructors, fields, mutating methods, nesting, arrays and
   member-wise equality.
-- **Objects of your own classes**: `new Enemy()` with constructors, methods, properties and events, shared by
-  reference and stored in variables, collections and other behaviours.
+- **Objects of your own classes**: `new Enemy()` with constructors, methods, properties, indexers and events,
+  shared by reference and stored in variables, collections and other behaviours. They can inherit from each other
+  and implement interfaces.
 - **Collections**: `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `KeyValuePair`,
   `Keys`/`Values`, `foreach`, capacity and `TrimExcess`.
 - **Generics**: generic methods and generic structs, monomorphised per instantiation, including
@@ -35,7 +36,7 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
   method arguments as well as assignments.
 - **Iterators**: `yield return` and `yield break`, lowered to a resumable state machine.
 - **Interfaces and inheritance**: virtual, override, abstract and interface calls for methods,
-  properties and indexers, resolved against the project's closed world of behaviour types.
+  properties and indexers, resolved against the behaviours and classes in the project.
 - **Pattern matching**: type, declaration, property, tuple, relational, `and`/`or`/`not` and `var`
   patterns, in `is`, `switch` statements and switch expressions.
 - **Tuples and nullables**: named tuples, deconstruction and swaps, `int?` with lifted operators, `??`
@@ -202,7 +203,7 @@ This is the practical difference, not a marketing table:
 | UdonSharp restriction | BetterUdon |
 | --- | --- |
 | No user-defined structs | Structs with constructors, mutating methods, nesting and value semantics |
-| No objects of your own classes | `new Enemy()` with constructors, methods, properties and events, shared by reference |
+| No objects of your own classes | `new Enemy()` with constructors, methods, properties, events, inheritance and interfaces, shared by reference |
 | No collections | `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `Queue<T>`, `Stack<T>` |
 | No generics | Generic methods and generic structs, monomorphised |
 | No recursion | Direct and mutual recursion through `[RecursiveMethod]` |
@@ -332,6 +333,9 @@ interface call switches on the receiver's hidden type marker and inlines the mat
 This keeps the call synchronous and preserves arguments, return values and private fields. Properties
 and indexers use the same mechanism. `is` and `as` use the same marker table.
 
+Your own classes work the same way: an object starts with the name of its class, and a virtual or interface call
+picks the implementation by that name. An interface can be implemented by behaviours and classes at once.
+
 `base.Method()` is statically bound and is not dispatched.
 
 ### Cross-behaviour calls
@@ -403,8 +407,13 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 - Static helper classes work: methods, extension methods, properties, fields and events. **Each behaviour has its
   own copy of a static variable**, because Udon programs cannot share memory. To share a value, keep it on one
   behaviour and reference that. Static constructors and static variables of generic types are not supported.
-- Your own plain classes cannot inherit from each other or be used through an interface yet. Records, indexers and
-  finalizers are not supported. A method that calls itself, on this or another object, needs `[RecursiveMethod]`.
+- On your own classes, records, finalizers, interface methods with a body, and virtual or interface methods that are
+  generic or have `ref`/`out` parameters are not supported. A struct cannot be stored as an interface that a class
+  implements too. A method that calls itself, on this or another object, needs `[RecursiveMethod]`, unless the call is
+  virtual or goes through an interface.
+- An object of a generic class, such as `Box<int>`, only answers virtual and interface calls in a behaviour that
+  creates a `Box<int>` itself. In others such a call does nothing and returns the default value.
+- An object in a variable of type `object` turns into the text `System.Object[]`. Use its own type or an interface.
 - Objects are created by the program: the inspector cannot show them and they cannot be synced. They can be
   passed to other behaviours, but a delegate or event of an object only works in the behaviour that assigned it.
 - The callable BCL/Unity surface is the set of externs exposed by the installed SDK, plus the

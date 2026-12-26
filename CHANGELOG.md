@@ -6,7 +6,10 @@
 
 - Objects of your own classes: `new Enemy("Bob")` with constructors, initializers, methods, properties, events,
   operators, generics, `ToString`, `Equals` and `[RecursiveMethod]`. They are shared by reference and can be stored in
-  variables, arrays, collections and other behaviours. Inheritance and interfaces between them are not supported yet.
+  variables, arrays, collections and other behaviours.
+- Your own classes can inherit from each other and implement interfaces: `virtual`, `abstract`, `override`, `base`,
+  `is`, `as`, casts and patterns. An interface can be implemented by classes and behaviours at the same time.
+- Indexers on your own classes and structs.
 - Variables of a behaviour can be initialized with any expression, such as `new List<int>()`, unless they are synced
   or shown in the inspector.
 - `a?.b.c`, `a?.b?.c` and `list?.Count`, and method names as return values: `return OnHit;`.
@@ -34,6 +37,8 @@
   references, so `counts["a" + number]` was not found and could be added twice. The same goes for `List<object>`.
 - `points[i].y = 5` and `points[i].Normalize()` change the array element. They changed a copy. The same goes for a
   `Vector3` inside a struct.
+- An auto property of a behaviour can be read and written through an interface. Writes were lost.
+- An unsupported delegate target is reported as such. It could crash the compiler.
 - A struct method that calls another method of the struct keeps its changes.
 - `a?.b.Method()` calls the method on `b` instead of `a`.
 - `other.Method` as a delegate targets `other` when it has the same type as this behaviour.

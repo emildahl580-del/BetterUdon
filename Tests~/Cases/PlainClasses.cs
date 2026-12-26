@@ -477,7 +477,6 @@ public class PlainGiven : BetterUdonBehaviour
 public class PlainParent { public int value = 1; }
 public class PlainChild : PlainParent { }
 
-[ExpectCompileError("Inheritance between your own classes is not supported yet")]
 public class PlainInheritance : BetterUdonBehaviour
 {
     public void TestValue() { Debug.Log(new PlainChild().value); }
@@ -490,7 +489,6 @@ public class PlainNamed : IPlainNamed
     public int Size(int by) => by * 2;
 }
 
-[ExpectCompileError("Interfaces of your own classes are not supported yet")]
 public class PlainInterface : BetterUdonBehaviour
 {
     public void TestValue() { IPlainNamed named = new PlainNamed(); Debug.Log(named.Name); }

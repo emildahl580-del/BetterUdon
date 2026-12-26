@@ -243,6 +243,9 @@ namespace BetterUdon.Editor
                 if (!property.IsStatic && TryGetBehaviourPropertySlot(property, out Slot propertyValueSlot))
                     return MaybeCloneStruct(propertyValueSlot);
 
+                if (IsVirtualObjectProperty(property))
+                    return ObjectPropertyLValue(_thisSlot, property, identifier).Get(true);
+
                 if (TryGetStructThisProperty(property, out StructFieldLValue structProperty))
                     return structProperty.Get(true);
 
@@ -1051,12 +1054,8 @@ namespace BetterUdon.Editor
                     ? EmitIsNotNull(value, node)
                     : ConstantSlot(_boolType, false);
 
-            if (UdonTypeSystem.IsUserClass(targetType))
-                return EmitClassTest(value, sourceType, targetType, node);
-
-            // Every type that an object of a class can be tested for is known here.
-            if (UdonTypeSystem.IsUserClass(sourceType) && targetType.TypeKind == TypeKind.Interface)
-                return ConstantSlot(_boolType, IsAssignableTo(sourceType, targetType));
+            if (TryEmitObjectTypeTest(value, sourceType, targetType, node, out Slot objectResult))
+                return objectResult;
 
             if (UdonTypeSystem.IsUserStruct(targetType))
                 return ConstantSlot(_boolType, SymbolEqualityComparer.Default.Equals(sourceType, targetType));
@@ -1068,6 +1067,11 @@ namespace BetterUdon.Editor
             if (targetType.TypeKind != TypeKind.Interface && !DerivesFromBetterUdon(targetType))
                 return ConstantSlot(_boolType, IsAssignableTo(sourceType, targetType));
 
+            return EmitBehaviourTypeTest(value, targetType, node);
+        }
+
+        private Slot EmitBehaviourTypeTest(Slot value, ITypeSymbol targetType, SyntaxNode node)
+        {
             Slot result = NewSlot(_boolType, "typePattern");
             Copy(ConstantSlot(_boolType, false), result);
             string endLabel = NewLabel("typePatternEnd");
@@ -1133,7 +1137,10 @@ namespace BetterUdon.Editor
             if (IsCollectionProperty(property))
                 return EmitCollectionProperty(receiver, property, node);
 
-            if (UdonTypeSystem.HasLayout(receiverType))
+            if (UdonTypeSystem.IsUserClass(receiverType))
+                return ObjectPropertyLValue(receiver, property, node).Get(true);
+
+            if (UdonTypeSystem.IsUserStruct(receiverType))
             {
                 if (GetBackingField(property) != null || AccessorHasBody(property.GetMethod))
                     return MaybeCloneStruct(ObjectPropertyLValue(receiver, property, node).Get(true));
@@ -1174,7 +1181,8 @@ namespace BetterUdon.Editor
 
             if (type.TypeKind == TypeKind.Interface)
             {
-                foreach (IPropertySymbol property in type.GetMembers(name).OfType<IPropertySymbol>())
+                foreach (IPropertySymbol property in type.AllInterfaces.Prepend((INamedTypeSymbol)type)
+                             .SelectMany(i => i.GetMembers(name)).OfType<IPropertySymbol>())
                 {
                     if (!property.IsStatic && !property.IsIndexer)
                         return property;
@@ -1360,6 +1368,12 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
+                    if (symbol is IPropertySymbol virtualProperty && IsVirtualObjectProperty(virtualProperty))
+                    {
+                        lvalue = ObjectPropertyLValue(Hold(_thisSlot, hold), virtualProperty, identifier);
+                        return true;
+                    }
+
                     if (symbol is IPropertySymbol structAutoProperty &&
                         TryGetStructThisProperty(structAutoProperty, out StructFieldLValue structProperty))
                     {
@@ -1426,9 +1440,10 @@ namespace BetterUdon.Editor
 
                     IPropertySymbol indexerProperty = GetSymbolInfo(elementAccess).Symbol as IPropertySymbol;
                     if (indexerProperty != null && indexerProperty.IsIndexer &&
-                        NeedsClosedWorldPropertyDispatch(indexerProperty, elementAccess.Expression))
+                        (UdonTypeSystem.HasLayout(Substitute(indexerProperty.ContainingType)) ||
+                         NeedsClosedWorldPropertyDispatch(indexerProperty, elementAccess.Expression)))
                     {
-                        Slot indexerReceiver = Hold(EmitExpression(elementAccess.Expression), holdContainer);
+                        Slot indexerReceiver = Hold(EmitStructContainer(elementAccess.Expression, indexerProperty.ContainingType), holdContainer);
                         List<Slot> indexerArguments = elementAccess.ArgumentList.Arguments
                             .Select((argument, i) => Hold(EmitExpression(argument.Expression), hold || i < lastSideEffect))
                             .ToList();
@@ -1750,14 +1765,10 @@ namespace BetterUdon.Editor
             if (!_thisIsStruct || _thisSlot?.Type == null)
                 return false;
 
-            if (!SymbolEqualityComparer.Default.Equals(Substitute(field.ContainingType), _thisSlot.Type))
+            if (!IsAssignableTo(_thisSlot.Type, Substitute(field.ContainingType)))
                 return false;
 
-            StructLayout layout = GetStructLayout(_thisSlot.Type);
-            if (layout == null)
-                return false;
-
-            index = layout.GetIndex(field);
+            index = GetFieldIndex(_thisSlot.Type, field);
             return index >= 0;
         }
 

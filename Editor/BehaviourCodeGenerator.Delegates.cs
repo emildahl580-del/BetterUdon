@@ -102,7 +102,10 @@ namespace BetterUdon.Editor
                 return false;
 
             if (!TryGetDelegateMethod(expression, invoke, node, out IMethodSymbol method, out Slot target))
+            {
+                result = NewSlot(targetType, "bad");
                 return true;
+            }
 
             result = CreateDelegateArray(CreateDelegateEntry(target, GetDelegateMethodId(method),
                 CreateLambdaClosure(method, node)));
@@ -183,11 +186,17 @@ namespace BetterUdon.Editor
             if (HasNoInstance(method))
                 return true;
 
-            bool isObject = UdonTypeSystem.IsUserClass(method.ContainingType);
+            bool isObject = IsAlwaysObject(method.ContainingType);
 
             if (!isObject && !DerivesFromBetterUdon(method.ContainingType))
             {
                 AddError($"Delegate target '{method.Name}' must belong to a BetterUdon behaviour or a class.", node);
+                return false;
+            }
+
+            if (isObject && IsPolymorphic(method) && value is MemberAccessExpressionSyntax { Expression: BaseExpressionSyntax _ })
+            {
+                AddError($"'{value}' cannot be stored in a delegate, because calling it would run the override. Use a lambda.", node);
                 return false;
             }
 
@@ -715,9 +724,12 @@ namespace BetterUdon.Editor
             using (PushCapturedScope(method, dispatcher.Closure))
             {
                 Slot target = HasNoInstance(method) ? null : dispatcher.Target;
-                bool isInlined = target == null || UdonTypeSystem.IsUserClass(method.ContainingType);
+                bool isObject = target != null && IsAlwaysObject(method.ContainingType);
+                bool isInlined = target == null || isObject;
 
-                if (isInlined && IsRecursiveMethod(method))
+                if (isObject && IsPolymorphic(method))
+                    value = EmitObjectCall(method, target, arguments, node);
+                else if (isInlined && IsRecursiveMethod(method))
                     value = EmitRecursiveCall(method, target, arguments, node);
                 else if (isInlined)
                     value = InlineMethod(method, target, arguments, node);

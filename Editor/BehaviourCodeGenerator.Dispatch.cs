@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -32,15 +33,20 @@ namespace BetterUdon.Editor
         private readonly Dictionary<IPropertySymbol, List<PropertyDispatchTarget>> _propertyDispatchTargets =
             new Dictionary<IPropertySymbol, List<PropertyDispatchTarget>>(SymbolEqualityComparer.Default);
 
-        private bool NeedsClosedWorldDispatch(IMethodSymbol method, InvocationExpressionSyntax invocation)
+        private bool NeedsClosedWorldDispatch(IMethodSymbol method, Slot instance, InvocationExpressionSyntax invocation)
         {
-            if (method == null || method.IsStatic || method.IsGenericMethod)
+            if (method == null || method.IsStatic)
                 return false;
 
             if (!(method.ContainingType is INamedTypeSymbol containing))
                 return false;
 
             if (containing.TypeKind == TypeKind.Struct || UdonTypeSystem.IsUserClass(containing))
+                return false;
+
+            bool onObject = IsObjectInterface(Substitute(containing)) && instance?.Type.TypeKind == TypeKind.Interface;
+
+            if (method.IsGenericMethod && !onObject)
                 return false;
 
             // base.Method() is a statically bound call, not virtual dispatch.
@@ -56,7 +62,7 @@ namespace BetterUdon.Editor
 
             // Only project-declared members can be dispatched; BCL virtuals still take the normal
             // unsupported-extern path.
-            return method.DeclaringSyntaxReferences.Length > 0 &&
+            return onObject || method.DeclaringSyntaxReferences.Length > 0 &&
                    !UdonTypeSystem.IsExternAssembly(method.ContainingAssembly);
         }
 
@@ -65,6 +71,13 @@ namespace BetterUdon.Editor
             if (TryFindImplementation(method, instance, out IMethodSymbol implementation))
                 return InlineMethod(implementation, instance, arguments, node);
 
+            return EmitForReceiver(Substitute(method.ContainingType), instance, method.ReturnType,
+                () => EmitObjectCall(method, instance, arguments, node),
+                () => EmitBehaviourDispatch(method, instance, arguments, node), node);
+        }
+
+        private Slot EmitBehaviourDispatch(IMethodSymbol method, Slot instance, List<Slot> arguments, SyntaxNode node)
+        {
             if (method.Parameters.Any(p => p.RefKind != RefKind.None))
             {
                 AddError($"'{method.Name}' is virtual or an interface method and has ref/out/in parameters. " +
@@ -77,7 +90,7 @@ namespace BetterUdon.Editor
             if (targets.Count == 0)
             {
                 AddError($"No concrete BetterUdon implementation of '{method.Name}' was found for closed-world " +
-                         "dispatch. Mark the receiver's type as a BetterUdon behaviour or add an implementation.",
+                         "dispatch. Add a behaviour or a class that implements it.",
                     node);
                 return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
             }
@@ -122,11 +135,11 @@ namespace BetterUdon.Editor
                 !(property.ContainingType is INamedTypeSymbol containing))
                 return false;
 
-            if (containing.TypeKind == TypeKind.Struct || UdonTypeSystem.IsUserClass(containing))
-                return false;
-
             if (receiver is BaseExpressionSyntax)
                 return false;
+
+            if (containing.TypeKind == TypeKind.Struct || UdonTypeSystem.IsUserClass(containing))
+                return IsVirtualObjectProperty(property);
 
             bool polymorphic = containing.TypeKind == TypeKind.Interface ||
                                ((property.IsVirtual || property.IsAbstract || property.IsOverride) &&
@@ -142,11 +155,20 @@ namespace BetterUdon.Editor
         private Slot EmitClosedWorldPropertyGet(IPropertySymbol property, Slot receiver, SyntaxNode node,
             IReadOnlyList<Slot> indexArguments = null)
         {
-            if (indexArguments == null && TryFindImplementation(property, receiver, out IPropertySymbol implementation))
-            {
-                return MaybeCloneStruct(ObjectPropertyLValue(receiver, implementation, node).Get(true));
-            }
+            if (TryFindImplementation(property, receiver, out IPropertySymbol implementation))
+                return ObjectPropertyLValue(receiver, implementation, node, indexArguments).Get(true);
 
+            Func<Slot> onObject = () => ObjectPropertyLValue(receiver, property, node, indexArguments).Get(true);
+
+            return UdonTypeSystem.HasLayout(property.ContainingType)
+                ? onObject()
+                : EmitForReceiver(Substitute(property.ContainingType), receiver, property.Type, onObject,
+                    () => EmitBehaviourPropertyGet(property, receiver, node, indexArguments), node);
+        }
+
+        private Slot EmitBehaviourPropertyGet(IPropertySymbol property, Slot receiver, SyntaxNode node,
+            IReadOnlyList<Slot> indexArguments)
+        {
             List<PropertyDispatchTarget> targets = GetPropertyDispatchTargets(property);
 
             if (targets.Count == 0)
@@ -178,8 +200,7 @@ namespace BetterUdon.Editor
 
                 Slot value = null;
 
-                if (target.Property.GetMethod != null && GetBackingField(target.Property) != null &&
-                    target.Property.GetMethod.DeclaringSyntaxReferences.Length == 0)
+                if (target.Property.GetMethod != null && GetBackingField(target.Property) != null)
                 {
                     value = EmitReadBehaviourMember(receiver, target.Property.Name, target.Property.Type, node);
                 }
@@ -208,12 +229,34 @@ namespace BetterUdon.Editor
         private void EmitClosedWorldPropertySet(IPropertySymbol property, Slot receiver, Slot value, SyntaxNode node,
             IReadOnlyList<Slot> indexArguments = null)
         {
-            if (indexArguments == null && TryFindImplementation(property, receiver, out IPropertySymbol implementation))
+            if (TryFindImplementation(property, receiver, out IPropertySymbol implementation))
             {
-                ObjectPropertyLValue(receiver, implementation, node).Set(value);
+                ObjectPropertyLValue(receiver, implementation, node, indexArguments).Set(value);
                 return;
             }
 
+            Func<Slot> onObject = () =>
+            {
+                ObjectPropertyLValue(receiver, property, node, indexArguments).Set(value);
+                return null;
+            };
+
+            if (UdonTypeSystem.HasLayout(property.ContainingType))
+            {
+                onObject();
+                return;
+            }
+
+            EmitForReceiver(Substitute(property.ContainingType), receiver, null, onObject, () =>
+            {
+                EmitBehaviourPropertySet(property, receiver, value, node, indexArguments);
+                return null;
+            }, node);
+        }
+
+        private void EmitBehaviourPropertySet(IPropertySymbol property, Slot receiver, Slot value, SyntaxNode node,
+            IReadOnlyList<Slot> indexArguments)
+        {
             List<PropertyDispatchTarget> targets = GetPropertyDispatchTargets(property);
 
             if (targets.Count == 0)
@@ -241,8 +284,7 @@ namespace BetterUdon.Editor
                 string nextLabel = NewLabel("propSetDispatchNext");
                 _asm.JumpIfFalse(matches, nextLabel);
 
-                if (target.Property.SetMethod != null && GetBackingField(target.Property) != null &&
-                    target.Property.SetMethod.DeclaringSyntaxReferences.Length == 0)
+                if (target.Property.SetMethod != null && GetBackingField(target.Property) != null)
                 {
                     EmitWriteBehaviourMember(receiver, target.Property.Name,
                         ConvertTo(value, target.Property.Type));
@@ -395,15 +437,13 @@ namespace BetterUdon.Editor
                 return result;
             }
 
-            if (UdonTypeSystem.IsUserClass(targetType))
+            if (TryEmitObjectTypeTest(value, sourceType, targetType, node, out Slot isObjectOfType))
             {
-                Slot matches = EmitClassTest(value, sourceType, targetType, node);
-
                 if (!asExpression)
-                    return matches;
+                    return isObjectOfType;
 
                 string mismatchLabel = NewLabel("asClassEnd");
-                _asm.JumpIfFalse(matches, mismatchLabel);
+                _asm.JumpIfFalse(isObjectOfType, mismatchLabel);
                 Copy(value, result);
                 _asm.MarkLabel(mismatchLabel);
                 return result;
@@ -422,8 +462,7 @@ namespace BetterUdon.Editor
                 return result;
             }
 
-            bool isBehaviourType = targetType.TypeKind == TypeKind.Interface && !UdonTypeSystem.IsUserClass(sourceType) ||
-                                   DerivesFromBetterUdon(targetType);
+            bool isBehaviourType = targetType.TypeKind == TypeKind.Interface || DerivesFromBetterUdon(targetType);
 
             if (!isBehaviourType)
             {

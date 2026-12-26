@@ -146,10 +146,6 @@ namespace BetterUdon.Editor
                 }
             }
 
-            if (method.ContainingType?.SpecialType == SpecialType.System_Object && !method.IsStatic &&
-                TryEmitObjectMember(method, invocation, hasForcedReceiver ? forcedReceiver : null, out Slot objectResult))
-                return objectResult;
-
             List<Slot> arguments = new List<Slot>(invocation.ArgumentList.Arguments.Count);
             Slot instance = null;
             LValue changedContainer = null;
@@ -297,7 +293,10 @@ namespace BetterUdon.Editor
             if (TryEmitCompareTo(method, instance, arguments, invocation, out Slot compareResult))
                 return compareResult;
 
-            if (NeedsClosedWorldDispatch(method, invocation))
+            if (instance != null && TryEmitObjectInvocation(ref method, instance, arguments, invocation, out Slot objectCall))
+                return objectCall;
+
+            if (NeedsClosedWorldDispatch(method, instance, invocation))
                 return EmitClosedWorldDispatch(method, instance, arguments, invocation);
 
             if (isUserMethod && IsRecursiveMethod(method))
@@ -394,7 +393,7 @@ namespace BetterUdon.Editor
                 bool converted = byReference || IsListType(method.Parameters[i].Type, out _);
 
                 // Unity would print the array behind the object.
-                bool isLogged = UdonTypeSystem.IsUserClass(arguments[i]?.Type) && GetFullName(method.ContainingType) == "UnityEngine.Debug";
+                bool isLogged = MayPrintObject(arguments[i]?.Type) && GetFullName(method.ContainingType) == "UnityEngine.Debug";
 
                 _asm.Push(converted ? arguments[i]
                     : ConvertTo(isLogged ? EmitObjectToString(arguments[i], invocation) : arguments[i], method.Parameters[i].Type));
@@ -1249,18 +1248,19 @@ namespace BetterUdon.Editor
 
                 ISymbol member = GetSymbolInfo(assignment.Left).Symbol;
                 IPropertySymbol property = member as IPropertySymbol;
-                IFieldSymbol field = member as IFieldSymbol ?? (property != null ? GetBackingField(property) : null);
-                int index = field != null ? layout.GetIndex(field) : -1;
+                IFieldSymbol field = member as IFieldSymbol ??
+                    (property != null && !IsVirtualObjectProperty(property) ? GetBackingField(property) : null);
+                int index = field != null ? GetFieldIndex(type, field) : -1;
 
                 if (index >= 0)
                 {
                     ITypeSymbol fieldType = Substitute(field.Type);
                     StoreStructField(target, index, ConvertTo(EmitCollectionArgument(assignment.Right, fieldType), fieldType));
                 }
-                else if (property != null && AccessorHasBody(property.SetMethod))
+                else if (property != null && (AccessorHasBody(property.SetMethod) || IsVirtualObjectProperty(property)))
                 {
                     Slot value = EmitCollectionArgument(assignment.Right, Substitute(property.Type));
-                    InlineMethod(property.SetMethod, target, new List<Slot> { value }, assignment);
+                    ObjectPropertyLValue(target, property, assignment).Set(value);
                 }
                 else
                 {
@@ -1455,6 +1455,7 @@ namespace BetterUdon.Editor
                 if (sizeConstant.HasValue && sizeConstant.Value is int size && GetType(arrayCreation) is IArrayTypeSymbol sizedArrayType)
                 {
                     bool storedAsObject = UdonTypeSystem.HasLayout(sizedArrayType.ElementType) ||
+                                          UdonTypeSystem.IsUserInterface(sizedArrayType.ElementType) ||
                                           UdonTypeSystem.IsBehaviour(sizedArrayType.ElementType);
                     Type elementType = storedAsObject ? null : UdonTypeSystem.ToSystemType(sizedArrayType.ElementType);
                     Array array = elementType != null ? Array.CreateInstance(elementType, size) : new object[size];
@@ -1703,7 +1704,9 @@ namespace BetterUdon.Editor
         {
             ITypeSymbol elementType = (arrayType as IArrayTypeSymbol)?.ElementType;
             bool elementIsStruct = UdonTypeSystem.IsUserStruct(elementType);
-            Type systemType = UdonTypeSystem.HasLayout(elementType) ? null : UdonTypeSystem.ToSystemType(elementType);
+            Type systemType = UdonTypeSystem.HasLayout(elementType) || UdonTypeSystem.IsUserInterface(elementType)
+                ? null
+                : UdonTypeSystem.ToSystemType(elementType);
 
             Array array = systemType != null
                 ? Array.CreateInstance(systemType, initializer.Expressions.Count)
