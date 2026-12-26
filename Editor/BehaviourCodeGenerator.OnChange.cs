@@ -39,22 +39,32 @@ namespace BetterUdon.Editor
         {
             foreach (SyncedCallback callback in _syncedCallbacks)
             {
-                if (callback.Changed == null || IsSyncedStructField(callback.Field))
+                if (IsSyncedStructField(callback.Field))
                     continue;
 
                 string name = HeapName(callback.Field);
-                Slot old = _asm.AddSlot("_old_" + name, callback.Previous.UdonType, callback.Previous.Type);
+                Slot old = _asm.AddSlot("_old_" + name, _fieldSlots[callback.Field].UdonType, _fieldSlots[callback.Field].Type);
                 old.IsParameter = true;
 
                 _asm.MarkEntryPoint("_onVarChange_" + name);
                 _exportedEntryPoints.Add("_onVarChange_" + name);
 
                 string end = NewLabel("changeNoted"), local = NewLabel("changeByOwner");
+
+                // After Start, _onDeserialization reports every arrival of an interpolated variable.
+                if (callback.Changed == null)
+                    _asm.JumpIfFalse(EmitNot(HasStarted), local);
+
                 EmitJumpIfOwner(local);
-                _asm.JumpIfFalse(EmitNot(callback.Changed), end);
-                _asm.Copy(old, callback.Previous);
-                _asm.Copy(ConstantSlot(_boolType, true), callback.Changed);
-                _asm.MarkLabel(end);
+
+                if (callback.Changed != null)
+                {
+                    _asm.JumpIfFalse(EmitNot(callback.Changed), end);
+                    _asm.Copy(old, callback.Previous);
+                    _asm.Copy(ConstantSlot(_boolType, true), callback.Changed);
+                    _asm.MarkLabel(end);
+                }
+
                 EmitArrivalNote();
                 _asm.MarkLabel(local);
                 Halt();

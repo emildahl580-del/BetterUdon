@@ -29,7 +29,7 @@ namespace BetterUdon.Editor
         private Slot _hasStarted;
         private Slot _packCount;
 
-        private bool NotesArrivals => HasSyncedStructs || _syncedCallbacks.Any(callback => callback.Changed != null);
+        private bool NotesArrivals => HasSyncedStructs || _syncedCallbacks.Count > 0;
 
         /// <summary>Synced variables that can become null, except structs, whose mirrors never do.</summary>
         private IEnumerable<KeyValuePair<ISymbol, Slot>> NullableSyncedFields =>

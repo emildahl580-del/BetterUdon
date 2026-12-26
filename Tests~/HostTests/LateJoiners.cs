@@ -68,6 +68,31 @@ namespace BetterUdon.Tests
             });
         }
 
+        /// <summary>Loading can take many frames, and nothing may use what Start prepares before that.</summary>
+        [HostTest]
+        public static void StartLongAfterTheValues() => Play("LatePrepared", network =>
+        {
+            network.Run(network.Join("Ann"), "Add");
+            network.Deliver();
+            network.TakeLog();
+            Network.Player bob = network.Join("Bob", start: false, valuesFirst: true);
+            UnityEngine.PlayerLoop.RunFrames(5);
+            network.Start(bob);
+            Expect(network, "Bob starts", "Bob: start 5 | Bob: score 5 seen 1");
+        });
+
+        [HostTest]
+        public static void InterpolatedVariables() => Play("MultiSmooth", network =>
+        {
+            network.Run(network.Join("Ann"), "Move");
+            network.Join("Bob", inactive: true);
+            Expect(network, "Bob's object is inactive", "Bob: at 1");
+            network.Join("Cid", valuesFirst: true);
+            Expect(network, "Cid gets the value before Start", "Cid: at 1");
+            network.Join("Dan");
+            Expect(network, "Dan gets it after Start", "Dan: at 1");
+        });
+
         [HostTest]
         public static void InactiveObjectSendsStructs() => Play("LateStruct", network =>
         {

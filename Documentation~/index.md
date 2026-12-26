@@ -1023,6 +1023,11 @@ The callbacks run on `OnDeserialization`, when all variables have their new valu
 before the user's `OnDeserialization` body. `_onVarChange_<name>` notes which variables changed. Values that arrive before
 `Start` are reported after it, and values that VRChat delivers without `OnDeserialization` in the next frame.
 
+An object that is inactive in the scene does not start, and VRChat does not call `OnDeserialization` or
+`OnPreSerialization` on it until it does. `OnChange` runs all the same, before `Start`, so a callback can activate its own
+object: `gameObject.SetActive(visible)`. Synced structs are sent and received there too. Do not count on something that `Start`
+prepares in such a callback.
+
 - They do not run for the player who changes the variable, and not when the same value arrives again. Someone who joins
   late gets a callback for each variable that differs from its starting value.
 - While a property setter runs, the variable still has its old value. The setter stores the new one; if it does not, the
@@ -1041,6 +1046,9 @@ __sync_sample_seconds           %SystemSingle      .sync
 __sync_sample_nested_active     %SystemBoolean     .sync
 __sync_sample_nested_position   %UnityEngineVector3 .sync
 ```
+
+`__sync_version` (`%SystemInt32`) goes with them. It is 0 until structs were packed, so nobody unpacks mirrors that are still
+empty, and different in everything that is sent.
 
 Struct arrays add a synced length plus parallel arrays for each leaf. Packing runs in generated
 `_onPreSerialization`; unpacking runs at the top of `_onDeserialization`. Both are generated when the
