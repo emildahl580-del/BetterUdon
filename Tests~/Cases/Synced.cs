@@ -119,6 +119,8 @@ public class NetworkCalls : BetterUdonBehaviour
     public void TestNetworkEvent() => SendCustomNetworkEvent(NetworkEventTarget.Owner, "Ping");
     public void TestNetworkEventWithArguments() => SendCustomNetworkEvent(NetworkEventTarget.All, "Damage", 12, "fire");
     public void TestTakeOwnership() => TakeOwnership();
+    public void Ping() => Debug.Log("ping");
+    [NetworkCallable] public void Damage(int amount, string kind) => Debug.Log(amount + kind);
 }
 
 public class NetworkCallableDamage : BetterUdonBehaviour

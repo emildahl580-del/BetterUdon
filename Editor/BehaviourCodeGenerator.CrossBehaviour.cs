@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -89,7 +90,80 @@ namespace BetterUdon.Editor
             if (!ValidateCrossBehaviourField(field, node))
                 return NewSlot(field.Type, "bad");
 
-            return EmitReadBehaviourMember(receiver, HeapName(field), field.Type, node, clone);
+            return EmitReadBehaviourMember(receiver, field, field.Type, node, clone);
+        }
+
+        private Slot EmitReadBehaviourMember(Slot receiver, ISymbol member, ITypeSymbol type, SyntaxNode node, bool clone = true)
+        {
+            EnsureInitialized(receiver, member);
+            return EmitReadBehaviourMember(receiver, HeapName(member), type, node, clone);
+        }
+
+        private void EmitWriteBehaviourMember(Slot receiver, ISymbol member, Slot value)
+        {
+            // The initializer would overwrite the value later.
+            EnsureInitialized(receiver, member);
+            EmitWriteBehaviourMember(receiver, HeapName(member), value);
+        }
+
+        /// <summary>Runs the field initializers of a behaviour that has not had an event yet.</summary>
+        private const string InitializeEvent = "__initialize";
+        private const string ReadySymbol = "__staticsReady";
+
+        private readonly Dictionary<ISymbol, bool> _initializedInProgram = new Dictionary<ISymbol, bool>(SymbolEqualityComparer.Default);
+
+        /// <summary>Receivers of the methods that are being inlined, when their variables are known to be initialized.</summary>
+        private readonly HashSet<Slot> _initializedReceivers = new HashSet<Slot>();
+
+        /// <summary>
+        /// UdonBehaviour runs no event before OnEnable and Start in the first frame of the object, so the program of
+        /// another behaviour may not have run its field initializers yet. C# runs them before anyone can see the object.
+        /// This happens in Start, for objects that were never active, and in network events, which VRChat also runs
+        /// for a player who is still loading.
+        /// </summary>
+        private void EnsureInitialized(Slot receiver, ISymbol member)
+        {
+            if (IsInitializedInProgram(member) && !_initializedReceivers.Contains(receiver))
+                EmitEnsureInitialized(receiver);
+        }
+
+        private void EmitEnsureInitialized(Slot receiver)
+        {
+            string done = NewLabel("initialized");
+            Slot ready = EmitGetProgramVariable(receiver, ReadySymbol, "field initializers");
+            _asm.JumpIfFalse(EmitBoxedEquals(ready, ConstantSlot(_boolType, false)), done);
+            _asm.Push(receiver);
+            _asm.Push(ConstantSlot(_stringType, InitializeEvent));
+            Extern($"{UdonReceiverType}.__SendCustomEvent__SystemString__SystemVoid", "field initializers");
+            _asm.Lines[_asm.Lines.Count - 1].StartsNoEvent = true;
+            _asm.MarkLabel(done);
+        }
+
+        /// <summary>See <see cref="InitializeInProgram"/>, for a variable of any behaviour.</summary>
+        private bool IsInitializedInProgram(ISymbol member)
+        {
+            IFieldSymbol field = member is IPropertySymbol property ? GetBackingField(property) : member as IFieldSymbol;
+
+            if (field == null || field.IsStatic || GetFieldInitializer(field) == null)
+                return false;
+
+            if (!_initializedInProgram.TryGetValue(field.OriginalDefinition, out bool result))
+            {
+                result = !IsExported(field) && GetSyncMode(field) == null && !IsKnownWhileCompiling(field);
+                _initializedInProgram.Add(field.OriginalDefinition, result);
+            }
+
+            return result;
+        }
+
+        /// <summary>True when the code of a method itself, without what it calls, uses a variable with such an initializer.</summary>
+        private bool UsesInitializedVariables(IMethodSymbol method)
+        {
+            SyntaxNode body = method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
+
+            return body != null && body.DescendantNodes().OfType<IdentifierNameSyntax>().Any(name =>
+                GetSymbolInfo(name).Symbol is { } symbol && (symbol is IFieldSymbol || symbol is IPropertySymbol) &&
+                IsRemoteMemberOf(symbol) && IsInitializedInProgram(symbol));
         }
 
         /// <summary>Reads a heap variable of another behaviour by symbol name.</summary>
@@ -112,7 +186,7 @@ namespace BetterUdon.Editor
                 return;
 
             // ConvertTo clones structs, so the other behaviour does not alias the caller's value.
-            EmitWriteBehaviourMember(receiver, HeapName(field), ConvertTo(value, field.Type));
+            EmitWriteBehaviourMember(receiver, field, ConvertTo(value, field.Type));
         }
 
         private void EmitWriteBehaviourMember(Slot receiver, string symbolName, Slot value)

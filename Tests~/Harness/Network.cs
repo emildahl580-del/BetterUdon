@@ -38,11 +38,21 @@ namespace BetterUdon.Tests
         private Player _current;
         private int _lastId;
 
+        /// <summary>Whoever joins has the values before the first event of the program, which happens in VRChat too.</summary>
+        public bool ValuesBeforeStart;
+
+        /// <summary>Values arrive without OnDeserialization, as VRChat sometimes does for late joiners.</summary>
+        public bool WithoutDeserialization;
+
+        /// <summary>Everyone sends without OnPreSerialization, as when their object was never active.</summary>
+        public bool WithoutPreSerialization;
+
         public Network(string typeName, UdonOptimizationFlags level)
         {
             _type = Program.Cases.Behaviours.Single(t => t.Name == typeName);
             _level = level;
             Networking.Simulation = this;
+            PlayerLoop.Reset();
         }
 
         public void Dispose() => Networking.Simulation = null;
@@ -57,7 +67,9 @@ namespace BetterUdon.Tests
 
         #region What a test does
 
-        public Player Join(string name)
+        /// <param name="start">False for a player whose behaviours have not had their first frame. Only network events
+        /// run before that, because UdonBehaviour holds back all others until OnEnable and Start ran.</param>
+        public Player Join(string name, bool start = true)
         {
             Player joined = new Player { Id = ++_lastId, Name = name };
             _players.Add(joined);
@@ -71,13 +83,34 @@ namespace BetterUdon.Tests
             As(joined, () =>
             {
                 BetterUdonCompileResult last = null;
-                joined.World = new World(t => last = Program.Cases.Compile(t, _level), udon => _programs[udon] = last);
+                joined.World = new World(t => last = Program.Cases.Compile(t, _level), udon =>
+                {
+                    _programs[udon] = last;
+                    string created = joined.World.Behaviours.Single(b => b.Value == udon).Key;
+                    if (ValuesBeforeStart && _players[0] != joined)
+                        Receive(joined, created, Collect(_players.Single(p => p.Id == _players[0].Owners[created]), created));
+                }) { RunsOnEnable = start };
                 joined.World.Create(_type, Root);
             });
 
             foreach (string name_ in joined.World.Behaviours.Keys)
                 joined.Owners[name_] = _players[0] == joined ? joined.Id : _players[0].Owners[name_];
 
+            if (start)
+                Welcome(joined);
+
+            return joined;
+        }
+
+        /// <summary>The first frame of a player who joined without <c>start</c>.</summary>
+        public void Start(Player player)
+        {
+            RaiseOnAll(player, "_onEnable");
+            Welcome(player);
+        }
+
+        private void Welcome(Player joined)
+        {
             RaiseOnAll(joined, "_start");
 
             foreach (Player player in _players)
@@ -90,11 +123,9 @@ namespace BetterUdon.Tests
             foreach (string behaviour in joined.World.Behaviours.Keys)
             {
                 Player owner = _players.Single(p => p.Id == _players[0].Owners[behaviour]);
-                if (owner != joined && VmOf(owner, behaviour).Program.SyncModes.Count > 0)
+                if (owner != joined && !ValuesBeforeStart && VmOf(owner, behaviour).Program.SyncModes.Count > 0)
                     Serialize(owner, behaviour, new List<Player> { joined });
             }
-
-            return joined;
         }
 
         public void Leave(Player left)
@@ -126,6 +157,26 @@ namespace BetterUdon.Tests
                 if (i > 1000)
                     throw new UdonException("the players never stop sending");
                 _messages.Dequeue()();
+            }
+        }
+
+        /// <summary>Lets time pass for everyone, for what waits for a later frame.</summary>
+        public void NextFrames()
+        {
+            if (!PlayerLoop.RunFrames(100))
+                throw new UdonException("something waits for frames forever");
+        }
+
+        /// <summary>
+        /// Runs frames for all players, and what is on its way arrives before the Update of each. The order in the
+        /// client is not known. This is the harder one, because the clock of the delayed events is then a frame behind.
+        /// </summary>
+        public void Frames(int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                PlayerLoop.BeforeUpdate(1, Deliver);
+                PlayerLoop.RunFrames(1);
             }
         }
 
@@ -177,6 +228,16 @@ namespace BetterUdon.Tests
                 _messages.Enqueue(() => Serialize(sender, name, _players.Where(p => p != sender).ToList()));
         }
 
+        public Action AsNow(Action action)
+        {
+            Player player = _current;
+            return () =>
+            {
+                if (player == null || _players.Contains(player))
+                    As(player, action);
+            };
+        }
+
         public void SendEvent(UdonBehaviour behaviour, NetworkEventTarget target, string eventName, object[] parameters)
         {
             Player sender = _current;
@@ -198,7 +259,7 @@ namespace BetterUdon.Tests
                     throw new UdonException($"parameter {i} of '{eventName}' is {call.Parameters[i].Type.Name}, but {parameters[i].GetType().Name} was sent");
             }
 
-            (string, object)[] arguments = parameters.Select((p, i) => (call.Parameters[i].Name, Copy(p))).ToArray();
+            (string, object)[] arguments = parameters.Select((p, i) => (call.Parameters[i].Name, Copy(p ?? DefaultOf(call.Parameters[i].Type)))).ToArray();
             int owner = sender.Owners[name];
 
             foreach (Player receiver in _players)
@@ -207,14 +268,19 @@ namespace BetterUdon.Tests
                     target == NetworkEventTarget.Self && receiver != sender)
                     continue;
 
+                void Run() => NetworkCalling.WithNetworkCallingContext(receiver.Apis[sender.Id], () => Raise(receiver, name, eventName, arguments));
+
                 if (receiver == sender)
-                    Raise(receiver, name, eventName, arguments);
+                    Run();
                 else
-                    _messages.Enqueue(() => Raise(receiver, name, eventName, arguments));
+                    _messages.Enqueue(Run);
             }
         }
 
         #endregion
+
+        /// <summary>VRChat: a null arrives as the default value of the type.</summary>
+        private static object DefaultOf(Type type) => type.IsValueType ? Activator.CreateInstance(type) : null;
 
         private static object Copy(object value) => value is Array array ? array.Clone() : value;
 
@@ -298,7 +364,37 @@ namespace BetterUdon.Tests
             if (sender.Owners[behaviour] != sender.Id)
                 return;
 
-            Raise(sender, behaviour, "_onPreSerialization");
+            Dictionary<string, object> values = Collect(sender, behaviour);
+            Raise(sender, behaviour, "_onPostSerialization", ("onPostSerializationResult", new VRC.Udon.Common.SerializationResult { success = true, byteCount = values.Count }));
+
+            foreach (Player receiver in receivers)
+            {
+                _messages.Enqueue(() =>
+                {
+                    // Whoever took the object in the meantime keeps their own values.
+                    if (receiver.Owners[behaviour] == receiver.Id)
+                        return;
+
+                    Receive(receiver, behaviour, values);
+
+                    if (!WithoutDeserialization)
+                        Raise(receiver, behaviour, "_onDeserialization", ("onDeserializationResult", new VRC.Udon.Common.DeserializationResult { sendTime = 1f }));
+                });
+            }
+        }
+
+        private void Receive(Player receiver, string behaviour, Dictionary<string, object> values) => As(receiver, () =>
+        {
+            foreach (KeyValuePair<string, object> value in values)
+                VmOf(receiver, behaviour).SetVariable(value.Key, Copy(value.Value));
+        });
+
+        /// <summary>The values that a player sends.</summary>
+        private Dictionary<string, object> Collect(Player sender, string behaviour)
+        {
+            if (!WithoutPreSerialization)
+                Raise(sender, behaviour, "_onPreSerialization");
+
             UdonVm vm = VmOf(sender, behaviour);
             Dictionary<string, object> values = new Dictionary<string, object>();
 
@@ -317,25 +413,7 @@ namespace BetterUdon.Tests
                 values.Add(name, Copy(value));
             }
 
-            Raise(sender, behaviour, "_onPostSerialization", ("onPostSerializationResult", new VRC.Udon.Common.SerializationResult { success = true, byteCount = values.Count }));
-
-            foreach (Player receiver in receivers)
-            {
-                _messages.Enqueue(() =>
-                {
-                    // Whoever took the object in the meantime keeps their own values.
-                    if (receiver.Owners[behaviour] == receiver.Id)
-                        return;
-
-                    As(receiver, () =>
-                    {
-                        foreach (KeyValuePair<string, object> value in values)
-                            VmOf(receiver, behaviour).SetVariable(value.Key, Copy(value.Value));
-                    });
-
-                    Raise(receiver, behaviour, "_onDeserialization", ("onDeserializationResult", new VRC.Udon.Common.DeserializationResult { sendTime = 1f }));
-                });
-            }
+            return values;
         }
     }
 }

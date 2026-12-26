@@ -184,13 +184,16 @@ namespace BetterUdon.Editor
         /// </summary>
         private static void ApplySyncMode(UdonBehaviour udonBehaviour, BetterUdonProgramAsset programAsset)
         {
+            bool objectSync = udonBehaviour.GetComponent<VRC.SDK3.Components.VRCObjectSync>() != null;
+            SyncNeed need = GetSyncNeed(udonBehaviour, programAsset, objectSync);
+
             List<(SyncNeed, VRC.SDKBase.Networking.SyncType)> others = udonBehaviour.GetComponents<UdonBehaviour>()
                 .Where(other => other != null && other != udonBehaviour)
-                .Select(other => (other.programSource is BetterUdonProgramAsset asset ? GetSyncNeed(asset) : SyncNeed.Any, other.SyncMethod))
+                .Select(other => (other.programSource is BetterUdonProgramAsset asset ? GetSyncNeed(other, asset, objectSync) : SyncNeed.Any, other.SyncMethod))
                 .ToList();
 
             VRC.SDKBase.Networking.SyncType desired =
-                BetterUdonSyncModes.Choose(GetSyncNeed(programAsset), udonBehaviour.SyncMethod, others, out bool conflict);
+                BetterUdonSyncModes.Choose(need, udonBehaviour.SyncMethod, others, out bool conflict);
 
             if (conflict)
             {
@@ -202,15 +205,34 @@ namespace BetterUdon.Editor
                 return;
             }
 
+            if (objectSync && need == SyncNeed.Manual && _reportedSyncConflicts.Add(udonBehaviour.gameObject.GetInstanceID()))
+                Debug.LogWarning($"[BetterUdon] '{programAsset.name}' on '{udonBehaviour.gameObject.name}' needs manual sync, which VRChat does not " +
+                                 "allow next to VRCObjectSync. Put it on another object.", udonBehaviour.gameObject);
+
             if (udonBehaviour.SyncMethod == desired)
                 return;
 
             udonBehaviour.SyncMethod = desired;
-            EditorUtility.SetDirty(udonBehaviour);
+
+            // The setter changes the other behaviours on the object too.
+            foreach (UdonBehaviour changed in udonBehaviour.GetComponents<UdonBehaviour>())
+                MarkChanged(changed);
         }
 
-        private static SyncNeed GetSyncNeed(BetterUdonProgramAsset asset) =>
-            BetterUdonSyncModes.GetNeed(asset.SyncModeOverride, asset.HasSyncedVariables, asset.SyncNeedsContinuous);
+        /// <summary>Unity only saves a change to an instance of a prefab after it was told to look for it.</summary>
+        private static void MarkChanged(UnityEngine.Object changed)
+        {
+            EditorUtility.SetDirty(changed);
+
+            if (PrefabUtility.IsPartOfPrefabInstance(changed))
+                PrefabUtility.RecordPrefabInstancePropertyModifications(changed);
+        }
+
+        private static SyncNeed GetSyncNeed(UdonBehaviour behaviour, BetterUdonProgramAsset asset, bool objectSync)
+        {
+            SyncNeed need = BetterUdonSyncModes.GetNeed(asset.SyncModeOverride, asset.HasSyncedVariables, asset.SyncNeedsContinuous);
+            return objectSync ? BetterUdonSyncModes.WithObjectSync(need, behaviour.SyncMethod, asset.SyncModeOverride, asset.SyncNeedsManual) : need;
+        }
 
         private static readonly Dictionary<string, FieldInfo[]> _fieldCache = new Dictionary<string, FieldInfo[]>();
 
@@ -291,6 +313,19 @@ namespace BetterUdon.Editor
                         continue;
                     }
 
+                    // Null would replace the empty value in the program, and VRChat does not send the
+                    // behaviour at all while a synced variable is null.
+                    if (heapValue == null && field.IsDefined(typeof(BetterUdonSyncedAttribute), true))
+                    {
+                        if (udonBehaviour.publicVariables.TryGetVariableType(field.Name, out _))
+                        {
+                            udonBehaviour.publicVariables.RemoveVariable(field.Name);
+                            changed = true;
+                        }
+
+                        continue;
+                    }
+
                     if (SetPublicVariable(udonBehaviour, field.Name, heapValue, declaredType))
                         changed = true;
                 }
@@ -302,7 +337,7 @@ namespace BetterUdon.Editor
 
             if (changed)
             {
-                EditorUtility.SetDirty(udonBehaviour);
+                MarkChanged(udonBehaviour);
                 if (!Application.isPlaying)
                     UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(behaviour.gameObject.scene);
             }

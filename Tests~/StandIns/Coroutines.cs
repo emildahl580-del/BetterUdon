@@ -42,11 +42,28 @@ namespace UnityEngine
 
         private static readonly List<Waiting> _waiting = new List<Waiting>();
 
+        private static readonly List<Waiting> _early = new List<Waiting>();
+
+        /// <summary>
+        /// The clock of VRChat's delayed events. UdonManager moves it on in Update, so what happens earlier in a frame,
+        /// such as FixedUpdate, still sees the frame before.
+        /// </summary>
+        private static int _eventFrame;
+
         public static void Reset()
         {
             _waiting.Clear();
-            Time.frameCount = 100;
+            _early.Clear();
+            Time.frameCount = _eventFrame = 100;
         }
+
+        /// <summary>Runs something in a later frame before Update, such as in FixedUpdate.</summary>
+        public static void BeforeUpdate(int frames, Action run) => _early.Add(new Waiting { Frame = Time.frameCount + frames, Run = run });
+
+        internal static void DelayedEvent(int frames, float seconds, Action run, int group) => _waiting.Add(new Waiting
+        {
+            Frame = _eventFrame + frames, Time = _eventFrame * (double)Time.FrameLength + seconds, Group = group, Run = run,
+        });
 
         internal static void NextFrame(Action run, int group = 0) => Add(0f, run, group);
         internal static void After(float seconds, Action run) => Add(Math.Max(seconds, 0f), run, 0);
@@ -72,9 +89,17 @@ namespace UnityEngine
         /// <summary>Runs frames until nothing waits any more. False when that does not happen.</summary>
         public static bool RunFrames(int limit)
         {
-            for (int i = 0; i < limit && _waiting.Count > 0; i++)
+            for (int i = 0; i < limit && _waiting.Count + _early.Count > 0; i++)
             {
                 Time.frameCount++;
+
+                foreach (Waiting due in _early.Where(w => w.Frame <= Time.frameCount).ToList())
+                {
+                    _early.Remove(due);
+                    due.Run();
+                }
+
+                _eventFrame = Time.frameCount;
 
                 foreach (Waiting due in _waiting.Where(w => w.Frame <= Time.frameCount && w.Time <= Time.timeAsDouble).OrderBy(w => w.Group).ThenBy(w => w.Time).ToList())
                 {
@@ -83,7 +108,7 @@ namespace UnityEngine
                 }
             }
 
-            return _waiting.Count == 0;
+            return _waiting.Count + _early.Count == 0;
         }
     }
 
