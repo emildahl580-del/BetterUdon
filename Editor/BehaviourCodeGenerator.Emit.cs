@@ -507,6 +507,15 @@ namespace BetterUdon.Editor
 
             ReturnContext returnContext = new ReturnContext { EndLabel = NewLabel("eventEnd") };
 
+            if (definition.UdonName == "_onDisable")
+                EmitCoroutinesOnDisable();
+
+            if (IsEnumerator(method.ReturnType))
+            {
+                EmitCoroutineEvent(definition, method);
+                return;
+            }
+
             if (!method.ReturnsVoid)
             {
                 Slot returnValue = GetParameterSlot("__returnValue", _objectType);

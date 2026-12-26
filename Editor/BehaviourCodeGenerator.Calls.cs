@@ -106,6 +106,9 @@ namespace BetterUdon.Editor
             if (IsCompilerIntrinsic(method))
                 return EmitIntrinsic(method, invocation, forcedReceiver);
 
+            if (IsCoroutineMethod(method))
+                return EmitCoroutineMethod(method, invocation, forcedReceiver);
+
             if (TryEmitInstantiate(method, invocation, out Slot instantiateResult))
                 return instantiateResult;
 
@@ -114,6 +117,9 @@ namespace BetterUdon.Editor
 
             if (IsDelegateInvoke(method))
                 return EmitDelegateInvocation(method, invocation, forcedReceiver);
+
+            if (TryEmitEnumeratorMethod(method, invocation, out Slot enumeratorResult))
+                return enumeratorResult;
 
             if (TryEmitEnumMethod(method, invocation, out Slot enumResult))
                 return enumResult;
@@ -1033,6 +1039,9 @@ namespace BetterUdon.Editor
                     return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
                 }
 
+                if (MakesEnumerator(method))
+                    return CreateEnumerator(method, instance, arguments, node, out parameterSlots);
+
                 if (IsRecursiveMethod(method))
                     return EmitRecursiveCall(method, instance, arguments, out parameterSlots);
 
@@ -1207,6 +1216,15 @@ namespace BetterUdon.Editor
 
             if (UdonTypeSystem.IsUserClass(type))
                 return EmitClassCreation((INamedTypeSymbol)type, constructor, arguments, initializer, creationExpression);
+
+            if (type?.BaseType?.ToDisplayString() == "UnityEngine.CustomYieldInstruction" && type.DeclaringSyntaxReferences.Length > 0)
+            {
+                AddError($"'{type.Name}' derives from CustomYieldInstruction, which Udon does not have. Implement IEnumerator instead, or use new WaitUntil(() => ...).", creationExpression);
+                return NewSlot(type, "bad");
+            }
+
+            if (GetCompiledClass(type) is INamedTypeSymbol replacement)
+                return Rebox(EmitClassCreation(replacement, replacement.InstanceConstructors[0], arguments, null, creationExpression), type);
 
             if (UdonTypeSystem.IsUserStruct(type))
             {

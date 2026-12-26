@@ -208,8 +208,11 @@ namespace BetterUdon.Tests
                 (f.Value.Count == CaseLibrary.Levels.Length ? "" : "optimization " + string.Join(", ", f.Value) + ":\n") + f.Key));
         }
 
+        private const int MaxFrames = 1000;
+
         private static List<string> Execute(World world, Type type, string eventName)
         {
+            UnityEngine.PlayerLoop.Reset();
             VRC.Udon.UdonBehaviour behaviour = world.Create(type);
             bool native = behaviour.Backend is NativeBackend;
             string start = native ? "Start" : "_start";
@@ -221,6 +224,11 @@ namespace BetterUdon.Tests
                 throw new UdonException("no entry point '" + eventName + "'");
 
             behaviour.Backend.RunEvent(eventName);
+
+            // Coroutines go on in the frames after that.
+            if (!UnityEngine.PlayerLoop.RunFrames(MaxFrames))
+                throw new UdonException($"something still waits after {MaxFrames} frames");
+
             return TestLog.Take();
         }
 

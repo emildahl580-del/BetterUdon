@@ -26,7 +26,7 @@ public class AdviceComparer : BetterUdonBehaviour { public void TestIt() { var d
 [ExpectCompileError("is async, which Udon does not support")]
 public class AdviceAsync : BetterUdonBehaviour { private async void Go() { await Task.Delay(1); } public void TestIt() { Go(); } }
 
-[ExpectCompileError("Use foreach")]
+[ExpectCompileError("Collections have no enumerator object. Use foreach")]
 public class AdviceEnumerator : BetterUdonBehaviour { public void TestIt() { IEnumerator<int> e = ((IEnumerable<int>)new List<int> { 1 }).GetEnumerator(); while (e.MoveNext()) Debug.Log(e.Current); } }
 
 [ExpectCompileError("'At' returns a reference")]

@@ -182,7 +182,7 @@ namespace BetterUdon.Editor
         /// <summary><c>var alive = enemies.Where(...)</c> names the query. It runs each time the variable is used.</summary>
         private bool TryDeclareQuery(ILocalSymbol local, ExpressionSyntax value, SyntaxNode node)
         {
-            if (value == null || !IsQuery(value))
+            if (value == null || IsEnumerator(GetType(value)) || !IsQuery(value))
                 return false;
 
             if (IsAssignedLater(local, node))

@@ -13,7 +13,8 @@ namespace BetterUdon.Editor
     /// The iterator body is compiled into the caller as a resumable block. A state slot records which
     /// <c>yield return</c> was reached, and the method's locals live on the heap, so a later
     /// MoveNext-like pass can jump straight back into the loop. This is deliberately a synchronous
-    /// lowering: it is not a general coroutine scheduler.
+    /// lowering. Methods that return an <c>IEnumerator</c> become objects instead, see
+    /// <c>BehaviourCodeGenerator.Enumerators.cs</c>.
     /// </summary>
     internal sealed partial class BehaviourCodeGenerator
     {
@@ -24,6 +25,9 @@ namespace BetterUdon.Editor
             public ITypeSymbol ElementType;
             public string ValueLabel;
             public string EndLabel;
+
+            /// <summary>Set when the method makes enumerators instead of being placed inside a loop.</summary>
+            public EnumeratorMethod Enumerator;
             public readonly Dictionary<YieldStatementSyntax, int> States = new Dictionary<YieldStatementSyntax, int>();
             public readonly Dictionary<YieldStatementSyntax, string> ResumeLabels = new Dictionary<YieldStatementSyntax, string>();
         }
@@ -101,6 +105,19 @@ namespace BetterUdon.Editor
             {
                 AddError("The values of a method with 'yield' can only be used by a 'foreach' or by LINQ, such as .ToList(). " +
                          "The method cannot be virtual or part of an interface.", yield);
+                return;
+            }
+
+            if (context.Enumerator != null)
+            {
+                if (yield.ReturnOrBreakKeyword.IsKind(SyntaxKind.ReturnKeyword))
+                {
+                    EmitEnumeratorYield(yield, context);
+                    return;
+                }
+
+                EmitCleanups(_returns.Peek().Cleanups);
+                _asm.Jump(context.EndLabel);
                 return;
             }
 

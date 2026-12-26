@@ -468,7 +468,7 @@ namespace BetterUdon.Editor
         {
             ITypeSymbol sourceType = GetType(cast.Expression);
 
-            if (value == null || value.IsConstant || !IsAlwaysObject(type) || !IsReferenceType(sourceType) || IsAssignableTo(sourceType, type))
+            if (value == null || value.IsConstant || !(IsAlwaysObject(type) || UdonTypeSystem.IsCompiledObject(type)) || !IsReferenceType(sourceType) || IsAssignableTo(sourceType, type))
                 return;
 
             string endLabel = NewLabel("castEnd");

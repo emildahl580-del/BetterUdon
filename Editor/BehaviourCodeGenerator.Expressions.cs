@@ -57,7 +57,7 @@ namespace BetterUdon.Editor
             SyntaxNode outerNode = _currentNode;
             _currentNode = expression;
 
-            Slot value = IsQuery(expression) ? EmitQueryValue(expression) : EmitExpressionCore(Unwrap(expression));
+            Slot value = IsQuery(expression) && !IsEnumerator(GetType(expression)) ? EmitQueryValue(expression) : EmitExpressionCore(Unwrap(expression));
 
             // A new collection is only an array to the code that creates it.
             if (value != null && value.Type == null && GetType(expression) is ITypeSymbol type)
@@ -433,6 +433,9 @@ namespace BetterUdon.Editor
 
                 if (IsCollectionProperty(property))
                     return EmitCollectionProperty(EmitExpression(receiverSyntax), property, memberAccess);
+
+                if (IsEnumerator(property.ContainingType))
+                    return ReadEnumeratorValue(EmitExpression(receiverSyntax), property);
 
                 if (!property.IsStatic && IsMultidimensional(GetType(receiverSyntax)) &&
                     TryEmitGridProperty(EmitExpression(receiverSyntax), property, memberAccess, out Slot gridProperty))
@@ -1232,6 +1235,9 @@ namespace BetterUdon.Editor
 
             if (IsCollectionProperty(property))
                 return EmitCollectionProperty(receiver, property, node);
+
+            if (IsEnumerator(property.ContainingType))
+                return ReadEnumeratorValue(receiver, property);
 
             if (property.ContainingType.IsAnonymousType)
                 return ReadAnonymousPart(receiver, property);

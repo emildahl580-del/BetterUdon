@@ -1077,6 +1077,43 @@ namespace BetterUdon.Editor
             return result;
         }
 
+        /// <summary>The slots whose values are still needed at each label, or null when that is not known.</summary>
+        public static Dictionary<string, HashSet<string>> FindSlotsLiveAt(AssemblyBuilder assembly, IEnumerable<string> labels)
+        {
+            ParseResult parsed = ParseOperations(assembly.Lines);
+
+            if (!parsed.Success)
+                return null;
+
+            List<Block> blocks = BuildBlocks(assembly.Lines, parsed.Operations, out Dictionary<string, int> labelBlock);
+            SlotNumbers numbers = new SlotNumbers(parsed.Operations);
+            ComputeLiveness(blocks, numbers);
+            Dictionary<string, HashSet<string>> result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+
+            foreach (string label in labels)
+            {
+                Block block = blocks[labelBlock[label]];
+                SlotSet live = block.LiveOut.Clone();
+
+                for (int i = block.Operations.Count - 1; i >= 0; i--)
+                {
+                    RemoveDefinitions(block.Operations[i], numbers, live);
+
+                    foreach (string use in block.Operations[i].Uses)
+                        live.Add(numbers.Of(use));
+                }
+
+                HashSet<string> names = new HashSet<string>(StringComparer.Ordinal);
+
+                foreach (int slot in live)
+                    names.Add(numbers.Names[slot]);
+
+                result[label] = names;
+            }
+
+            return result;
+        }
+
         private static readonly string[] _typesWithoutEvents =
         {
             "UnityEngineVector", "UnityEngineQuaternion", "UnityEngineMathf", "UnityEngineColor", "UnityEngineDebug",
@@ -1106,11 +1143,15 @@ namespace BetterUdon.Editor
                    !_typesWithoutEvents.Any(name => (type + ".").StartsWith(name, StringComparison.Ordinal));
         }
 
-        private static List<Block> BuildBlocks(List<AssemblyBuilder.Line> lines, List<Operation> operations)
+        private static List<Block> BuildBlocks(List<AssemblyBuilder.Line> lines, List<Operation> operations) =>
+            BuildBlocks(lines, operations, out _);
+
+        private static List<Block> BuildBlocks(List<AssemblyBuilder.Line> lines, List<Operation> operations,
+            out Dictionary<string, int> blockOfLabel)
         {
             List<Block> blocks = new List<Block>();
             Dictionary<int, Operation> byLine = new Dictionary<int, Operation>();
-            Dictionary<string, int> labelBlock = new Dictionary<string, int>(StringComparer.Ordinal);
+            Dictionary<string, int> labelBlock = blockOfLabel = new Dictionary<string, int>(StringComparer.Ordinal);
 
             foreach (Operation operation in operations)
                 byLine[operation.InstructionLine] = operation;

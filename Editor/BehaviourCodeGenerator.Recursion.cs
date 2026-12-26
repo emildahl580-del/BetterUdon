@@ -125,10 +125,10 @@ namespace BetterUdon.Editor
         }
 
         /// <summary>
-        /// Finds or creates the block for a call to a recursive method. The type parameters of the method have
+        /// What the code of a method depends on, besides its arguments. The type parameters of the method have
         /// to be known already.
         /// </summary>
-        private RecursiveBlock GetRecursiveBlock(IMethodSymbol method, Slot instance)
+        private RecursiveBlock DescribeBlock(IMethodSymbol method, Slot instance)
         {
             RecursiveBlock recursive = new RecursiveBlock
             {
@@ -157,6 +157,13 @@ namespace BetterUdon.Editor
             recursive.Key = string.Join("|", recursive.TypeArguments.Values.Select(type => type.ToDisplayString())) + "|" +
                             recursive.ThisType?.ToDisplayString() + "|" + (recursive.RemoteType != null) + "|" +
                             string.Join("|", recursive.BoxedTypes.Select(type => type?.ToDisplayString()));
+            return recursive;
+        }
+
+        /// <summary>Finds or creates the block for a call to a recursive method.</summary>
+        private RecursiveBlock GetRecursiveBlock(IMethodSymbol method, Slot instance)
+        {
+            RecursiveBlock recursive = DescribeBlock(method, instance);
 
             if (!_recursiveBlocks.TryGetValue(method.OriginalDefinition, out List<RecursiveBlock> blocks))
             {

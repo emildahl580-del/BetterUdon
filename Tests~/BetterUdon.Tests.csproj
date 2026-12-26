@@ -21,6 +21,7 @@
     <Compile Include="../Editor/AssemblyBuilder.cs" LinkBase="Compiler" />
     <Compile Include="../Editor/BetterUdonCompiler.cs" LinkBase="Compiler" />
     <Compile Include="../Editor/BetterUdonComplexity.cs" LinkBase="Compiler" />
+    <Compile Include="../Editor/CoroutineSource.cs" LinkBase="Compiler" />
     <Compile Include="../Editor/Udon*.cs" LinkBase="Compiler" />
     <Compile Include="Harness/**/*.cs" />
     <Compile Include="HostTests/**/*.cs" />

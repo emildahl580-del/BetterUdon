@@ -91,11 +91,33 @@ namespace VRC.Udon
                 Debug.Log("[Udon] no variable '" + symbolName + "'");
         }
 
-        // There are no frames and no network here, so these calls are recorded and not carried out.
-        public void SendCustomEventDelayedSeconds(string eventName, float delaySeconds, EventTiming eventTiming = EventTiming.Update) =>
-            Debug.Log("[Delayed] " + eventName + " in " + delaySeconds + " s");
-        public void SendCustomEventDelayedFrames(string eventName, int delayFrames, EventTiming eventTiming = EventTiming.Update) =>
-            Debug.Log("[Delayed] " + eventName + " in " + delayFrames + " frames");
+        internal override void ActiveChanged(bool active)
+        {
+            foreach (string name in active ? new[] { "OnEnable", "_onEnable" } : new[] { "OnDisable", "_onDisable" })
+            {
+                if (Backend != null && Backend.HasEvent(name))
+                    Backend.RunEvent(name);
+            }
+        }
+
+        // The delayed events of a program are recorded and not carried out. Those that the compiler adds do arrive.
+        public void SendCustomEventDelayedSeconds(string eventName, float delaySeconds, EventTiming eventTiming = EventTiming.Update)
+        {
+            if (eventName.StartsWith("__"))
+                PlayerLoop.After(Math.Max(delaySeconds, 0.001f), () => SendCustomEvent(eventName));
+            else
+                Debug.Log("[Delayed] " + eventName + " in " + delaySeconds + " s");
+        }
+
+        public void SendCustomEventDelayedFrames(string eventName, int delayFrames, EventTiming eventTiming = EventTiming.Update)
+        {
+            if (eventName.StartsWith("__") && delayFrames == 1)
+                PlayerLoop.NextFrame(() => SendCustomEvent(eventName));
+            else
+                Debug.Log("[Delayed] " + eventName + " in " + delayFrames + " frames");
+        }
+
+        // There is no network here either.
         public void RequestSerialization() => Debug.Log("[RequestSerialization]");
 
         public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName) => Send(target, eventName);
