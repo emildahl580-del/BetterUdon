@@ -90,10 +90,6 @@ public class Asyncs : BetterUdonBehaviour
     private async void Answers() { await Task.Delay(40); Say("set"); _answer.SetResult("yes"); Say("was set " + _answer.TrySetResult("no")); }
     public void TestCompletionSource() { Begin(); Asks(); Answers(); }
 
-    private async Task Shared(Task other, string name) { await other; Say(name); }
-    private async void Order() { Task t = Wait("t", 30); Task a = Shared(t, "1"), b = Shared(t, "2"), all = Task.WhenAll(t, a), c = Shared(all, "3"), d = Shared(t, "4"); await Task.WhenAll(a, b, c, d); Say("end"); }
-    public void TestOrder() { Begin(); Order(); }
-
     private async Task<T> Later<T>(T value) { await Task.Yield(); return value; }
     private async void Generic() { Say(await Later("s") + await Later(3) + await Later(2.5f) + (await Later(new Pair { A = 8 })).A); Task<int> t = Later(6); await t.ConfigureAwait(true); Say("" + t.Result + t.IsCompleted); }
     public void TestGeneric() { Begin(); Generic(); }
@@ -170,4 +166,32 @@ public class AsyncMixed : BetterUdonBehaviour
     public void TestReturns() { Returns(); }
     private void OnEnable() { Later(); }
     private async void Later() { await Task.Delay(900); Debug.Log("later " + _cache.Count); }
+}
+
+// The steps that were measured in Unity 2022.3.22f1. HostTests/AsyncOrder.cs has the log and runs 'Reference'. The .NET
+// of these tests goes on later with all but the first method that waits for one task, and Unity does not.
+public class AsyncReference : BetterUdonBehaviour
+{
+    private TaskCompletionSource<int> _source;
+    private void Write(string text) { Debug.Log(text); }
+    public async void Reference()
+    {
+        Write("1 begin"); Task t = Wait("1t"); Task a = Shared(t, "1a"), b = Shared(t, "1b"), all = Task.WhenAll(t, a), c = Shared(all, "1c"), d = Shared(t, "1d");
+        await Task.WhenAll(a, b, c, d); Write("1 end");
+        await Task.Yield(); Write("2 yield"); await Task.Yield(); Write("2 yield again");
+        await Task.Delay(0); Write("3 delay 0"); await Task.CompletedTask; Write("3 completed"); await Empty(); Write("3 empty");
+        await Task.Yield(); Write("4 yield"); await Task.Yield(); Write("4 yield again");
+        _source = new TaskCompletionSource<int>(); Task x = Asks("5a"), y = Asks("5b");
+        Write("5 before"); _source.SetResult(1); Write("5 after"); await Task.WhenAll(x, y); Write("5 end");
+        await Outer(); Write("6 end");
+        Task slow = Task.Delay(100), fast = Task.Delay(20); Task first = await Task.WhenAny(slow, fast); Write("7 " + (first == fast)); await slow;
+        for (int i = 0; i < 2; i++) { Yields("8" + i); } await Task.Yield(); Write("8 main"); await Task.Yield(); Write("8 end");
+    }
+    private async Task Wait(string name) { Write(name + " in"); await Task.Delay(50); Write(name + " out"); }
+    private async Task Shared(Task other, string name) { await other; Write(name); }
+    private async Task Empty() { }
+    private async Task Asks(string name) { int value = await _source.Task; Write(name + " got " + value); }
+    private async Task Inner() { Write("6 inner"); await Task.Yield(); Write("6 inner end"); }
+    private async Task Outer() { await Inner(); Write("6 outer"); }
+    private async void Yields(string name) { await Task.Yield(); Write(name); await Task.Yield(); Write(name + " again"); }
 }
