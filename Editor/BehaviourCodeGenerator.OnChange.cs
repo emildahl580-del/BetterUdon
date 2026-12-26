@@ -25,7 +25,7 @@ namespace BetterUdon.Editor
             if (GetSyncMode(field) != "none")
                 return callback;
 
-            string name = GetSlotName(field);
+            string name = HeapName(field);
             callback.Changed = _asm.AddSlot("__changed_" + name, "SystemBoolean", _boolType);
             callback.Changed.InitialValue = false;
             callback.Changed.IsField = true;
@@ -42,7 +42,7 @@ namespace BetterUdon.Editor
                 if (callback.Changed == null || IsSyncedStructField(callback.Field))
                     continue;
 
-                string name = GetSlotName(callback.Field);
+                string name = HeapName(callback.Field);
                 Slot old = _asm.AddSlot("_old_" + name, callback.Previous.UdonType, callback.Previous.Type);
                 old.IsParameter = true;
 

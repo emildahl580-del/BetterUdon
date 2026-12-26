@@ -182,6 +182,55 @@ namespace BetterUdon.Editor
                    !UdonTypeSystem.IsExternAssembly(property.ContainingAssembly);
         }
 
+        /// <summary>
+        /// A virtual property of a behaviour that its own code uses, as <c>Name</c> or <c>this.Name</c>. A base
+        /// behaviour has to reach the override of the behaviour that runs. False when there is no other one.
+        /// </summary>
+        private bool TryGetOverriddenProperty(IPropertySymbol property, ExpressionSyntax receiver, SyntaxNode node, out LValue lvalue)
+        {
+            lvalue = null;
+
+            if (property.IsIndexer || !DerivesFromBetterUdon(property.ContainingType) || !NeedsClosedWorldPropertyDispatch(property, receiver))
+                return false;
+
+            if (IsRemoteMemberOf(property))
+            {
+                Slot behaviour = _remoteReceiver;
+                lvalue = new CallbackLValue(property.Type,
+                    clone => EmitClosedWorldPropertyGet(property, behaviour, node),
+                    value => EmitClosedWorldPropertySet(property, behaviour, value, node));
+                return true;
+            }
+
+            if (!IsOwnOrBaseType(property.ContainingType) || !(FindPropertyImplementation(_behaviourType, property) is IPropertySymbol own) ||
+                SymbolEqualityComparer.Default.Equals(own, property) && own.GetMethod != null && (own.SetMethod != null || !own.IsOverride))
+                return false;
+
+            lvalue = new CallbackLValue(property.Type,
+                clone => MaybeCloneStruct(TryGetBehaviourPropertySlot(WithAccessor(own, false), out Slot source)
+                    ? source
+                    : InlineMethod(WithAccessor(own, false).GetMethod, _thisSlot, new List<Slot>(), node)),
+                value =>
+                {
+                    if (TryGetBehaviourPropertySlot(WithAccessor(own, true), out Slot target))
+                        Copy(ConvertTo(value, target.Type), target);
+                    else
+                        InlineMethod(WithAccessor(own, true).SetMethod, _thisSlot, new List<Slot> { value }, node);
+                });
+            return true;
+        }
+
+        /// <summary>An override can have only a getter or a setter. The other one is that of the base type.</summary>
+        private static IPropertySymbol WithAccessor(IPropertySymbol property, bool setter)
+        {
+            IPropertySymbol current = property;
+
+            while (current != null && (setter ? current.SetMethod : current.GetMethod) == null)
+                current = current.OverriddenProperty;
+
+            return current ?? property;
+        }
+
         private Slot EmitClosedWorldPropertyGet(IPropertySymbol property, Slot receiver, SyntaxNode node,
             IReadOnlyList<Slot> indexArguments = null)
         {
@@ -229,20 +278,21 @@ namespace BetterUdon.Editor
                 _asm.JumpIfFalse(matches, nextLabel);
 
                 Slot value = null;
+                IPropertySymbol implementation = WithAccessor(target.Property, false);
 
-                if (target.Property.GetMethod != null && GetBackingField(target.Property) != null)
+                if (implementation.GetMethod != null && GetBackingField(implementation) != null)
                 {
-                    value = EmitReadBehaviourMember(receiver, target.Property.Name, target.Property.Type, node);
+                    value = EmitReadBehaviourMember(receiver, HeapName(implementation), implementation.Type, node);
                 }
-                else if (target.Property.GetMethod != null &&
-                         target.Property.GetMethod.DeclaringSyntaxReferences.Length > 0)
+                else if (implementation.GetMethod != null &&
+                         implementation.GetMethod.DeclaringSyntaxReferences.Length > 0)
                 {
-                    value = InlineRemoteMethod(target.Property.GetMethod, receiver,
+                    value = InlineRemoteMethod(implementation.GetMethod, receiver,
                         indexArguments != null ? new List<Slot>(indexArguments) : new List<Slot>(), node);
                 }
-                else if (target.Property.GetMethod != null)
+                else if (implementation.GetMethod != null)
                 {
-                    value = EmitReadBehaviourMember(receiver, target.Property.Name, target.Property.Type, node);
+                    value = EmitReadBehaviourMember(receiver, HeapName(implementation), implementation.Type, node);
                 }
 
                 if (value != null)
@@ -313,26 +363,27 @@ namespace BetterUdon.Editor
                 Slot matches = EmitBinaryOperator(marker, expected, _stringType, "op_Equality", _boolType, node);
                 string nextLabel = NewLabel("propSetDispatchNext");
                 _asm.JumpIfFalse(matches, nextLabel);
+                IPropertySymbol implementation = WithAccessor(target.Property, true);
 
-                if (target.Property.SetMethod != null && GetBackingField(target.Property) != null)
+                if (implementation.SetMethod != null && GetBackingField(implementation) != null)
                 {
-                    EmitWriteBehaviourMember(receiver, target.Property.Name,
-                        ConvertTo(value, target.Property.Type));
+                    EmitWriteBehaviourMember(receiver, HeapName(implementation),
+                        ConvertTo(value, implementation.Type));
                 }
-                else if (target.Property.SetMethod != null &&
-                         target.Property.SetMethod.DeclaringSyntaxReferences.Length > 0)
+                else if (implementation.SetMethod != null &&
+                         implementation.SetMethod.DeclaringSyntaxReferences.Length > 0)
                 {
                     List<Slot> setterArguments = new List<Slot>();
                     if (indexArguments != null)
                         setterArguments.AddRange(indexArguments);
                     setterArguments.Add(value);
 
-                    InlineRemoteMethod(target.Property.SetMethod, receiver, setterArguments, node);
+                    InlineRemoteMethod(implementation.SetMethod, receiver, setterArguments, node);
                 }
-                else if (target.Property.SetMethod != null)
+                else if (implementation.SetMethod != null)
                 {
-                    EmitWriteBehaviourMember(receiver, target.Property.Name,
-                        ConvertTo(value, target.Property.Type));
+                    EmitWriteBehaviourMember(receiver, HeapName(implementation),
+                        ConvertTo(value, implementation.Type));
                 }
 
                 _asm.Jump(endLabel);

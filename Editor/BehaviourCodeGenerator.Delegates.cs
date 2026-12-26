@@ -78,7 +78,7 @@ namespace BetterUdon.Editor
                     if (eventSymbol.IsStatic || _fieldSlots.ContainsKey(eventSymbol))
                         continue;
 
-                    Slot slot = _asm.AddSlot(eventSymbol.Name, "SystemObject", eventSymbol.Type);
+                    Slot slot = _asm.AddSlot(HeapName(eventSymbol), "SystemObject", eventSymbol.Type);
                     slot.InitialValue = new object[0];
                     _fieldSlots[eventSymbol] = slot;
                 }
@@ -690,8 +690,8 @@ namespace BetterUdon.Editor
         private LValue CreateEventLValue(IEventSymbol eventSymbol, Slot owner, SyntaxNode node)
         {
             return new CallbackLValue(eventSymbol.Type,
-                clone => EmitReadBehaviourMember(owner, eventSymbol.Name, eventSymbol.Type, node, clone),
-                value => EmitWriteBehaviourMember(owner, eventSymbol.Name, value));
+                clone => EmitReadBehaviourMember(owner, HeapName(eventSymbol), eventSymbol.Type, node, clone),
+                value => EmitWriteBehaviourMember(owner, HeapName(eventSymbol), value));
         }
 
         /// <summary>Compiles the handlers that dispatchers do not have yet. False when there were none.</summary>

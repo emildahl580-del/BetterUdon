@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
@@ -60,13 +61,35 @@ namespace BetterUdon.Editor
             return raw;
         }
 
+        /// <summary>
+        /// The heap variable of a field, auto property or event. C# lets a type declare a member that its base type has
+        /// as well, for example a private variable or an override of an auto property. Both exist at the same time.
+        /// </summary>
+        private string HeapName(ISymbol member)
+        {
+            if (member is IFieldSymbol { AssociatedSymbol: IPropertySymbol property })
+                member = property;
+
+            for (INamedTypeSymbol type = member.ContainingType?.BaseType; type != null; type = type.BaseType)
+            {
+                if (DerivesFromBetterUdon(type) && type.GetMembers(member.Name).Any(HasHeapVariable))
+                    return member.Name + "__" + UdonTypeSystem.Sanitize(member.ContainingType.Name);
+            }
+
+            return member.Name;
+        }
+
+        private bool HasHeapVariable(ISymbol member) =>
+            !member.IsStatic && (member is IEventSymbol || member is IFieldSymbol { IsConst: false } ||
+                                 member is IPropertySymbol property && GetBackingField(property) != null);
+
         /// <summary>Reads <c>receiver.field</c> through the receiver's heap.</summary>
         private Slot EmitReadBehaviourField(Slot receiver, IFieldSymbol field, SyntaxNode node, bool clone = true)
         {
             if (!ValidateCrossBehaviourField(field, node))
                 return NewSlot(field.Type, "bad");
 
-            return EmitReadBehaviourMember(receiver, field.Name, field.Type, node, clone);
+            return EmitReadBehaviourMember(receiver, HeapName(field), field.Type, node, clone);
         }
 
         /// <summary>Reads a heap variable of another behaviour by symbol name.</summary>
@@ -89,7 +112,7 @@ namespace BetterUdon.Editor
                 return;
 
             // ConvertTo clones structs, so the other behaviour does not alias the caller's value.
-            EmitWriteBehaviourMember(receiver, field.Name, ConvertTo(value, field.Type));
+            EmitWriteBehaviourMember(receiver, HeapName(field), ConvertTo(value, field.Type));
         }
 
         private void EmitWriteBehaviourMember(Slot receiver, string symbolName, Slot value)

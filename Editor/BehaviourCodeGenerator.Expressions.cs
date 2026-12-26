@@ -236,7 +236,7 @@ namespace BetterUdon.Editor
                 return MaybeCloneStruct(staticSlot);
 
             if (symbol is IEventSymbol remoteEvent && IsRemoteMemberOf(remoteEvent))
-                return EmitReadBehaviourMember(_remoteReceiver, remoteEvent.Name, remoteEvent.Type, identifier);
+                return EmitReadBehaviourMember(_remoteReceiver, HeapName(remoteEvent), remoteEvent.Type, identifier);
 
             if (symbol is IEventSymbol eventSymbol && _fieldSlots.TryGetValue(eventSymbol, out Slot eventSlot))
                 return eventSlot;
@@ -267,6 +267,9 @@ namespace BetterUdon.Editor
 
             if (symbol is IPropertySymbol property)
             {
+                if (TryGetOverriddenProperty(property, null, identifier, out LValue overridden))
+                    return overridden.Get(true);
+
                 if (!property.IsStatic && IsRemoteMemberOf(property))
                     return EmitRemotePropertyRead(property, identifier);
 
@@ -335,7 +338,7 @@ namespace BetterUdon.Editor
                 (IsRemoteMemberOf(otherEvent) || !IsBehaviourReceiver(receiverSyntax)))
             {
                 Slot eventOwner = IsBehaviourReceiver(receiverSyntax) ? _remoteReceiver : EmitExpression(receiverSyntax);
-                return EmitReadBehaviourMember(eventOwner, otherEvent.Name, otherEvent.Type, memberAccess);
+                return EmitReadBehaviourMember(eventOwner, HeapName(otherEvent), otherEvent.Type, memberAccess);
             }
 
             if (symbol is IEventSymbol eventSymbol && IsBehaviourReceiver(receiverSyntax) &&
@@ -402,6 +405,10 @@ namespace BetterUdon.Editor
                     return NewSlot(property.Type, "bad");
                 }
 
+                if (IsBehaviourReceiver(receiverSyntax) &&
+                    TryGetOverriddenProperty(property, receiverSyntax, memberAccess, out LValue overridden))
+                    return overridden.Get(true);
+
                 // Inside an inlined remote body, 'this.Prop' is the receiver's property. Any other
                 // receiver (child.gameObject) keeps its own object, even for an inherited member.
                 if (!property.IsStatic && IsBehaviourReceiver(receiverSyntax) && IsRemoteMemberOf(property))
@@ -422,7 +429,7 @@ namespace BetterUdon.Editor
                     Slot receiver = EmitExpression(receiverSyntax);
 
                     if (GetBackingField(property) != null)
-                        return EmitReadBehaviourMember(receiver, property.Name, property.Type, memberAccess);
+                        return EmitReadBehaviourMember(receiver, HeapName(property), property.Type, memberAccess);
 
                     if (AccessorHasBody(property.GetMethod))
                         return MaybeCloneStruct(InlineRemoteMethod(property.GetMethod, receiver, new List<Slot>(), memberAccess));
@@ -1268,7 +1275,7 @@ namespace BetterUdon.Editor
             if (DerivesFromBetterUdon(receiverType) || DerivesFromBetterUdon(property.ContainingType))
             {
                 if (GetBackingField(property) != null)
-                    return EmitReadBehaviourMember(receiver, property.Name, property.Type, node);
+                    return EmitReadBehaviourMember(receiver, HeapName(property), property.Type, node);
 
                 if (property.GetMethod != null && AccessorHasBody(property.GetMethod))
                     return MaybeCloneStruct(InlineRemoteMethod(property.GetMethod, receiver, new List<Slot>(), node));
@@ -1482,6 +1489,9 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
+                    if (symbol is IPropertySymbol overridable && TryGetOverriddenProperty(overridable, null, identifier, out lvalue))
+                        return true;
+
                     if (symbol is IPropertySymbol remoteProperty && !remoteProperty.IsStatic && IsRemoteMemberOf(remoteProperty))
                     {
                         lvalue = CreateRemotePropertyLValue(remoteProperty, identifier);
@@ -1605,6 +1615,17 @@ namespace BetterUdon.Editor
                         List<Slot> indexerArguments = argumentList.Arguments
                             .Select((argument, i) => Hold(EmitExpression(argument.Expression), hold || i < lastSideEffect))
                             .ToList();
+
+                        // 'base[i]' is the indexer of the base class, not the override that contains it.
+                        if (containerSyntax is BaseExpressionSyntax)
+                        {
+                            lvalue = new CallbackLValue(indexerProperty.Type,
+                                clone => InlineMethod(WithAccessor(indexerProperty, false).GetMethod, indexerReceiver,
+                                    indexerArguments.ToList(), elementAccess),
+                                value => InlineMethod(WithAccessor(indexerProperty, true).SetMethod, indexerReceiver,
+                                    indexerArguments.Append(value).ToList(), elementAccess));
+                            return true;
+                        }
 
                         lvalue = new CallbackLValue(indexerProperty.Type,
                             clone => EmitClosedWorldPropertyGet(indexerProperty, indexerReceiver,
@@ -1815,6 +1836,10 @@ namespace BetterUdon.Editor
 
                     if (symbol is IPropertySymbol property)
                     {
+                        if (IsBehaviourReceiver(memberAccess.Expression) &&
+                            TryGetOverriddenProperty(property, memberAccess.Expression, memberAccess, out lvalue))
+                            return true;
+
                         if (!property.IsStatic && IsBehaviourReceiver(memberAccess.Expression) && IsRemoteMemberOf(property))
                         {
                             lvalue = CreateRemotePropertyLValue(property, memberAccess);
@@ -1879,16 +1904,26 @@ namespace BetterUdon.Editor
                             if (GetBackingField(property) != null)
                             {
                                 lvalue = new CallbackLValue(property.Type,
-                                    clone => EmitReadBehaviourMember(receiver, property.Name, property.Type, memberAccess),
-                                    value => EmitWriteBehaviourMember(receiver, property.Name, ConvertTo(value, property.Type)));
+                                    clone => EmitReadBehaviourMember(receiver, HeapName(property), property.Type, memberAccess),
+                                    value => EmitWriteBehaviourMember(receiver, HeapName(property), ConvertTo(value, property.Type)));
                                 return true;
                             }
 
-                            if (AccessorHasBody(property.SetMethod))
+                            // 'enemy.LastHit.damage' gets here too, and only needs the getter.
+                            if (AccessorHasBody(property.GetMethod) || AccessorHasBody(property.SetMethod))
                             {
+                                Slot CallAccessor(IMethodSymbol accessor, List<Slot> values)
+                                {
+                                    if (AccessorHasBody(accessor))
+                                        return InlineRemoteMethod(accessor, receiver, values, memberAccess);
+
+                                    AddError($"'{property.Name}' has no {(values.Count == 0 ? "getter" : "setter")}.", memberAccess);
+                                    return NewSlot(property.Type, "bad");
+                                }
+
                                 lvalue = new CallbackLValue(property.Type,
-                                    clone => MaybeCloneStruct(InlineRemoteMethod(property.GetMethod, receiver, new List<Slot>(), memberAccess)),
-                                    value => InlineRemoteMethod(property.SetMethod, receiver, new List<Slot> { value }, memberAccess));
+                                    clone => MaybeCloneStruct(CallAccessor(property.GetMethod, new List<Slot>())),
+                                    value => CallAccessor(property.SetMethod, new List<Slot> { value }));
                                 return true;
                             }
 
