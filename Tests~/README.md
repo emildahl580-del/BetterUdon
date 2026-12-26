@@ -49,3 +49,43 @@ the four alone, and all four.
 
 Anything that is not "run this and compare", such as sync between two players, goes in `HostTests/` as a
 `[HostTest]` method.
+
+## How it works
+
+`Tests~` compiles the code generator, the optimizer and the front end straight from `Editor/`, and the runtime
+package from `Runtime/`. Unity ignores folders that end in `~`, so none of this reaches a project that installs the
+package. The rest is stand-ins:
+
+| Part | Replaces |
+| --- | --- |
+| `StandIns/` | The Unity and VRChat types that scripts use |
+| `Harness/ExternRegistry.cs` | The SDK's list of functions that Udon can call |
+| `Harness/UdonProgram.cs` | VRChat's assembler |
+| `Harness/UdonVm.cs` | The Udon VM |
+| `Harness/World.cs` | A scene with the references filled in |
+
+If a test needs a Unity or VRChat member that is missing, add it to `StandIns/`. A new type also goes in the list at
+the top of `ExternRegistry.cs`.
+
+## What a green run does not prove
+
+Nothing here has been compared with the real SDK or a real client. A green run says that the compiler's output means
+the same as the C#, as long as Udon works the way the stand-ins do.
+
+- **Which functions Udon exposes.** Names are built by reflection over a short list of types, not read from the SDK.
+  A program can pass here and be rejected in Unity for an extern that VRChat does not expose, or the reverse. The
+  arithmetic operators on `byte`, `sbyte`, `short` and `ushort`, and which types can be synced or interpolated,
+  are assumptions.
+- **How the VM behaves.** It follows `Documentation~/index.md`. It is stricter where being strict finds bugs: it stops
+  when an initial value has the wrong type, where the package in Unity catches the error and logs a warning, and it
+  reports values left on the stack.
+- **Unity itself.** Only a few members exist, and their results come from the stand-ins. There are no frames, physics,
+  rendering or prefabs. `Destroy`, delayed events and `RequestSerialization` are only logged. `Instantiate` is missing.
+- **The network.** Sync is a copy of every synced variable from one program to another. There is no ownership,
+  timing, interpolation, size limit or late joiner, and network events are not delivered.
+- **The editor side.** Program assets, the inspector, saving programs with Udon's serializer, and play mode, where the
+  C# component and the Udon program can both run (#5), are not covered. Neither is `GetComponent` on a prefab (#2).
+- **Versions.** Tests run on .NET 8 with Roslyn 3.11, Unity on its own runtime with the Roslyn that is installed there.
+  Text formatting of numbers and overload choice can differ. Speed is not measured.
+
+So a change that touches externs, sync or initial values still needs a try in Unity with ClientSim.

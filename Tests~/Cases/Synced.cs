@@ -121,6 +121,12 @@ public class NetworkCalls : BetterUdonBehaviour
     public void TestTakeOwnership() => TakeOwnership();
 }
 
+public class NetworkCallableDamage : BetterUdonBehaviour
+{
+    [NetworkCallable(5)]
+    public void Hit(int amount, string source) => Debug.Log(source + " hits for " + amount);
+}
+
 [ExpectCompileError("Use manual sync for arrays")]
 public class SyncedArrayWithInterpolation : BetterUdonBehaviour
 {

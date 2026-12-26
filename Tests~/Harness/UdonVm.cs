@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using BetterUdon.Testing;
 using UnityEngine;
 using VRC.Udon;
 
@@ -85,8 +86,9 @@ namespace BetterUdon.Tests
                 _depth--;
             }
 
+            // Logged and not thrown, so that a comparison also shows what the program computed.
             if (_stack.Count != stackBefore)
-                throw new UdonException($"'{eventName}' left {_stack.Count - stackBefore} value(s) on the stack");
+                TestLog.Write($"[Udon] '{eventName}' left {_stack.Count - stackBefore} value(s) on the stack");
         }
 
         private void Interpret(uint address)

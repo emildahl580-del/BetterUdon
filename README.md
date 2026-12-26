@@ -407,6 +407,11 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
   networking and limits.
 - `Documentation~/aot-expansion.md` — the working checklist of what is implemented and what is blocked.
 
+## Tests
+
+`dotnet run --project Tests~` runs the regression tests without Unity. See
+[Tests~/README.md](Tests~/README.md) for how to add one and what a green run does not prove.
+
 ## License
 
 MIT. See `LICENSE.md`.
