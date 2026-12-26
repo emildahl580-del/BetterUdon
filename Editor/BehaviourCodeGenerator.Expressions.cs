@@ -204,7 +204,9 @@ namespace BetterUdon.Editor
                         expression.FirstAncestorOrSelf<ConditionalAccessExpressionSyntax>());
             }
 
-            AddError($"Unsupported expression '{expression.Kind()}'.", expression);
+            AddError(expression is RefExpressionSyntax
+                ? "'ref' is only supported for arguments and for the first value of a 'ref' variable."
+                : $"Unsupported expression '{expression.Kind()}'.", expression);
             return NewSlot(GetType(expression) ?? _objectType, "bad");
         }
 
@@ -214,9 +216,8 @@ namespace BetterUdon.Editor
 
             if (symbol is ILocalSymbol || symbol is IParameterSymbol)
             {
-                Slot local = FindLocal(symbol);
-                if (local != null)
-                    return LocalLValue(local).Get(true);
+                if (TryGetVariable(symbol, out LValue variable))
+                    return variable.Get(true);
 
                 AddError($"Unable to resolve the local variable '{identifier.Identifier.ValueText}'.", identifier);
                 return NewSlot(GetType(identifier) ?? _objectType, "bad");
@@ -265,6 +266,9 @@ namespace BetterUdon.Editor
 
                 if (IsVirtualObjectProperty(property))
                     return ObjectPropertyLValue(_thisSlot, property, identifier).Get(true);
+
+                if (IsInterfaceMember(property))
+                    return EmitClosedWorldPropertyGet(property, _thisSlot, identifier);
 
                 if (TryGetStructThisProperty(property, out StructFieldLValue structProperty))
                     return structProperty.Get(true);
@@ -1330,6 +1334,14 @@ namespace BetterUdon.Editor
             return null;
         }
 
+        /// <summary>A variable that nothing reads, for <c>_</c>.</summary>
+        private LValue DiscardLValue(ITypeSymbol type)
+        {
+            Slot slot = NewSlot(type, "discard");
+            EmitDefaultValue(slot, type);
+            return new SlotLValue(this, slot);
+        }
+
         private bool TryEmitLValue(ExpressionSyntax expression, out LValue lvalue)
         {
             lvalue = null;
@@ -1345,18 +1357,24 @@ namespace BetterUdon.Editor
                     lvalue = new SlotLValue(this, _thisSlot);
                     return true;
 
+                // 'out var _'
+                case DeclarationExpressionSyntax { Designation: DiscardDesignationSyntax _ }:
+                    lvalue = DiscardLValue(GetType(expression));
+                    return true;
+
                 case IdentifierNameSyntax identifier:
                 {
                     ISymbol symbol = GetSymbolInfo(identifier).Symbol;
 
+                    if (symbol is IDiscardSymbol discard)
+                    {
+                        lvalue = DiscardLValue(Substitute(discard.Type));
+                        return true;
+                    }
+
                     if (symbol is ILocalSymbol || symbol is IParameterSymbol)
                     {
-                        Slot local = FindLocal(symbol);
-                        if (local == null)
-                            return false;
-
-                        lvalue = LocalLValue(local);
-                        return true;
+                        return TryGetVariable(symbol, out lvalue);
                     }
 
                     if (TryGetStaticSlot(symbol, out Slot staticSlot))
@@ -1417,6 +1435,15 @@ namespace BetterUdon.Editor
                     if (symbol is IPropertySymbol virtualProperty && IsVirtualObjectProperty(virtualProperty))
                     {
                         lvalue = ObjectPropertyLValue(Hold(_thisSlot, hold), virtualProperty, identifier);
+                        return true;
+                    }
+
+                    if (symbol is IPropertySymbol interfaceProperty && IsInterfaceMember(interfaceProperty))
+                    {
+                        Slot self = _thisSlot;
+                        lvalue = new CallbackLValue(interfaceProperty.Type,
+                            clone => EmitClosedWorldPropertyGet(interfaceProperty, self, identifier),
+                            value => EmitClosedWorldPropertySet(interfaceProperty, self, value, identifier));
                         return true;
                     }
 
@@ -1828,7 +1855,7 @@ namespace BetterUdon.Editor
             ISymbol symbol = GetSymbolInfo(expression).Symbol;
 
             if (symbol is ILocalSymbol || symbol is IParameterSymbol)
-                return IsCaptured(symbol);
+                return IsCaptured(symbol) || _referenceVariables.ContainsKey(symbol);
 
             return symbol is IFieldSymbol { IsStatic: false, IsReadOnly: false } field &&
                    (IsRemoteMemberOf(field) || !_fieldSlots.ContainsKey(field) ||

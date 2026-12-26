@@ -333,13 +333,11 @@ public class InhNet : BetterUdonBehaviour { public void TestNet() { IDisposable 
 
 public class InhRef { public virtual void Fill(ref int x) { x++; } }
 public class InhRefMore : InhRef { public override void Fill(ref int x) { x += 2; } }
-[ExpectCompileError("has ref, out or in parameters")]
 public class InhRefUser : BetterUdonBehaviour { public void TestRef() { int x = 0; InhRef r = new InhRefMore(); r.Fill(ref x); Debug.Log(x); } }
 public class InhRefKnown : BetterUdonBehaviour { public void TestRef() { int x = 0; InhRefMore r = new InhRefMore(); r.Fill(ref x); Debug.Log(x); } }
 
 public class InhGenericCall { public virtual string Get<T>(T t) => "a" + t; }
 public class InhGenericCallMore : InhGenericCall { public override string Get<T>(T t) => "b" + t; }
-[ExpectCompileError("is generic")]
 public class InhGenericUser : BetterUdonBehaviour { public void TestGeneric() { InhGenericCall r = new InhGenericCallMore(); Debug.Log(r.Get(1)); } }
 
 public interface IInhStruct { int Get(); }

@@ -127,7 +127,8 @@ namespace BetterUdon.Editor
         /// Evaluates constructor arguments in source order and binds them to parameters, honouring named
         /// arguments, declared default values and <c>params</c>.
         /// </summary>
-        private List<Slot> EmitConstructorArguments(IMethodSymbol constructor, ArgumentListSyntax argumentList, SyntaxNode node)
+        private List<Slot> EmitConstructorArguments(IMethodSymbol constructor, ArgumentListSyntax argumentList, SyntaxNode node,
+            out LValue[] references)
         {
             int argumentCount = argumentList?.Arguments.Count ?? 0;
             int parameterCount = constructor?.Parameters.Length ?? argumentCount;
@@ -137,6 +138,7 @@ namespace BetterUdon.Editor
             int paramsStart = argumentCount;
             int lastSideEffect = LastSideEffect(argumentList);
             Slot[] bound = new Slot[parameterCount];
+            references = new LValue[parameterCount];
 
             for (int i = 0; i < argumentCount; i++)
             {
@@ -153,6 +155,12 @@ namespace BetterUdon.Editor
 
                 if (target < 0 || target >= parameterCount)
                     continue;
+
+                if (constructor != null && IsReference(constructor.Parameters[target]))
+                {
+                    bound[target] = EmitReferenceArgument(argument, constructor.Parameters[target], out references[target]);
+                    continue;
+                }
 
                 ITypeSymbol parameterType = constructor != null ? Substitute(constructor.Parameters[target].Type) : null;
                 bound[target] = Hold(EmitCollectionArgument(argument.Expression, parameterType), i < lastSideEffect);
@@ -216,12 +224,14 @@ namespace BetterUdon.Editor
                 target.ContainingType.SpecialType == SpecialType.System_Object)
                 return;
 
-            List<Slot> arguments = EmitConstructorArguments(target, initializer.ArgumentList, initializer);
+            List<Slot> arguments = EmitConstructorArguments(target, initializer.ArgumentList, initializer, out LValue[] references);
 
             if (isClass)
                 RunConstructor(target, _thisSlot, arguments, initializer);
             else if (target.DeclaringSyntaxReferences.Length > 0)
                 InlineMethod(target, _thisSlot, arguments, initializer);
+
+            WriteReferences(references, arguments);
         }
 
         /// <summary>

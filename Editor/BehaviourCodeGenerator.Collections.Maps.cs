@@ -289,7 +289,7 @@ namespace BetterUdon.Editor
 
         private LValue EmitOutArgument(ExpressionSyntax expression)
         {
-            if (expression is DeclarationExpressionSyntax declaration)
+            if (expression is DeclarationExpressionSyntax { Designation: SingleVariableDesignationSyntax _ } declaration)
             {
                 ILocalSymbol local = GetDeclaredSymbol(declaration.Designation) as ILocalSymbol;
                 if (local == null)

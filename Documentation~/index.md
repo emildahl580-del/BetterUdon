@@ -396,7 +396,8 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 
 | Feature | Lowering |
 | --- | --- |
-| `ref` / `out` / `out var` | inline, copy in, copy back after the call |
+| `ref` / `out` / `out var` / `out _` | inline, copy in, copy back after the call |
+| `ref int x = ref a[i]` | `x` stands for the element, with the array and index of that moment |
 | Implicit numeric conversions | integral → floating and floating → `double`, including extern constructor arguments |
 | `in` | inline, copy in only |
 | Named / optional / `params` | argument-to-parameter binding, constants, packing |
@@ -506,7 +507,7 @@ Supported inside generic bodies:
 - `IComparable<T>.CompareTo` for numeric types and user structs
 
 There is no runtime generic instantiation. Every concrete instantiation must be visible at compile
-time. Generic classes and generic `BetterUdonBehaviour` components are not supported.
+time. Generic `BetterUdonBehaviour` components are not supported.
 
 Because every call site can produce a specialised body, generic breadth affects code size. The
 compiler reports an error above 256 generic instantiations in one behaviour, and the inspector bar
@@ -544,7 +545,7 @@ Both direct and mutual recursion work:
 
 Restrictions:
 
-- recursive methods cannot take `ref` / `out` / `in` parameters;
+- recursive methods cannot be generic;
 - they must be declared on the behaviour itself, not called on another behaviour;
 - Udon events with arguments cannot be recursive; move the recursion into a helper;
 - `[NetworkCallable]` and `[RecursiveMethod]` cannot be combined.
@@ -564,6 +565,10 @@ Supported delegate shapes include:
 - `System.Action`
 - `System.Action<T>` and other `Action<...>` overloads
 - `System.Func<TResult>` and `System.Func<..., TResult>`
+- your own delegate types, also with `ref` and `out` parameters
+
+Generic methods can be delegates: `Func<int, int> f = Same;`. All reference types share a signature, which is why
+an `Action<Animal>` can be used as an `Action<Dog>`, like in C#.
 
 A delegate value can come from a method group or a lambda. Lambdas are accepted wherever a delegate
 value is expected, including constructor and method arguments:
@@ -666,7 +671,11 @@ class overrides, or that is called through an interface, gets one callable block
 with every class of the project that fits and runs the matching implementation, so an implementation can call the same
 member on other objects without `[RecursiveMethod]`. A member that nothing overrides is inlined. When behaviours and
 classes implement the same interface, the program first checks which of the two the receiver is. Calling a member on a
-null object stops the program.
+null object stops the program. A generic method has one block for each set of type arguments, and `ref` and `out`
+parameters are copied back from the block after the call.
+
+An interface method with a body runs for every type that does not implement it. What the body uses of the interface
+is dispatched again.
 
 The possible classes include every constructed generic class that any script can reach, such as a `Box<string>` that
 a generic method creates, so a behaviour can use objects that another one made. A value of type `object` is turned
@@ -933,9 +942,8 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No list patterns | Require C# 11; the project compiles as C# 9 |
 | Static variables are per behaviour | Udon programs cannot share memory, so `Score.Total` is separate in each behaviour |
 | Static constructors run early | They run before the first event, not at the first use of the type |
-| No generic or `ref`/`out` virtual and interface methods on your own classes | One block with fixed parameters serves all implementations |
+| No `ref` returns, and a `ref` variable cannot change its target | A reference is resolved by the compiler, it does not exist in Udon |
 | Objects cannot be synced or edited in the inspector | An object is an `object[]` that only the program understands |
-| Delegates of an object work in one behaviour | A delegate holds the number of a method in the program that assigned it |
 | A null object is not always noticed | A method called on null only stops the program when it uses a field |
 | BCL surface is limited | Only SDK externs and implemented intrinsics are callable |
 | No open-world type checks | Dispatch and `is`/`as` use the project's closed-world type table |

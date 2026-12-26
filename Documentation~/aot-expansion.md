@@ -69,7 +69,7 @@ Use the fact that all project types are visible at compile time.
 - [x] `new`, constructors, field initializers, methods, properties, events, operators, generic classes,
       `[RecursiveMethod]`, delegates to methods, `ToString` and `Equals`, `is`/`as` from `object`.
 - [x] Inheritance, `virtual`/`abstract`, interfaces and indexers, dispatched on the class name in the object.
-- [ ] Virtual and interface methods that are generic or have `ref`/`out` parameters.
+- [x] Virtual and interface methods that are generic or have `ref`/`out` parameters.
 - [x] Virtual calls on objects of generic classes that only another behaviour creates.
 - [x] `ToString` of objects in variables of type `object`, also in `string.Format` and interpolation.
 - [—] Inspector editing and syncing of objects.

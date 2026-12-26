@@ -46,9 +46,6 @@ namespace BetterUdon.Editor
 
             bool onObject = IsObjectInterface(Substitute(containing)) && instance?.Type.TypeKind == TypeKind.Interface;
 
-            if (method.IsGenericMethod && !onObject)
-                return false;
-
             // base.Method() is a statically bound call, not virtual dispatch.
             if (invocation.Expression is MemberAccessExpressionSyntax memberAccess &&
                 memberAccess.Expression is BaseExpressionSyntax)
@@ -71,20 +68,47 @@ namespace BetterUdon.Editor
             if (TryFindImplementation(method, instance, out IMethodSymbol implementation))
                 return InlineMethod(implementation, instance, arguments, node);
 
-            return EmitForReceiver(Substitute(method.ContainingType), instance, method.ReturnType,
-                () => EmitObjectCall(method, instance, arguments, node),
-                () => EmitBehaviourDispatch(method, instance, arguments, node), node);
+            method = SubstituteMember(method);
+            Slot[] references = NewReferenceSlots(method);
+
+            Slot result = EmitForReceiver(method.ContainingType, instance, method.ReturnType,
+                () => WithReferences(references, arguments, list => EmitObjectCall(method, instance, list, node)),
+                () => EmitBehaviourDispatch(method, instance, arguments, references, node), node);
+
+            TakeReferences(references, arguments);
+            return result;
         }
 
-        private Slot EmitBehaviourDispatch(IMethodSymbol method, Slot instance, List<Slot> arguments, SyntaxNode node)
+        /// <summary>Variables for the ref and out parameters of a call that has several branches. The other entries are null.</summary>
+        private Slot[] NewReferenceSlots(IMethodSymbol method)
         {
-            if (method.Parameters.Any(p => p.RefKind != RefKind.None))
+            return method.Parameters.Select(p => IsReference(p) ? NewSlot(p.Type, "reference") : null).ToArray();
+        }
+
+        /// <summary>Makes one of the calls and stores its ref and out parameters in the shared variables.</summary>
+        private Slot WithReferences(Slot[] references, List<Slot> arguments, Func<List<Slot>, Slot> call)
+        {
+            List<Slot> own = new List<Slot>(arguments);
+            Slot result = call(own);
+
+            for (int i = 0; i < references.Length && i < own.Count; i++)
             {
-                AddError($"'{method.Name}' is virtual or an interface method and has ref/out/in parameters. " +
-                         "Closed-world dispatch currently requires value parameters.", node);
-                return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
+                if (references[i] != null)
+                    Copy(ConvertTo(own[i], references[i].Type), references[i]);
             }
 
+            return result;
+        }
+
+        private static void TakeReferences(Slot[] references, List<Slot> arguments)
+        {
+            for (int i = 0; i < references.Length && i < arguments.Count; i++)
+                arguments[i] = references[i] ?? arguments[i];
+        }
+
+        private Slot EmitBehaviourDispatch(IMethodSymbol method, Slot instance, List<Slot> arguments, Slot[] references,
+            SyntaxNode node)
+        {
             List<DispatchTarget> targets = GetDispatchTargets(method);
 
             if (targets.Count == 0)
@@ -116,7 +140,7 @@ namespace BetterUdon.Editor
 
                 _asm.JumpIfFalse(matches, nextLabel);
 
-                Slot branchResult = InlineRemoteMethod(target.Method, instance, arguments, node);
+                Slot branchResult = WithReferences(references, arguments, list => InlineRemoteMethod(target.Method, instance, list, node));
 
                 if (result != null && branchResult != null)
                     Copy(ConvertTo(branchResult, result.Type), result);
@@ -127,6 +151,12 @@ namespace BetterUdon.Editor
 
             _asm.MarkLabel(endLabel);
             return result;
+        }
+
+        /// <summary>True for a member that the body of an interface method uses on its own object.</summary>
+        private static bool IsInterfaceMember(ISymbol member)
+        {
+            return !member.IsStatic && member.ContainingType?.TypeKind == TypeKind.Interface;
         }
 
         private bool NeedsClosedWorldPropertyDispatch(IPropertySymbol property, ExpressionSyntax receiver)
@@ -350,8 +380,11 @@ namespace BetterUdon.Editor
                 IPropertySymbol implementation =
                     type.FindImplementationForInterfaceMember(property) as IPropertySymbol;
 
-                if (implementation == null || implementation == property)
+                if (implementation == null)
                     return null;
+
+                if (implementation.ContainingType.TypeKind == TypeKind.Interface)
+                    return implementation.IsAbstract ? null : implementation;
 
                 return FindMostDerivedPropertyOverride(type, implementation) ?? implementation;
             }
@@ -591,11 +624,20 @@ namespace BetterUdon.Editor
 
         private IMethodSymbol FindDispatchImplementation(INamedTypeSymbol type, IMethodSymbol method)
         {
+            return ConstructLike(FindDispatchDefinition(type, method.ConstructedFrom), method);
+        }
+
+        private static IMethodSymbol FindDispatchDefinition(INamedTypeSymbol type, IMethodSymbol method)
+        {
             if (method.ContainingType.TypeKind == TypeKind.Interface)
             {
                 IMethodSymbol implementation = type.FindImplementationForInterfaceMember(method) as IMethodSymbol;
-                if (implementation == null || implementation == method)
+                if (implementation == null)
                     return null;
+
+                // The interface has a body for it that the type does not replace.
+                if (implementation.ContainingType.TypeKind == TypeKind.Interface)
+                    return implementation.IsAbstract ? null : implementation;
 
                 // FindImplementationForInterfaceMember can point at the base implementation even when
                 // a derived type overrides it. Pick the most-derived override for this exact type.
@@ -628,8 +670,12 @@ namespace BetterUdon.Editor
 
         private static bool HasSameSignature(IMethodSymbol left, IMethodSymbol right)
         {
-            if (left.Parameters.Length != right.Parameters.Length)
+            if (left.Parameters.Length != right.Parameters.Length || left.Arity != right.Arity)
                 return false;
+
+            // Compares 'T' of one method with 'T' of the other.
+            if (left.IsGenericMethod)
+                right = right.ConstructedFrom.Construct(left.TypeArguments.ToArray());
 
             for (int i = 0; i < left.Parameters.Length; i++)
             {

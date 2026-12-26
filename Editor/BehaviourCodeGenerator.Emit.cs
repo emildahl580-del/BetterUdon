@@ -275,6 +275,10 @@ namespace BetterUdon.Editor
             return slot;
         }
 
+        /// <summary>What the <c>ref</c> variables in scope refer to.</summary>
+        private readonly Dictionary<ISymbol, LValue> _referenceVariables =
+            new Dictionary<ISymbol, LValue>(SymbolEqualityComparer.Default);
+
         private Slot FindLocal(ISymbol symbol)
         {
             for (int i = _scopes.Count - 1; i >= 0; i--)
@@ -791,6 +795,12 @@ namespace BetterUdon.Editor
 
         private void EmitVariables(VariableDeclarationSyntax declaration)
         {
+            if (declaration.Type is RefTypeSyntax)
+            {
+                EmitReferenceVariables(declaration);
+                return;
+            }
+
             ITypeSymbol declaredType = Substitute(GetTypeInfo(declaration.Type).Type);
 
             foreach (VariableDeclaratorSyntax declarator in declaration.Variables)
@@ -810,6 +820,35 @@ namespace BetterUdon.Editor
 
                 BoxIfCaptured(localSymbol);
             }
+        }
+
+        /// <summary>
+        /// <c>ref int x = ref values[i]</c>. The variable is another name for <c>values[i]</c>, with the array
+        /// and index of this moment.
+        /// </summary>
+        private void EmitReferenceVariables(VariableDeclarationSyntax declaration)
+        {
+            foreach (VariableDeclaratorSyntax declarator in declaration.Variables)
+            {
+                LValue target = declarator.Initializer?.Value is RefExpressionSyntax reference
+                    ? EmitHeldLValue(reference.Expression, true)
+                    : null;
+
+                if (target != null)
+                    _referenceVariables[GetDeclaredSymbol(declarator)] = target;
+                else
+                    AddError($"'{declarator.Identifier.ValueText}' has to refer to a variable, a field or an element of an array or list.", declarator);
+            }
+        }
+
+        private bool TryGetVariable(ISymbol symbol, out LValue variable)
+        {
+            if (_referenceVariables.TryGetValue(symbol, out variable))
+                return true;
+
+            Slot local = FindLocal(symbol);
+            variable = local == null ? null : LocalLValue(local);
+            return variable != null;
         }
 
         private void EmitVariableInitializer(ILocalSymbol local, Slot slot, ExpressionSyntax initializer, SyntaxNode node)
