@@ -467,13 +467,3 @@ public class UnityTypes : BetterUdonBehaviour
 
     public void TestMathf() => Debug.Log(Mathf.Max(3, 7) + " " + Mathf.Abs(-2.5f) + " " + Mathf.FloorToInt(-1.5f));
 }
-
-[ExpectCompileError("throw is not supported")]
-public class ThrowIsRejected : BetterUdonBehaviour
-{
-    public void Run() => Fail(1);
-    private void Fail(int code)
-    {
-        if (code > 0) throw new System.Exception("no");
-    }
-}

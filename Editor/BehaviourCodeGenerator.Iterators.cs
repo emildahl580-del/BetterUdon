@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
@@ -33,7 +34,7 @@ namespace BetterUdon.Editor
         private IteratorContext CurrentIterator =>
             _iteratorContexts.Count > 0 ? _iteratorContexts.Peek() : null;
 
-        private bool TryEmitForEachIterator(ForEachStatementSyntax forEachStatement)
+        private bool TryEmitForEachIterator(CommonForEachStatementSyntax forEachStatement)
         {
             if (!(forEachStatement.Expression is InvocationExpressionSyntax invocation))
                 return false;
@@ -101,11 +102,7 @@ namespace BetterUdon.Editor
                         BoxIfCaptured(parameter);
                     }
 
-                    ILocalSymbol elementSymbol = GetDeclaredSymbol(forEachStatement) as ILocalSymbol;
-                    if (elementSymbol == null)
-                        return true;
-
-                    Slot element = DeclareLocal(elementSymbol, elementType, forEachStatement.Identifier.ValueText);
+                    Action<Slot> bindElement = DeclareLoopVariable(forEachStatement);
 
                     string loopLabel = NewLabel("iterLoop");
                     _asm.MarkLabel(loopLabel);
@@ -125,10 +122,9 @@ namespace BetterUdon.Editor
                     _asm.Jump(context.EndLabel);
 
                     _asm.MarkLabel(context.ValueLabel);
-                    Copy(context.Current, element);
-                    BoxIfCaptured(elementSymbol);
+                    bindElement(context.Current);
 
-                    _loops.Push(new LoopContext { BreakLabel = context.EndLabel, ContinueLabel = loopLabel });
+                    PushLoop(context.EndLabel, loopLabel);
                     EmitStatement(forEachStatement.Statement);
                     _loops.Pop();
 
@@ -197,10 +193,10 @@ namespace BetterUdon.Editor
                 return;
             }
 
-            if (yield.Ancestors().OfType<TryStatementSyntax>().Any())
+            if (_cleanups.Count > _returns.Peek().Cleanups)
             {
-                AddError("'yield' inside try/catch/finally is not supported yet; move the yield outside the " +
-                         "try block.", yield);
+                AddError("'yield' inside try/finally or using is not supported; move the yield outside the " +
+                         "block.", yield);
                 return;
             }
 

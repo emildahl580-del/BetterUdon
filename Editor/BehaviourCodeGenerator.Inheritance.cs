@@ -296,6 +296,12 @@ namespace BetterUdon.Editor
             if (MayPrintObject(value?.Type))
                 return EmitObjectToString(value, node);
 
+            if (UdonTypeSystem.IsUserEnum(value?.Type))
+                return EmitEnumText(value, (INamedTypeSymbol)value.Type, node);
+
+            if (UdonTypeSystem.IsNullable(value?.Type, out ITypeSymbol underlying) && UdonTypeSystem.IsUserEnum(underlying))
+                return EmitNullableEnumText(value, underlying, null, node);
+
             if (!MayHoldObject(value?.Type) || value.IsConstant)
                 return value;
 

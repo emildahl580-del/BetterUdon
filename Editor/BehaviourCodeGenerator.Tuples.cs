@@ -165,6 +165,11 @@ namespace BetterUdon.Editor
                 return;
             }
 
+            AssignParts(targets, parts, info, node);
+        }
+
+        private void AssignParts(List<object> targets, List<Slot> parts, DeconstructionInfo info, SyntaxNode node)
+        {
             for (int i = 0; i < targets.Count && parts != null && i < parts.Count; i++)
             {
                 switch (targets[i])

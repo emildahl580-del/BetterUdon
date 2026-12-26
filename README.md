@@ -397,13 +397,17 @@ Everything UdonSharp can express is covered:
 
 BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM does not have.
 
-- No `try` / `catch` / `throw`: Udon halts a behaviour on an exception and does not unwind.
+- No `catch`: Udon halts a behaviour on an exception and does not unwind. `throw new ...` logs the message as an error
+  and ends the event. The behaviour keeps working, but a behaviour that called this one continues after the call, and
+  `finally` and `using` blocks of calling methods do not run.
 - No `async` / `await`, coroutine scheduling or manual `IEnumerator` objects.
 - No runtime generics or generic behaviour components.
 - No `lock`, `unsafe`, threads or native code.
 - `record struct` needs C# 10 and list patterns need C# 11; the project compiles as C# 9, so those
   syntaxes are unavailable.
-- `foreach (var (a, b) in ...)`, `goto case`, `throw` expressions and `is int` on an `object` are not supported.
+- `checked` is not supported, because Udon does not detect overflow. `^1` and `1..3` only work directly inside `[...]`.
+- An `object` cannot be tested for one of your own structs or enums, or for a collection such as `List<int>`: Udon stores
+  those as another type. One of your own enums in an `object` counts as a number, for `is int` and when printed.
 - Static helper classes work: methods, extension methods, properties, fields and events. **Each behaviour has its
   own copy of a static variable**, because Udon programs cannot share memory. To share a value, keep it on one
   behaviour and reference that. Static constructors and static variables of generic types are not supported.

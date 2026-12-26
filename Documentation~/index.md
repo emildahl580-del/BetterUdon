@@ -412,14 +412,16 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | String interpolation | string `op_Addition` concatenation, `String.Format` for `{value,alignment:format}` |
 | Casts between number types | truncate and wrap like unchecked C# |
 | Struct operators and conversions | inlined |
-| `foreach` over arrays / `List<T>` | index loop |
+| `foreach` over arrays / `List<T>` / strings, also with `var (a, b)` | index loop |
+| `a[^1]`, `a[1..3]` | length minus index, `Array.Copy` or `Substring` |
+| `value is int` on an `object` | `Type.IsInstanceOfType` |
 | `typeof(T)` | `System.Type` heap constant |
 | `GetComponent<T>()` | Udon `SystemType` overload / marker lookup for behaviours |
 | `base.Method()` | inlined like a local method |
 | `[RecursiveMethod]` | jumpable block with software frames |
 | Generic methods and structs | monomorphised |
 | Virtual and interface calls | closed-world type-marker dispatch |
-| User enums | underlying integer |
+| User enums | underlying integer; the names are only compiled in where a value is printed |
 | Extern enums (`KeyCode`, `Space`) | real Udon enum type; compare as `(int)` |
 | Extern struct initialisers | `new Color(...)`, `new Vector3(...)` baked as values |
 
@@ -465,8 +467,13 @@ work for BetterUdon behaviours and normal Unity component types.
 
 ### 6.5 Exceptions and unsupported syntax
 
-There is no `try` / `catch` / `throw`: an exception in the Udon VM halts the behaviour and cannot be
-caught. `lock`, `unsafe`, `async` / `await`, coroutine scheduling and manual `IEnumerator` objects are
+There is no `catch`: an exception in the Udon VM halts the behaviour and cannot be caught.
+`throw new SomeException("text")` logs `SomeException: text` as an error and ends the event. The behaviour keeps
+working. A behaviour that called this one continues after the call, because Udon cannot unwind it, and the
+`finally` and `using` blocks of calling methods do not run. Within a method, `using` and `finally` run on every
+other way out: at the end, and on `return`, `break`, `continue`, `goto case` and `throw`.
+
+`checked`, `lock`, `unsafe`, `async` / `await`, coroutine scheduling and manual `IEnumerator` objects are
 also outside the compiler's model.
 
 ---
@@ -912,7 +919,9 @@ BetterUdon cannot add capabilities the runtime lacks.
 
 | Limit | Reason |
 | --- | --- |
-| No `try` / `catch` / `throw` | The VM halts on an exception and has no unwinding |
+| No `catch` | The VM halts on an exception and has no unwinding |
+| No `checked` | Udon does not detect overflow |
+| No `is` test on an `object` for own structs, own enums and collections | They are arrays and numbers in Udon |
 | No `async` / `await` / coroutines / manual `IEnumerator` | No scheduler or coroutine runtime is provided |
 | No runtime generic construction | Udon cannot instantiate a generic type at runtime |
 | No generic behaviour components | Unity component types cannot be generic |

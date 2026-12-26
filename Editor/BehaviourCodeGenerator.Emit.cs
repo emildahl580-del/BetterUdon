@@ -658,6 +658,7 @@ namespace BetterUdon.Editor
                 return;
             }
 
+            returnContext.Cleanups = _cleanups.Count;
             _returns.Push(returnContext);
             EmitBlock(body);
             _returns.Pop();
@@ -673,8 +674,7 @@ namespace BetterUdon.Editor
         {
             using (PushScope())
             {
-                foreach (StatementSyntax statement in block.Statements)
-                    EmitStatement(statement);
+                EmitStatements(block.Statements, 0);
             }
         }
 
@@ -710,7 +710,7 @@ namespace BetterUdon.Editor
                     EmitFor(forStatement);
                     break;
 
-                case ForEachStatementSyntax forEachStatement:
+                case CommonForEachStatementSyntax forEachStatement:
                     EmitForEach(forEachStatement);
                     break;
 
@@ -724,12 +724,20 @@ namespace BetterUdon.Editor
 
                 case BreakStatementSyntax _:
                     if (_loops.Count > 0)
+                    {
+                        EmitCleanups(_loops.Peek().BreakCleanups);
                         _asm.Jump(_loops.Peek().BreakLabel);
+                    }
+
                     break;
 
                 case ContinueStatementSyntax _:
                     if (_loops.Count > 0)
+                    {
+                        EmitCleanups(_loops.Peek().ContinueCleanups);
                         _asm.Jump(_loops.Peek().ContinueLabel);
+                    }
+
                     break;
 
                 case SwitchStatementSyntax switchStatement:
@@ -740,11 +748,30 @@ namespace BetterUdon.Editor
                     break;
 
                 case ThrowStatementSyntax throwStatement:
-                    AddError("throw is not supported by the BetterUdon compiler.", throwStatement);
+                    EmitThrow(throwStatement.Expression, throwStatement);
                     break;
 
                 case TryStatementSyntax tryStatement:
-                    AddError("try/catch is not supported by the BetterUdon compiler.", tryStatement);
+                    EmitTry(tryStatement);
+                    break;
+
+                case UsingStatementSyntax usingStatement:
+                    EmitUsing(usingStatement);
+                    break;
+
+                case GotoStatementSyntax gotoStatement:
+                    EmitGoto(gotoStatement);
+                    break;
+
+                case LabeledStatementSyntax labeled:
+                    EmitLabeled(labeled);
+                    break;
+
+                case CheckedStatementSyntax checkedStatement:
+                    if (checkedStatement.Keyword.IsKind(SyntaxKind.CheckedKeyword))
+                        AddError("'checked' is not supported: Udon does not detect overflow.", checkedStatement);
+
+                    EmitBlock(checkedStatement.Block);
                     break;
 
                 case LocalFunctionStatementSyntax _:
@@ -758,11 +785,13 @@ namespace BetterUdon.Editor
             }
         }
 
-        private void EmitLocalDeclaration(LocalDeclarationStatementSyntax declaration)
-        {
-            ITypeSymbol declaredType = Substitute(GetTypeInfo(declaration.Declaration.Type).Type);
+        private void EmitLocalDeclaration(LocalDeclarationStatementSyntax declaration) => EmitVariables(declaration.Declaration);
 
-            foreach (VariableDeclaratorSyntax declarator in declaration.Declaration.Variables)
+        private void EmitVariables(VariableDeclarationSyntax declaration)
+        {
+            ITypeSymbol declaredType = Substitute(GetTypeInfo(declaration.Type).Type);
+
+            foreach (VariableDeclaratorSyntax declarator in declaration.Variables)
             {
                 ILocalSymbol localSymbol = GetDeclaredSymbol(declarator) as ILocalSymbol;
                 ITypeSymbol type = Substitute(localSymbol?.Type ?? declaredType);
@@ -852,7 +881,7 @@ namespace BetterUdon.Editor
             Slot condition = EmitCondition(whileStatement.Condition);
             _asm.JumpIfFalse(condition, endLabel);
 
-            _loops.Push(new LoopContext { BreakLabel = endLabel, ContinueLabel = conditionLabel });
+            PushLoop(endLabel, conditionLabel);
             EmitStatement(whileStatement.Statement);
             _loops.Pop();
 
@@ -868,7 +897,7 @@ namespace BetterUdon.Editor
 
             _asm.MarkLabel(bodyLabel);
 
-            _loops.Push(new LoopContext { BreakLabel = endLabel, ContinueLabel = conditionLabel });
+            PushLoop(endLabel, conditionLabel);
             EmitStatement(doStatement.Statement);
             _loops.Pop();
 
@@ -916,122 +945,13 @@ namespace BetterUdon.Editor
                     _asm.JumpIfFalse(condition, endLabel);
                 }
 
-                _loops.Push(new LoopContext { BreakLabel = endLabel, ContinueLabel = incrementLabel });
+                PushLoop(endLabel, incrementLabel);
                 EmitStatement(forStatement.Statement);
                 _loops.Pop();
 
                 _asm.MarkLabel(incrementLabel);
                 foreach (ExpressionSyntax incrementor in forStatement.Incrementors)
                     EmitExpression(incrementor);
-
-                _asm.Jump(conditionLabel);
-                _asm.MarkLabel(endLabel);
-            }
-        }
-
-        private void EmitForEach(ForEachStatementSyntax forEachStatement)
-        {
-            if (TryEmitForEachIterator(forEachStatement))
-                return;
-
-            if (TryEmitForEachDictionaryKeys(forEachStatement))
-                return;
-
-            if (TryEmitForEachDictionaryCollection(forEachStatement))
-                return;
-
-            if (TryEmitForEachDictionary(forEachStatement))
-                return;
-
-            ITypeSymbol collectionType = GetType(forEachStatement.Expression);
-
-            if (TryGetListElementType(collectionType, out ITypeSymbol listElementType))
-            {
-                EmitForEachList(forEachStatement, listElementType);
-                return;
-            }
-
-            if (!(collectionType is IArrayTypeSymbol arrayType))
-            {
-                AddError("foreach is only supported over arrays and List<T>.", forEachStatement);
-                return;
-            }
-
-            // The loop keeps iterating the original array when its body reassigns the variable.
-            Slot collection = Hold(EmitExpression(forEachStatement.Expression));
-            ILocalSymbol elementSymbol = GetDeclaredSymbol(forEachStatement) as ILocalSymbol;
-
-            using (PushScope())
-            {
-                if (elementSymbol == null) return;
-                Slot element = DeclareLocal(elementSymbol, arrayType.ElementType, forEachStatement.Identifier.ValueText);
-                Slot index = NewSlot(_intType, "index");
-                Copy(IntConstant(0), index);
-
-                Slot length = PropertyAccess(collection, collectionType, "Length", _intType, forEachStatement);
-                string conditionLabel = NewLabel("feCond");
-                string incrementLabel = NewLabel("feInc");
-                string endLabel = NewLabel("feEnd");
-
-                _asm.MarkLabel(conditionLabel);
-
-                Slot isLess = EmitBinaryOperator(index, length, _intType, "op_LessThan", _boolType, forEachStatement);
-                _asm.JumpIfFalse(isLess, endLabel);
-
-                ArrayElementLValue elementAccess = new ArrayElementLValue(this, collection, index, collectionType, arrayType.ElementType);
-                Copy(elementAccess.Get(true), element);
-                BoxIfCaptured(elementSymbol);
-
-                _loops.Push(new LoopContext { BreakLabel = endLabel, ContinueLabel = incrementLabel });
-                EmitStatement(forEachStatement.Statement);
-                _loops.Pop();
-
-                _asm.MarkLabel(incrementLabel);
-                Slot one = IntConstant(1);
-                Slot incremented = EmitBinaryOperator(index, one, _intType, "op_Addition", _intType, forEachStatement);
-                Copy(incremented, index);
-
-                _asm.Jump(conditionLabel);
-                _asm.MarkLabel(endLabel);
-            }
-        }
-
-        /// <summary>
-        /// <c>foreach</c> over a <c>List&lt;T&gt;</c> iterates the live element count.
-        /// </summary>
-        private void EmitForEachList(ForEachStatementSyntax forEachStatement, ITypeSymbol elementType)
-        {
-            Slot list = Hold(EmitExpression(forEachStatement.Expression));
-            ILocalSymbol elementSymbol = GetDeclaredSymbol(forEachStatement) as ILocalSymbol;
-
-            if (elementSymbol == null)
-                return;
-
-            using (PushScope())
-            {
-                Slot element = DeclareLocal(elementSymbol, elementType, forEachStatement.Identifier.ValueText);
-                Slot index = NewSlot(_intType, "i");
-                Copy(IntConstant(0), index);
-
-                Slot count = ListCount(list);
-                string conditionLabel = NewLabel("feListCond");
-                string incrementLabel = NewLabel("feListInc");
-                string endLabel = NewLabel("feListEnd");
-
-                _asm.MarkLabel(conditionLabel);
-
-                Slot inRange = EmitBinaryOperator(index, count, _intType, "op_LessThan", _boolType, forEachStatement);
-                _asm.JumpIfFalse(inRange, endLabel);
-
-                Copy(ListElementGet(list, elementType, index), element);
-                BoxIfCaptured(elementSymbol);
-
-                _loops.Push(new LoopContext { BreakLabel = endLabel, ContinueLabel = incrementLabel });
-                EmitStatement(forEachStatement.Statement);
-                _loops.Pop();
-
-                _asm.MarkLabel(incrementLabel);
-                Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, forEachStatement), index);
 
                 _asm.Jump(conditionLabel);
                 _asm.MarkLabel(endLabel);
@@ -1051,6 +971,7 @@ namespace BetterUdon.Editor
                 Copy(ConvertTo(value, context.ReturnSlot.Type), context.ReturnSlot);
             }
 
+            EmitCleanups(context.Cleanups);
             _asm.Jump(context.EndLabel);
         }
 

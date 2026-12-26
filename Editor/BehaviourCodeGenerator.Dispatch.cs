@@ -457,6 +457,9 @@ namespace BetterUdon.Editor
                     return result;
                 }
 
+                if (NeedsRuntimeTypeTest(sourceType, targetType))
+                    return EmitRuntimeTypeTest(value, targetType, node);
+
                 bool same = SymbolEqualityComparer.Default.Equals(sourceType, targetType);
                 Copy(ConstantSlot(_boolType, same), result);
                 return result;
@@ -469,6 +472,19 @@ namespace BetterUdon.Editor
                 if (asExpression && targetType.IsValueType)
                 {
                     AddError("\x27as\x27 cannot be used with a value type.", node);
+                    return result;
+                }
+
+                if (NeedsRuntimeTypeTest(sourceType, targetType))
+                {
+                    Slot isInstance = EmitRuntimeTypeTest(value, targetType, node);
+                    if (!asExpression)
+                        return isInstance;
+
+                    string otherLabel = NewLabel("asEnd");
+                    _asm.JumpIfFalse(isInstance, otherLabel);
+                    Copy(value, result);
+                    _asm.MarkLabel(otherLabel);
                     return result;
                 }
 

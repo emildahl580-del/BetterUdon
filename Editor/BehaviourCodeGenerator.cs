@@ -56,12 +56,21 @@ namespace BetterUdon.Editor
         {
             public string BreakLabel;
             public string ContinueLabel;
+
+            /// <summary>How many <c>using</c> and <c>finally</c> blocks were open around the loop.</summary>
+            public int BreakCleanups;
+            public int ContinueCleanups;
+
+            /// <summary>The labels of a <c>switch</c>, for <c>goto case</c>. Null for a loop.</summary>
+            public SwitchContext Switch;
         }
 
         private sealed class ReturnContext
         {
             public Slot ReturnSlot;
             public string EndLabel;
+            public int Cleanups;
+            public Dictionary<ILabelSymbol, string> Labels = new Dictionary<ILabelSymbol, string>(SymbolEqualityComparer.Default);
         }
 
         public IReadOnlyList<CompileDiagnostic> Diagnostics => _diagnostics;
@@ -204,6 +213,7 @@ namespace BetterUdon.Editor
             }
 
             EmitDeferredCode();
+            RestoreStackOnThrow();
 
             // Continuous sync cannot carry arrays.
             if (SyncNeedsContinuous)
@@ -814,6 +824,10 @@ namespace BetterUdon.Editor
         {
             udonType = udonType ?? UdonTypeSystem.GetStorageTypeName(type);
             string key = udonType + "|" + DescribeConstant(value);
+
+            // The type of the slot decides how the value prints, and an enum prints a name.
+            if (UdonTypeSystem.IsUserEnum(type))
+                key += "|" + type.ToDisplayString();
 
             if (_constantSlots.TryGetValue(key, out Slot existing))
                 return existing;

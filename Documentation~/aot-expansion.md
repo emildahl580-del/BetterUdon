@@ -113,9 +113,11 @@ Reassess what pure AOT can still cover once the above land:
 
 - [—] `try`/`catch`/`finally` over VM errors. The VM halts and does not unwind; a software error model
       would be a separate runtime contract.
-- [—] `using`/`IDisposable` lowering.
+- [x] `using` and `try`/`finally`, run on every way out of the block except an exception. `throw new` logs and ends the event.
 - [x] Tuples (as `object[]` structs), deconstruction, and nullables (null or a boxed value in an object slot).
-- [ ] `foreach (var (a, b) in ...)`, `goto case`, `throw` expressions, `is int` on an `object`, `&`/`|` on `bool?`.
+- [x] `foreach (var (a, b) in ...)`, `goto`, `goto case`, `throw` expressions, `is int` on an `object`, `a[^1]`, `a[1..3]`,
+      `a?[0]`, names of enum values.
+- [ ] `&`/`|` on `bool?`.
 - [~] Pattern matching breadth. `is`, `switch` statements and switch expressions share one matcher with
       constant, relational, type, declaration, `var`, property, tuple and `and`/`or`/`not` patterns. List patterns require C# 11 while the
       project compiles as C# 9.

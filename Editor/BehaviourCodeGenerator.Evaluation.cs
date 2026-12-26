@@ -230,7 +230,8 @@ namespace BetterUdon.Editor
         /// </summary>
         private Slot ApplyImplicitConversion(ExpressionSyntax expression, Slot value)
         {
-            if (value == null)
+            // The ends of 'a[1..3]' are used as numbers, not as System.Index.
+            if (value == null || expression.Parent is RangeExpressionSyntax)
                 return value;
 
             Conversion conversion = ModelFor(expression).GetConversion(expression);

@@ -108,6 +108,7 @@ namespace UnityEngine
     {
         public static void Log(object message) => BetterUdon.Testing.TestLog.Write(message);
         public static void LogWarning(object message) => BetterUdon.Testing.TestLog.Write("[Warning] " + message);
+        public static void LogError(object message) => BetterUdon.Testing.TestLog.Write("[Error] " + message);
     }
 
     public static class Application { public static string dataPath = string.Empty; }
