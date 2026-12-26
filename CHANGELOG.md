@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 3.1.0
+
+This version adds coroutines and `async`, makes programs faster and fixes many bugs, most of them in networking. Some
+mistakes that compiled and did nothing are compile errors now, so a script can need a small change: the error says what
+to write. Recompile after the update with **Tools > BetterUdon > Compile All Programs**.
 
 ### Added
 
@@ -30,7 +34,10 @@
 - Behaviours with synced variables next to `VRCObjectSync` use continuous sync, because VRChat does not build a world with
   manual sync there. Arrays, structs and `[BetterUdonBehaviourSyncMode(Manual)]` still need another object, and the editor
   says so.
-- Synced structs send four more bytes. They tell whether the sender filled them in, and one update from another.
+- Synced structs send four more bytes. They tell whether the sender filled them in, and one update from another. Data that
+  VRChat saved for player objects with synced structs in an older version may not load.
+- Sending an event or a network event to a method that is missing, private or has the wrong form is a compile error, and so
+  are events that Udon never runs, such as `Awake`. The list is under **Fixed**.
 
 ### Fixed
 

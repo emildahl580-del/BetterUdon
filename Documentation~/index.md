@@ -1,6 +1,6 @@
 # BetterUdon — A C# to Udon Compiler for VRChat Worlds
 
-**Version 3.0.0**
+**Version 3.1.0**
 
 BetterUdon compiles C# into ordinary Udon assembly for VRChat worlds. It uses VRChat's assembler and
 runs on the stock Udon VM. There is no BetterUdon runtime, no custom interpreter and no hidden scene
@@ -24,6 +24,16 @@ it is a limitation of the transpiler's representation:
 
 BetterUdon starts from those facts. It uses **Roslyn** to understand the project's real C# and lowers a
 much larger language onto the same VM. The result is still stock Udon; the gain is in the compiler.
+
+### What 3.1 adds
+
+| Area | Before | 3.1 |
+| --- | --- | --- |
+| Code that waits | Delayed events | Coroutines, `async` and `await` |
+| Speed | | 38% fewer instructions over the benchmarks |
+| Networking mistakes | A line in VRChat's log, or nothing | Compile errors with the line in your code |
+| Late joiners | Could keep old values of synced structs | Get the values and `OnChange` |
+| `GetComponent` variants | One component | Arrays too, and your own behaviours by a base type |
 
 ### What 3.0 adds
 

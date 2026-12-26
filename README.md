@@ -176,16 +176,16 @@ a fixed point.
    https://github.com/emildahl580-del/BetterUdon.git
    ```
 
-   Pinned 3.0 release:
+   Pinned 3.1 release:
 
    ```
-   https://github.com/emildahl580-del/BetterUdon.git#v3.0.0
+   https://github.com/emildahl580-del/BetterUdon.git#v3.1.0
    ```
 
 ### Other installs
 
 - **Local clone** — `git clone https://github.com/emildahl580-del/BetterUdon.git Packages/com.betterudon`.
-- **Zip** — take `BetterUdon-3.0.0.zip` from the
+- **Zip** — take `BetterUdon-3.1.0.zip` from the
   [releases page](https://github.com/emildahl580-del/BetterUdon/releases) and extract it into `Packages/`, so that
   `Packages/com.betterudon/package.json` exists.
 - **Copy** — copy the package folder into your project's `Packages/` directory.
