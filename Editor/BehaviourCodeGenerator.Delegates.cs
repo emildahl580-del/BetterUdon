@@ -165,28 +165,9 @@ namespace BetterUdon.Editor
             if (method == null)
                 return false;
 
-            bool isLambda = method.MethodKind == MethodKind.AnonymousFunction;
-
-            if ((!isLambda && method.MethodKind != MethodKind.Ordinary && method.MethodKind != MethodKind.LocalFunction) || method.IsGenericMethod ||
-                method.Parameters.Length != invoke.Parameters.Length ||
-                !SymbolEqualityComparer.Default.Equals(Substitute(method.ReturnType), Substitute(invoke.ReturnType)))
-            {
-                AddError($"Delegate target '{method.Name}' does not match the delegate signature.", node);
-                return false;
-            }
-
-            for (int i = 0; i < invoke.Parameters.Length; i++)
-            {
-                IParameterSymbol expected = invoke.Parameters[i];
-                IParameterSymbol actual = method.Parameters[i];
-
-                if (expected.RefKind != RefKind.None || actual.RefKind != RefKind.None ||
-                    !SymbolEqualityComparer.Default.Equals(Substitute(expected.Type), Substitute(actual.Type)))
-                {
-                    AddError($"Delegate target '{method.Name}' does not match parameter '{expected.Name}'.", node);
-                    return false;
-                }
-            }
+            // A generic method is a different handler for each set of type arguments.
+            if (method.IsGenericMethod)
+                method = method.ConstructedFrom.Construct(method.TypeArguments.Select(Substitute).ToArray());
 
             if (HasNoInstance(method))
                 return true;
@@ -243,7 +224,7 @@ namespace BetterUdon.Editor
             bool isGenericMember = method.MethodKind == MethodKind.Ordinary && containingType.IsGenericType;
 
             if (isGenericMember)
-                method = method.OriginalDefinition;
+                method = ConstructLike(method.OriginalDefinition, method);
 
             if (!_delegateMethodNumbers.TryGetValue(method, out int number))
             {
@@ -321,10 +302,41 @@ namespace BetterUdon.Editor
             }
         }
 
+        /// <summary>
+        /// Delegates with the same description share a dispatcher. References are all described as
+        /// <c>object</c>, because C# lets an <c>Action&lt;Animal&gt;</c> be used as an <c>Action&lt;Dog&gt;</c>.
+        /// </summary>
         private string DescribeSignature(IMethodSymbol method)
         {
-            return Substitute(method.ReturnType).ToDisplayString() + "(" +
-                   string.Join(",", method.Parameters.Select(parameter => Substitute(parameter.Type).ToDisplayString())) + ")";
+            return DelegateSlotType(method.ReturnType).ToDisplayString() + "(" + string.Join(",", method.Parameters.Select(parameter =>
+                (IsReference(parameter) ? "ref " : "") + DelegateSlotType(parameter.Type).ToDisplayString())) + ")";
+        }
+
+        private ITypeSymbol DelegateSlotType(ITypeSymbol type)
+        {
+            type = Substitute(type);
+            return type.IsReferenceType ? _objectType : type;
+        }
+
+        /// <summary>A value from a dispatcher as the type that the program works with.</summary>
+        private Slot FromDelegateSlot(Slot value, ITypeSymbol type)
+        {
+            type = Substitute(type);
+            return value == null || SymbolEqualityComparer.Default.Equals(value.Type, type) ? value : Rebox(value, type);
+        }
+
+        /// <summary>Calls the handlers of a delegate. New values of ref parameters replace the arguments.</summary>
+        private Slot EmitDelegateCall(IMethodSymbol invoke, Slot delegateValue, List<Slot> arguments)
+        {
+            Slot result = EmitBlockCall(GetDelegateDispatcher(invoke).Block, delegateValue, arguments);
+
+            for (int i = 0; i < arguments.Count; i++)
+            {
+                if (IsReference(invoke.Parameters[i]))
+                    arguments[i] = FromDelegateSlot(arguments[i], invoke.Parameters[i].Type);
+            }
+
+            return FromDelegateSlot(result, invoke.ReturnType);
         }
 
         private Slot CreateDelegateEntry(Slot target, int methodId, Slot closure = null)
@@ -608,21 +620,28 @@ namespace BetterUdon.Editor
             Slot ids = Hold(forcedReceiver ?? EmitExpression(invocation.Expression));
 
             int lastSideEffect = LastSideEffect(invocation.ArgumentList);
-            List<Slot> arguments = invocation.ArgumentList.Arguments
-                .Select((argument, i) => Hold(EmitExpression(argument.Expression), i < lastSideEffect))
-                .ToList();
+            SeparatedSyntaxList<ArgumentSyntax> written = invocation.ArgumentList.Arguments;
 
-            if (arguments.Count != signature.Parameters.Length)
+            if (written.Count != signature.Parameters.Length || written.Any(argument => argument.NameColon != null))
             {
-                AddError($"Delegate invocation expects {signature.Parameters.Length} argument(s).", invocation);
+                AddError($"Calling a delegate needs all {signature.Parameters.Length} argument(s), in order and without names.", invocation);
                 return null;
             }
+
+            LValue[] references = new LValue[written.Count];
+            List<Slot> arguments = new List<Slot>();
+
+            for (int i = 0; i < written.Count; i++)
+                arguments.Add(IsReference(signature.Parameters[i])
+                    ? EmitReferenceArgument(written[i], signature.Parameters[i], out references[i])
+                    : Hold(EmitExpression(written[i].Expression), i < lastSideEffect));
 
             if (ids == null)
                 return null;
 
-            arguments.Insert(0, ids);
-            return EmitBlockCall(GetDelegateDispatcher(signature).Block, arguments);
+            Slot result = EmitDelegateCall(signature, ids, arguments);
+            WriteReferences(references, arguments);
+            return result;
         }
 
         private DelegateDispatcher GetDelegateDispatcher(IMethodSymbol invoke)
@@ -645,10 +664,15 @@ namespace BetterUdon.Editor
             block.ParameterSlots.Add(NewSlot(_objectArrayType, "delegateEntriesParam"));
 
             foreach (IParameterSymbol parameter in invoke.Parameters)
-                block.ParameterSlots.Add(NewSlot(parameter.Type, "delegateParam"));
+            {
+                if (IsReference(parameter))
+                    block.ReferenceParameters.Add(block.ParameterSlots.Count);
+
+                block.ParameterSlots.Add(NewSlot(DelegateSlotType(parameter.Type), "delegateParam"));
+            }
 
             if (!invoke.ReturnsVoid)
-                block.ReturnSlot = NewSlot(invoke.ReturnType, "delegateResult");
+                block.ReturnSlot = NewSlot(DelegateSlotType(invoke.ReturnType), "delegateResult");
 
             _currentBlock = block;
 
@@ -683,7 +707,7 @@ namespace BetterUdon.Editor
             _asm.MarkLabel(block.Label);
 
             if (block.ReturnSlot != null)
-                EmitDefaultValue(block.ReturnSlot, invoke.ReturnType);
+                EmitDefaultValue(block.ReturnSlot, block.ReturnSlot.Type);
 
             string notNullLabel = NewLabel("delegateNotNull");
             Slot isNull = EmitBinaryOperator(entries, ConstantSlot(_objectType, null), _objectType,
@@ -740,7 +764,10 @@ namespace BetterUdon.Editor
             Extern($"{UdonReceiverType}.__SendCustomEvent__SystemString__SystemVoid", "delegate of another behaviour");
 
             if (block.ReturnSlot != null)
-                Copy(EmitReadBehaviourMember(owner, name + "_result", invoke.ReturnType, null), block.ReturnSlot);
+                Copy(EmitReadBehaviourMember(owner, name + "_result", block.ReturnSlot.Type, null), block.ReturnSlot);
+
+            foreach (int i in block.ReferenceParameters)
+                Copy(EmitReadBehaviourMember(owner, name + "_" + (i - 1), block.ParameterSlots[i].Type, null), block.ParameterSlots[i]);
         }
 
         /// <summary>
@@ -775,12 +802,16 @@ namespace BetterUdon.Editor
 
                 string name = DelegateEventName(dispatcher.Signature);
                 CallableBlock block = dispatcher.Block;
-                List<Slot> arguments = block.ParameterSlots
+                List<Slot> parameters = block.ParameterSlots
                     .Select((slot, i) => GetParameterSlot(name + (i == 0 ? "_entries" : "_" + (i - 1)), slot.Type))
                     .ToList();
+                List<Slot> arguments = new List<Slot>(parameters);
 
                 _asm.MarkEntryPoint(name);
                 Slot result = EmitBlockCall(block, arguments);
+
+                foreach (int i in block.ReferenceParameters)
+                    Copy(arguments[i], parameters[i]);
 
                 if (result != null)
                     Copy(result, GetParameterSlot(name + "_result", block.ReturnSlot.Type));
@@ -836,7 +867,9 @@ namespace BetterUdon.Editor
             Slot matches = EmitBinaryOperator(dispatcher.Id, IntConstant(handler.Id), _intType, "op_Equality", _boolType, node);
             _asm.JumpIfFalse(matches, notThisLabel);
 
-            List<Slot> arguments = block.ParameterSlots.Skip(1).ToList();
+            List<Slot> arguments = block.ParameterSlots.Skip(1)
+                .Select((slot, i) => FromDelegateSlot(slot, method.Parameters[i].Type))
+                .ToList();
             Slot value;
 
             using (PushCapturedScope(method, dispatcher.Closure))
@@ -857,6 +890,9 @@ namespace BetterUdon.Editor
 
             if (block.ReturnSlot != null && value != null)
                 Copy(ConvertTo(value, block.ReturnSlot.Type), block.ReturnSlot);
+
+            foreach (int i in block.ReferenceParameters)
+                Copy(ConvertTo(arguments[i - 1], block.ParameterSlots[i].Type), block.ParameterSlots[i]);
 
             _asm.Jump(dispatcher.NextLabel);
             _asm.MarkLabel(notThisLabel);

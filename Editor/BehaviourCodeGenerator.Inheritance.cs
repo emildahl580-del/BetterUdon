@@ -147,12 +147,29 @@ namespace BetterUdon.Editor
         private T SubstituteMember<T>(T member) where T : class, ISymbol
         {
             ITypeSymbol containing = Substitute(member.ContainingType);
+            T result = member;
 
-            if (SymbolEqualityComparer.Default.Equals(containing, member.ContainingType))
-                return member;
+            if (!SymbolEqualityComparer.Default.Equals(containing, member.ContainingType))
+                result = containing.GetMembers(member.Name).OfType<T>()
+                    .FirstOrDefault(m => SymbolEqualityComparer.Default.Equals(m.OriginalDefinition, member.OriginalDefinition)) ?? member;
 
-            return containing.GetMembers(member.Name).OfType<T>()
-                .FirstOrDefault(m => SymbolEqualityComparer.Default.Equals(m.OriginalDefinition, member.OriginalDefinition)) ?? member;
+            return result is IMethodSymbol { IsGenericMethod: true } generic && member is IMethodSymbol method
+                ? (T)generic.ConstructedFrom.Construct(method.TypeArguments.Select(Substitute).ToArray())
+                : result;
+        }
+
+        /// <summary>The method with the type arguments of <paramref name="call"/>, when it is generic.</summary>
+        private static IMethodSymbol ConstructLike(IMethodSymbol method, IMethodSymbol call)
+        {
+            return method != null && method.IsGenericMethod && method.TypeParameters.Length == call.TypeArguments.Length
+                ? method.ConstructedFrom.Construct(call.TypeArguments.ToArray())
+                : method;
+        }
+
+        /// <summary>True for a parameter whose value goes back to the caller.</summary>
+        private static bool IsReference(IParameterSymbol parameter)
+        {
+            return parameter.RefKind == RefKind.Ref || parameter.RefKind == RefKind.Out;
         }
 
         /// <summary>The most specific type that is known for the receiver of a call.</summary>
@@ -169,6 +186,11 @@ namespace BetterUdon.Editor
 
         /// <summary>The implementation that an object of exactly this class uses. It can be abstract or null.</summary>
         private static IMethodSymbol FindImplementation(INamedTypeSymbol type, IMethodSymbol method)
+        {
+            return ConstructLike(FindImplementationDefinition(type, method.ConstructedFrom), method);
+        }
+
+        private static IMethodSymbol FindImplementationDefinition(INamedTypeSymbol type, IMethodSymbol method)
         {
             if (method.ContainingType.TypeKind == TypeKind.Interface)
             {
@@ -205,7 +227,7 @@ namespace BetterUdon.Editor
                 !SymbolEqualityComparer.Default.Equals(candidate, type.OriginalDefinition) &&
                 DerivesFromDefinition(candidate, type) &&
                 candidate.GetMembers(known.Name).OfType<IMethodSymbol>()
-                    .Any(m => m.IsOverride && m.Parameters.Length == known.Parameters.Length)));
+                    .Any(m => m.IsOverride && m.Arity == known.Arity && m.Parameters.Length == known.Parameters.Length)));
         }
 
         /// <summary>Calls a method or accessor on an object, choosing the implementation like C# does.</summary>
@@ -328,12 +350,9 @@ namespace BetterUdon.Editor
         /// <summary>Runs one implementation, without looking at the class of the object.</summary>
         private Slot EmitExactCall(IMethodSymbol implementation, Slot receiver, List<Slot> arguments, SyntaxNode node)
         {
-            if (implementation == null || implementation.IsAbstract || implementation.ContainingType.TypeKind == TypeKind.Interface)
+            if (implementation == null || implementation.IsAbstract)
             {
-                AddError(implementation == null || implementation.IsAbstract
-                    ? "This member has no implementation."
-                    : $"'{implementation.Name}' has its implementation in the interface '{implementation.ContainingType.Name}', which is " +
-                      "not supported.", node);
+                AddError("This member has no implementation.", node);
                 return implementation == null || implementation.ReturnsVoid ? null : NewSlot(implementation.ReturnType, "bad");
             }
 
@@ -414,8 +433,6 @@ namespace BetterUdon.Editor
         private Slot EmitVirtualCall(IMethodSymbol method, INamedTypeSymbol type, Slot receiver, List<Slot> arguments, SyntaxNode node)
         {
             string problem =
-                method.IsGenericMethod ? "is generic" :
-                method.Parameters.Any(p => p.RefKind != RefKind.None) ? "has ref, out or in parameters" :
                 method.RefKind != RefKind.None ? "returns a reference" : null;
 
             if (problem != null)
@@ -430,13 +447,18 @@ namespace BetterUdon.Editor
                 return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
             }
 
-            while (method.OverriddenMethod != null)
-                method = method.OverriddenMethod;
+            // Overrides are found by the definition of a generic method, and called with the same type arguments.
+            IMethodSymbol root = method.ConstructedFrom;
+
+            while (root.OverriddenMethod != null)
+                root = root.OverriddenMethod;
+
+            method = ConstructLike(root, method);
 
             ObjectDispatcher dispatcher = GetObjectDispatcher(method, type, method.Parameters.Select(p => p.Type),
                 method.ReturnsVoid ? null : method.ReturnType);
 
-            return EmitBlockCall(dispatcher.Block, arguments.Prepend(receiver).ToList());
+            return EmitBlockCall(dispatcher.Block, receiver, arguments);
         }
 
         private ObjectDispatcher GetObjectDispatcher(IMethodSymbol method, INamedTypeSymbol type,
@@ -465,6 +487,12 @@ namespace BetterUdon.Editor
             if (returnType != null)
                 block.ReturnSlot = NewSlot(returnType, "objectResult");
 
+            for (int i = 0; method != null && i < method.Parameters.Length; i++)
+            {
+                if (IsReference(method.Parameters[i]))
+                    block.ReferenceParameters.Add(i + 1);
+            }
+
             _currentBlock = block;
             int start = _asm.Lines.Count;
             _asm.MarkLabel(block.Label);
@@ -487,7 +515,8 @@ namespace BetterUdon.Editor
         {
             bool any = false;
 
-            for (int i = 0; i < _objectDispatchers.Count; i++)
+            // A generic method that calls itself with ever larger types would add dispatchers forever.
+            for (int i = 0; i < _objectDispatchers.Count && !_genericExplosionReported; i++)
             {
                 ObjectDispatcher dispatcher = _objectDispatchers[i];
                 List<INamedTypeSymbol> pending = GetPossibleClasses(dispatcher.Type).Where(type => dispatcher.Compiled.Add(type)).ToList();
@@ -524,13 +553,17 @@ namespace BetterUdon.Editor
             _asm.Jump(nextLabel);
             _asm.MarkLabel(matchLabel);
 
+            List<Slot> arguments = block.ParameterSlots.Skip(1).ToList();
             Slot value = dispatcher.Method == null
                 ? ConstantSlot(_boolType, true)
-                : EmitExactCall(implementation, block.ParameterSlots[0], block.ParameterSlots.Skip(1).ToList(),
+                : EmitExactCall(implementation, block.ParameterSlots[0], arguments,
                     dispatcher.Method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
 
             if (block.ReturnSlot != null && value != null)
                 Copy(ConvertTo(value, block.ReturnSlot.Type), block.ReturnSlot);
+
+            foreach (int i in block.ReferenceParameters)
+                Copy(ConvertTo(arguments[i - 1], block.ParameterSlots[i].Type), block.ParameterSlots[i]);
 
             _asm.Jump(dispatcher.EndLabel);
             _asm.MarkLabel(nextLabel);

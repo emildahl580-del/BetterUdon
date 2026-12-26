@@ -24,6 +24,9 @@ namespace BetterUdon.Editor
             public Slot ReturnAddress;
             public readonly List<Slot> ParameterSlots = new List<Slot>();
 
+            /// <summary>The positions of ref and out parameters in <see cref="ParameterSlots"/>.</summary>
+            public readonly List<int> ReferenceParameters = new List<int>();
+
             /// <summary>Slots allocated while the block was compiled.</summary>
             public readonly List<Slot> Locals = new List<Slot>();
 
@@ -119,11 +122,8 @@ namespace BetterUdon.Editor
 
             foreach (IParameterSymbol parameter in method.Parameters)
             {
-                if (parameter.RefKind != RefKind.None)
-                {
-                    AddError($"'{method.Name}' is recursive, so its parameters cannot be ref/out/in.",
-                        method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
-                }
+                if (IsReference(parameter))
+                    info.ReferenceParameters.Add(info.ParameterSlots.Count);
 
                 info.ParameterSlots.Add(NewSlot(parameter.Type, "recParam"));
             }
@@ -225,12 +225,28 @@ namespace BetterUdon.Editor
                 return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
             }
 
-            if (instance != null)
-                arguments = arguments.Prepend(instance).ToList();
-
-            return EmitBlockCall(info, arguments);
+            return EmitBlockCall(info, instance, arguments);
         }
 
+        /// <summary>Calls a block whose first parameter is the object, unless <paramref name="instance"/> is null.</summary>
+        private Slot EmitBlockCall(CallableBlock block, Slot instance, List<Slot> arguments)
+        {
+            if (instance == null)
+                return EmitBlockCall(block, arguments);
+
+            List<Slot> all = arguments.Prepend(instance).ToList();
+            Slot result = EmitBlockCall(block, all);
+
+            foreach (int i in block.ReferenceParameters)
+                arguments[i - 1] = all[i];
+
+            return result;
+        }
+
+        /// <summary>
+        /// Calls a block. The entries of <paramref name="arguments"/> for ref and out parameters are replaced
+        /// by the values that the parameters have at the end of the call.
+        /// </summary>
         private Slot EmitBlockCall(CallableBlock block, List<Slot> arguments)
         {
             CallableBlock caller = _currentBlock;
@@ -287,6 +303,12 @@ namespace BetterUdon.Editor
             {
                 result = NewSlot(block.ReturnSlot.Type, "recResult");
                 Copy(block.ReturnSlot, result);
+            }
+
+            foreach (int i in block.ReferenceParameters)
+            {
+                arguments[i] = NewSlot(block.ParameterSlots[i].Type, "recReference");
+                Copy(block.ParameterSlots[i], arguments[i]);
             }
 
             if (frame != null)

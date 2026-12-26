@@ -34,6 +34,13 @@
 - Static constructors, and static variables of generic types.
 - Nested initializers: `new Outer { inner = { sizes = { [1] = 4 }, list = { 2, 3 } } }`.
 - Array initializers without `new`: `int[] a = { 1, 2 };`, for locals and fields.
+- Virtual and interface methods that are generic or have `ref`/`out` parameters, on classes and behaviours, and
+  interface methods with a body.
+- `[RecursiveMethod]` with `ref` and `out` parameters.
+- `ref` variables: `ref int x = ref values[i];`, `out _`, and `ref`/`out` parameters of constructors.
+- Delegates with `ref`/`out` parameters, generic methods as delegates, and assigning an `Action<Animal>` to an
+  `Action<Dog>` or a `Func<Dog>` to a `Func<Animal>`.
+- `Deconstruct` as an extension or virtual method, and in positional patterns: `size is (1, var height)`.
 - Lambdas as return values, and the `default` literal.
 
 ### Changed

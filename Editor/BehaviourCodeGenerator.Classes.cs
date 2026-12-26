@@ -99,7 +99,7 @@ namespace BetterUdon.Editor
                 .OrderBy(candidate => candidate.Parameters.Length)
                 .FirstOrDefault();
 
-            RunConstructor(constructor, _thisSlot, EmitConstructorArguments(constructor, null, node), node);
+            RunConstructor(constructor, _thisSlot, EmitConstructorArguments(constructor, null, node, out _), node);
         }
 
         /// <summary>Runs the initializers that <paramref name="type"/> itself declares, on <c>this</c>.</summary>
@@ -212,6 +212,8 @@ namespace BetterUdon.Editor
 
             if (member.ContainingType.TypeKind != TypeKind.Interface)
                 implementation = member;
+            else if (member is IMethodSymbol method)
+                implementation = ConstructLike(receiver.Type.FindImplementationForInterfaceMember(method.ConstructedFrom) as IMethodSymbol, method) as T;
             else
                 implementation = receiver.Type.FindImplementationForInterfaceMember(member) as T;
 

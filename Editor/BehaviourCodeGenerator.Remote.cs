@@ -39,7 +39,9 @@ namespace BetterUdon.Editor
         /// <summary>Inlines a method body with the receiver bound as <c>this</c>.</summary>
         private Slot InlineRemoteMethod(IMethodSymbol method, Slot receiver, List<Slot> arguments, SyntaxNode node)
         {
-            return InlineRemoteMethod(method, receiver, arguments, node, out _);
+            Slot result = InlineRemoteMethod(method, receiver, arguments, node, out List<Slot> parameterSlots);
+            ReplaceReferences(method, arguments, parameterSlots);
+            return result;
         }
 
         private Slot InlineRemoteMethod(IMethodSymbol method, Slot receiver, List<Slot> arguments, SyntaxNode node,
@@ -48,8 +50,13 @@ namespace BetterUdon.Editor
             Slot previousReceiver = _remoteReceiver;
             ITypeSymbol previousType = _remoteType;
 
-            _remoteReceiver = receiver;
-            _remoteType = method.ContainingType;
+            // The body of an interface method only knows the interface, so what it uses is dispatched again.
+            bool isInterface = method.ContainingType.TypeKind == TypeKind.Interface;
+            _remoteReceiver = isInterface ? null : receiver;
+            _remoteType = isInterface ? null : method.ContainingType;
+
+            if (isInterface)
+                receiver = Rebox(receiver, method.ContainingType);
 
             try
             {

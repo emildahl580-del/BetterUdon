@@ -152,20 +152,47 @@ namespace BetterUdon.Editor
             {
                 parts = elements.Select(element => ReadStructField(value, value.Type, element)).ToList();
             }
-            else if (IsUserDefinedMethod(info.Method) && UdonTypeSystem.HasLayout(value.Type) && !info.Method.IsStatic)
+            else if (CanDeconstruct(value.Type, info.Method))
             {
-                if (UdonTypeSystem.IsUserClass(value.Type) && IsDispatched(SubstituteMember(info.Method), (INamedTypeSymbol)value.Type))
-                    AddError($"'{info.Method.Name}' has out parameters, which is not supported for virtual and interface calls.", node);
-
-                InlineMethod(info.Method, value, new List<Slot>(), node, out parts);
+                parts = EmitDeconstruct(value, info.Method, node);
             }
             else
             {
-                AddError($"'{value.Type}' cannot be deconstructed. Tuples and structs with a Deconstruct method are supported.", node);
+                AddError($"'{value.Type}' cannot be deconstructed. Tuples, and classes and structs with a Deconstruct method, are supported.", node);
                 return;
             }
 
             AssignParts(targets, parts, info, node);
+        }
+
+        private bool CanDeconstruct(ITypeSymbol type, IMethodSymbol method)
+        {
+            return method != null && IsUserDefinedMethod(method) &&
+                   (method.IsStatic || method.ReducedFrom != null || UdonTypeSystem.HasLayout(type));
+        }
+
+        /// <summary>Calls <c>Deconstruct</c>, which can be an extension method, and returns its out parameters.</summary>
+        private List<Slot> EmitDeconstruct(Slot value, IMethodSymbol method, SyntaxNode node)
+        {
+            if (method.ReducedFrom != null)
+                method = UnreduceExtension(method);
+
+            method = SubstituteMember(method);
+            List<Slot> arguments = method.Parameters.Select(parameter => EmitDefaultValueSlot(Substitute(parameter.Type))).ToList();
+
+            if (method.IsStatic)
+            {
+                arguments[0] = value;
+                InlineMethod(method, null, arguments, node);
+                return arguments.Skip(1).ToList();
+            }
+
+            if (UdonTypeSystem.IsUserClass(value.Type))
+                EmitObjectCall(method, value, arguments, node);
+            else
+                InlineMethod(method, value, arguments, node);
+
+            return arguments;
         }
 
         private void AssignParts(List<object> targets, List<Slot> parts, DeconstructionInfo info, SyntaxNode node)

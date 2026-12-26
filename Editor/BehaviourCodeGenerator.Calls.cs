@@ -226,37 +226,9 @@ namespace BetterUdon.Editor
 
                 IParameterSymbol parameter = method.Parameters[target];
 
-                if (argument.Expression is DeclarationExpressionSyntax declaration)
+                if (IsReference(parameter))
                 {
-                    // out var x = ...
-                    ILocalSymbol declaredLocal = GetDeclaredSymbol(declaration.Designation) as ILocalSymbol;
-                    if (declaredLocal == null)
-                    {
-                        AddError("Unable to declare the out variable.", argument);
-                        continue;
-                    }
-
-                    Slot local = DeclareLocal(declaredLocal, Substitute(declaredLocal.Type), declaredLocal.Name);
-                    bound[target] = local;
-                    BoxIfCaptured(declaredLocal);
-                    refTargets[target] = LocalLValue(FindLocal(declaredLocal));
-                    continue;
-                }
-
-                if (parameter.RefKind == RefKind.Ref || parameter.RefKind == RefKind.Out)
-                {
-                    // The reference is taken here: neither later arguments nor the callee can redirect it.
-                    LValue target_LValue = EmitHeldLValue(argument.Expression, true);
-
-                    if (target_LValue == null)
-                    {
-                        AddError($"The argument for '{parameter.Name}' must be a variable because it is passed by reference.", argument);
-                        bound[target] = EmitExpression(argument.Expression);
-                        continue;
-                    }
-
-                    refTargets[target] = target_LValue;
-                    bound[target] = target_LValue.Get(false);
+                    bound[target] = EmitReferenceArgument(argument, parameter, out refTargets[target]);
                     continue;
                 }
 
@@ -302,10 +274,17 @@ namespace BetterUdon.Editor
                 return EmitEnumText(instance, (INamedTypeSymbol)instance.Type, invocation);
 
             if (instance != null && TryEmitObjectInvocation(ref method, instance, arguments, invocation, out Slot objectCall))
+            {
+                WriteReferences(refTargets, arguments);
                 return objectCall;
+            }
 
             if (NeedsClosedWorldDispatch(method, instance, invocation))
-                return EmitClosedWorldDispatch(method, instance, arguments, invocation);
+            {
+                Slot dispatched = EmitClosedWorldDispatch(method, instance, arguments, invocation);
+                WriteReferences(refTargets, arguments);
+                return dispatched;
+            }
 
             if (isUserMethod && IsRecursiveMethod(method))
             {
@@ -317,7 +296,9 @@ namespace BetterUdon.Editor
                     return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
                 }
 
-                return EmitRecursiveCall(method, onObject ? instance : null, arguments, invocation);
+                Slot recursive = EmitRecursiveCall(method, onObject ? instance : null, arguments, invocation);
+                WriteReferences(refTargets, arguments);
+                return recursive;
             }
 
             if (isUserMethod)
@@ -339,23 +320,11 @@ namespace BetterUdon.Editor
                     return NewSlot(method.ReturnType, "bad");
                 }
 
-                List<Slot> parameterSlots;
                 Slot result = remoteCall
-                    ? InlineRemoteMethod(method, instance, arguments, invocation, out parameterSlots)
-                    : InlineMethod(method, instance, arguments, invocation, out parameterSlots);
+                    ? InlineRemoteMethod(method, instance, arguments, invocation)
+                    : InlineMethod(method, instance, arguments, invocation);
 
-                // Write ref/out parameters back into the caller's variables.
-                if (refTargets.Length > 0 && parameterSlots != null)
-                {
-                    for (int i = 0; i < refTargets.Length && i < parameterSlots.Count; i++)
-                    {
-                        if (refTargets[i] == null || parameterSlots[i] == null)
-                            continue;
-
-                        refTargets[i].Set(parameterSlots[i]);
-                    }
-                }
-
+                WriteReferences(refTargets, arguments);
                 return result;
             }
 
@@ -948,7 +917,72 @@ namespace BetterUdon.Editor
 
         private Slot InlineMethod(IMethodSymbol method, Slot instance, List<Slot> arguments, SyntaxNode node)
         {
-            return InlineMethodCore(method, instance, arguments, node, out _);
+            Slot result = InlineMethodCore(method, instance, arguments, node, out List<Slot> parameterSlots);
+            ReplaceReferences(method, arguments, parameterSlots);
+            return result;
+        }
+
+        /// <summary>
+        /// The current value of a ref or out argument, and the variable that gets the new one. The reference
+        /// is taken here: neither later arguments nor the called method can redirect it.
+        /// </summary>
+        private Slot EmitReferenceArgument(ArgumentSyntax argument, IParameterSymbol parameter, out LValue target)
+        {
+            if (argument.Expression is DeclarationExpressionSyntax { Designation: SingleVariableDesignationSyntax _ } declaration)
+            {
+                // out var x
+                ILocalSymbol variable = (ILocalSymbol)GetDeclaredSymbol(declaration.Designation);
+                Slot local = DeclareLocal(variable, Substitute(variable.Type), variable.Name);
+                BoxIfCaptured(variable);
+                target = LocalLValue(FindLocal(variable));
+                return local;
+            }
+
+            target = EmitHeldLValue(argument.Expression, true);
+
+            if (target != null)
+                return target.Get(false);
+
+            AddError($"The argument for '{parameter.Name}' must be a variable because it is passed by reference.", argument);
+            return EmitExpression(argument.Expression);
+        }
+
+        /// <summary>
+        /// Puts the final values of ref and out parameters into the list of arguments, where the caller of
+        /// a method finds them.
+        /// </summary>
+        private static void ReplaceReferences(IMethodSymbol method, List<Slot> arguments, List<Slot> parameterSlots)
+        {
+            for (int i = 0; parameterSlots != null && i < parameterSlots.Count && i < arguments.Count; i++)
+            {
+                if (IsReference(method.Parameters[i]))
+                    arguments[i] = parameterSlots[i];
+            }
+        }
+
+        /// <summary>Writes the final values of ref and out parameters to the caller's variables.</summary>
+        private static void WriteReferences(LValue[] targets, List<Slot> values)
+        {
+            for (int i = 0; i < targets.Length && i < values.Count; i++)
+            {
+                if (targets[i] != null && values[i] != null)
+                    targets[i].Set(values[i]);
+            }
+        }
+
+        private const int MaxTypeNesting = 12;
+
+        private static int NestingDepth(ITypeSymbol type)
+        {
+            switch (type)
+            {
+                case IArrayTypeSymbol array:
+                    return 1 + NestingDepth(array.ElementType);
+                case INamedTypeSymbol named when named.IsGenericType:
+                    return 1 + named.TypeArguments.Select(NestingDepth).DefaultIfEmpty().Max();
+                default:
+                    return 0;
+            }
         }
 
         private Slot InlineMethodCore(IMethodSymbol method, Slot instance, List<Slot> arguments, SyntaxNode node, out List<Slot> parameterSlots)
@@ -964,11 +998,15 @@ namespace BetterUdon.Editor
             {
                 _genericInstantiations.Add(method);
 
-                if (_genericInstantiations.Count > BetterUdonComplexity.GenericBudget && !_genericExplosionReported)
+                bool tooDeep = method.TypeArguments.Any(type => NestingDepth(type) > MaxTypeNesting);
+
+                if ((tooDeep || _genericInstantiations.Count > BetterUdonComplexity.GenericBudget) && !_genericExplosionReported)
                 {
                     _genericExplosionReported = true;
-                    AddError($"This behaviour contains more than {_genericInstantiations.Count} generic " +
-                             "method instantiations. Reduce generic breadth or split the behaviour.",
+                    AddError(tooDeep
+                        ? $"The generic method '{method.Name}' calls itself with a larger type every time, which is not supported."
+                        : $"This behaviour contains more than {_genericInstantiations.Count} generic " +
+                          "method instantiations. Reduce generic breadth or split the behaviour.",
                         node);
                 }
             }
@@ -1069,8 +1107,15 @@ namespace BetterUdon.Editor
             ITypeSymbol type = GetType(creationExpression);
 
             IMethodSymbol constructor = GetSymbolInfo(creationExpression).Symbol as IMethodSymbol;
-            List<Slot> arguments = EmitConstructorArguments(constructor, argumentList, creationExpression);
+            List<Slot> arguments = EmitConstructorArguments(constructor, argumentList, creationExpression, out LValue[] references);
+            Slot created = EmitObjectCreation(creationExpression, type, constructor, arguments, argumentList, initializer);
+            WriteReferences(references, arguments);
+            return created;
+        }
 
+        private Slot EmitObjectCreation(ExpressionSyntax creationExpression, ITypeSymbol type, IMethodSymbol constructor,
+            List<Slot> arguments, ArgumentListSyntax argumentList, InitializerExpressionSyntax initializer)
+        {
             // Dictionary<K,V> is lowered to [ keys, values, count ].
             if (TryGetDictionaryTypes(type, out ITypeSymbol dictionaryKeyType, out ITypeSymbol dictionaryValueType))
             {

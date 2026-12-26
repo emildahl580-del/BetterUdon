@@ -3,6 +3,7 @@ using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace BetterUdon.Editor
 {
@@ -231,9 +232,17 @@ namespace BetterUdon.Editor
                         _asm.JumpIfFalse(EmitPattern(element, Substitute(elements[i].Type), positional[i].Pattern), endLabel);
                     }
                 }
+                else if (ModelFor(pattern).GetOperation(pattern) is IRecursivePatternOperation { DeconstructSymbol: IMethodSymbol deconstruct } &&
+                         CanDeconstruct(type, deconstruct))
+                {
+                    List<Slot> parts = EmitDeconstruct(typed, deconstruct, pattern);
+
+                    for (int i = 0; i < parts.Count && i < positional.Count; i++)
+                        _asm.JumpIfFalse(EmitPattern(parts[i], parts[i].Type, positional[i].Pattern), endLabel);
+                }
                 else
                 {
-                    AddError("Positional patterns are only supported on tuples.", pattern.PositionalPatternClause);
+                    AddError($"'{type}' has no Deconstruct method that a positional pattern can use.", pattern.PositionalPatternClause);
                 }
             }
 

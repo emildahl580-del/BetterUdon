@@ -416,7 +416,7 @@ namespace BetterUdon.Editor
         private Slot CallDelegate(IMethodSymbol method, int parameter, Slot handler, params Slot[] arguments)
         {
             TryGetDelegateInvoke(Substitute(method.Parameters[parameter].Type), out IMethodSymbol invoke);
-            return EmitBlockCall(GetDelegateDispatcher(invoke).Block, arguments.Prepend(handler).ToList());
+            return EmitDelegateCall(invoke, handler, arguments.ToList());
         }
 
         private void EmitForMatches(Sequence sequence, IMethodSymbol method, int parameter, Slot predicate, SyntaxNode node, Action<Slot> emit)

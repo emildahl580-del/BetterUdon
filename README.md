@@ -23,7 +23,7 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
   `default(T)`, `new T()`, `typeof(T)`, `T[]` and `ref`/`out T`.
 - **Recursion**: direct and mutual recursion through `[RecursiveMethod]`, with arguments, return values
   and a growable runtime frame stack.
-- **C# call semantics**: `ref`, `out`, `in`, `out var`, named and optional arguments, `params`, local
+- **C# call semantics**: `ref`, `out`, `in`, `out var`, `out _`, `ref` variables, named and optional arguments, `params`, local
   functions with captures, and implicit numeric conversions such as passing `int` where a `float` is
   expected.
 - **Unity-style fields**: public fields and private `[SerializeField]` fields both appear in the normal
@@ -31,7 +31,8 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
   from the program.
 - **Properties**: auto properties, private setters, expression-bodied properties and properties with
   explicit getter/setter bodies.
-- **Delegates and events**: `Action`, `Action<T>`, `Func<..., TResult>`, method groups, capturing
+- **Delegates and events**: `Action`, `Action<T>`, `Func<..., TResult>`, your own delegate types with
+  `ref`/`out` parameters, method groups, capturing
   lambdas, `+=`/`-=`, multicast events and cross-behaviour targets. Lambdas work as constructor and
   method arguments as well as assignments.
 - **Iterators**: `yield return` and `yield break`, lowered to a resumable state machine.
@@ -309,8 +310,8 @@ is no runtime generic construction — every instantiation must be visible at bu
 
 Unmarked recursion is a compile error. Mark a method with `[RecursiveMethod]` and it is compiled once
 as a labelled block. Calls store a return address and jump; re-entry saves the caller's live slots on a
-growable heap stack. Direct and mutual recursion work. Recursive methods cannot take `ref`/`out`/`in`
-parameters, be called on another behaviour, or be combined with `[NetworkCallable]`.
+growable heap stack. Direct and mutual recursion work, also with `ref` and `out` parameters. Recursive methods
+cannot be generic, be called on another behaviour, or be combined with `[NetworkCallable]`.
 
 ### Delegates and events
 
@@ -334,7 +335,8 @@ This keeps the call synchronous and preserves arguments, return values and priva
 and indexers use the same mechanism. `is` and `as` use the same marker table.
 
 Your own classes work the same way: an object starts with the name of its class, and a virtual or interface call
-picks the implementation by that name. An interface can be implemented by behaviours and classes at once.
+picks the implementation by that name. An interface can be implemented by behaviours and classes at once, and its
+methods can have a body. Virtual and interface methods can be generic and take `ref` and `out` parameters.
 
 `base.Method()` is statically bound and is not dispatched.
 
@@ -412,8 +414,10 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
   own copy of a static variable**, because Udon programs cannot share memory. To share a value, keep it on one
   behaviour and reference that. Static
   constructors and initializers run before the first event the behaviour receives, not at the first use.
-- On your own classes, records, finalizers, interface methods with a body, and virtual or interface methods that are
-  generic or have `ref`/`out` parameters are not supported. A struct cannot be stored as an interface that a class
+- `ref` and `out` parameters are copied back when the method returns, so a method that changes the same variable in
+  another way as well does not see it at once. A `ref` variable cannot be pointed at another variable later, and
+  methods cannot return a `ref`.
+- On your own classes, records and finalizers are not supported. A struct cannot be stored as an interface that a class
   implements too. A method that calls itself, on this or another object, needs `[RecursiveMethod]`, unless the call is
   virtual or goes through an interface.
 - Objects are created by the program: the inspector cannot show them and they cannot be synced. They can be
