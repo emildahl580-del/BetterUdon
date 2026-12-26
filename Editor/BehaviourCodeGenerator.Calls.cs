@@ -111,6 +111,9 @@ namespace BetterUdon.Editor
             if (IsDelegateInvoke(method))
                 return EmitDelegateInvocation(method, invocation, forcedReceiver);
 
+            if (TryEmitEnumMethod(method, invocation, out Slot enumResult))
+                return enumResult;
+
             if (TryEmitNullableMethod(method, invocation, out Slot nullableResult))
                 return nullableResult;
 
@@ -331,13 +334,17 @@ namespace BetterUdon.Editor
                 return result;
             }
 
+            if (method.Name == "Clamp" && GetFullName(method.ContainingType) == "System.Math")
+                return EmitClamp(method, arguments, invocation);
+
             if (instance != null && ChangesUnityStruct(method))
             {
                 EmitUnityStructChange(method, structReceiver ?? instance, changedContainer, arguments, invocation);
                 return null;
             }
 
-            if (TryEmitJoin(method, arguments, invocation, out Slot joined))
+            if (TryEmitJoin(method, arguments, invocation, out Slot joined) ||
+                TryEmitAppendJoin(method, instance, arguments, invocation, out joined))
                 return joined;
 
             if (TryEmitStoredArrayMethod(method, instance, arguments, invocation, out Slot storedArrayResult))
@@ -1131,11 +1138,14 @@ namespace BetterUdon.Editor
             // Dictionary<K,V> is lowered to [ keys, values, count ].
             if (TryGetDictionaryTypes(type, out ITypeSymbol dictionaryKeyType, out ITypeSymbol dictionaryValueType))
             {
-                if (arguments.Count > 0 && constructor?.Parameters[0].Type.SpecialType != SpecialType.System_Int32)
-                    AddError("A dictionary cannot be created from another collection. Add the entries in a loop.", creationExpression);
-
+                bool isCopy = arguments.Count > 0 && constructor?.Parameters[0].Type.SpecialType != SpecialType.System_Int32;
                 Slot dictionary = CreateDictionary(dictionaryKeyType, dictionaryValueType,
-                    arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+                    arguments.Count > 0 && !isCopy ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+
+                if (isCopy)
+                    EmitDictionaryCopy(dictionary, dictionaryKeyType, dictionaryValueType, arguments[0],
+                        GetType(argumentList.Arguments[0].Expression), creationExpression);
+
                 ApplyDictionaryInitializer(dictionary, dictionaryKeyType, dictionaryValueType, initializer);
                 return dictionary;
             }
@@ -1368,7 +1378,12 @@ namespace BetterUdon.Editor
 
                 Slot key = ConvertTo(EmitCollectionArgument(keySyntax, keyType), keyType);
                 Slot value = ConvertTo(EmitCollectionArgument(valueSyntax, valueType), valueType);
-                EmitDictionarySet(dictionary, keyType, valueType, key, value, expression);
+
+                // { key, value } calls Add, and [key] = value replaces.
+                if (expression is InitializerExpressionSyntax)
+                    EmitDictionaryAdd(dictionary, keyType, valueType, key, value, expression);
+                else
+                    EmitDictionarySet(dictionary, keyType, valueType, key, value, expression);
             }
         }
 
@@ -1471,9 +1486,8 @@ namespace BetterUdon.Editor
             Slot sizeSlot = ConvertTo(EmitExpression(sizeExpression), _intType);
             CreateArray(arraySlot, arrayType, sizeSlot);
 
-            // Arrays of value types need their elements initialised because the struct representation is
-            // a reference to an object[] and the default of a reference is null.
-            if (UdonTypeSystem.IsUserStruct(arraySymbol.ElementType))
+            // Arrays of value types that are stored in an object[] would start with null elements.
+            if (StartsAsNull(arraySymbol.ElementType))
                 FillDefaultStructs(arraySlot, arrayType, sizeSlot, arraySymbol.ElementType, node);
 
             return arraySlot;
@@ -1514,6 +1528,12 @@ namespace BetterUdon.Editor
             _asm.Push(size);
             _asm.Push(target);
             Extern(UdonExternSignatures.ArrayConstructor(arrayType), "array allocation");
+        }
+
+        /// <summary>True for a value type whose arrays are an <c>object[]</c>.</summary>
+        private static bool StartsAsNull(ITypeSymbol elementType)
+        {
+            return UdonTypeSystem.IsUserStruct(elementType) || UdonTypeSystem.HasNoArrayType(elementType);
         }
 
         private void FillDefaultStructs(Slot array, ITypeSymbol arrayType, Slot size, ITypeSymbol elementType, SyntaxNode node)
@@ -1630,7 +1650,8 @@ namespace BetterUdon.Editor
                 {
                     bool storedAsObject = UdonTypeSystem.HasLayout(sizedArrayType.ElementType) ||
                                           UdonTypeSystem.IsUserInterface(sizedArrayType.ElementType) ||
-                                          UdonTypeSystem.IsBehaviour(sizedArrayType.ElementType);
+                                          UdonTypeSystem.IsBehaviour(sizedArrayType.ElementType) ||
+                                          UdonTypeSystem.HasNoArrayType(sizedArrayType.ElementType);
                     Type elementType = storedAsObject ? null : UdonTypeSystem.ToSystemType(sizedArrayType.ElementType);
                     Array array = elementType != null ? Array.CreateInstance(elementType, size) : new object[size];
 
@@ -1878,7 +1899,8 @@ namespace BetterUdon.Editor
         {
             ITypeSymbol elementType = (arrayType as IArrayTypeSymbol)?.ElementType;
             bool elementIsStruct = UdonTypeSystem.IsUserStruct(elementType);
-            Type systemType = UdonTypeSystem.HasLayout(elementType) || UdonTypeSystem.IsUserInterface(elementType)
+            Type systemType = UdonTypeSystem.HasLayout(elementType) || UdonTypeSystem.IsUserInterface(elementType) ||
+                              UdonTypeSystem.HasNoArrayType(elementType)
                 ? null
                 : UdonTypeSystem.ToSystemType(elementType);
 

@@ -176,15 +176,7 @@ namespace BetterUdon.Editor
 
 
                 case CastExpressionSyntax cast:
-                {
-                    Slot value = EmitExpression(cast.Expression);
-                    ITypeSymbol targetType = GetType(cast);
-
-                    if (GetSymbolInfo(cast).Symbol is IMethodSymbol conversion && conversion.MethodKind == MethodKind.Conversion)
-                        value = EmitUserConversion(conversion, value, cast);
-
-                    return ConvertTo(value, targetType);
-                }
+                    return EmitCast(cast);
 
                 case ConditionalExpressionSyntax conditional:
                     return EmitConditional(conditional);
@@ -612,6 +604,9 @@ namespace BetterUdon.Editor
         {
             if (UdonTypeSystem.IsNullable(operandType, out ITypeSymbol underlying))
                 return EmitLiftedOperator(left, right, underlying, roslynOperator, StripNullable(resultType), node);
+
+            if (TryEmitNumericOperator(left, right, operandType, roslynOperator, resultType, node, out Slot calculated))
+                return calculated;
 
             string signature = UdonExternSignatures.BuiltinOperator(operandType, roslynOperator, operandType, resultType, false);
 
@@ -1622,6 +1617,34 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
+                    // The indexers of StringBuilder, Vector3, Matrix4x4 and the like.
+                    if (indexerProperty != null && indexerProperty.IsIndexer && !(containerType is IArrayTypeSymbol))
+                    {
+                        LValue structLocation = null;
+                        Slot owner = Hold(containerSyntax != null
+                            ? EmitExternReceiver(containerSyntax, indexerProperty.ContainingType, holdContainer, out structLocation)
+                            : boundContainer, holdContainer && !indexerProperty.ContainingType.IsValueType);
+                        Slot[] position = argumentList.Arguments
+                            .Select((argument, i) => Hold(ConvertTo(EmitExpression(argument.Expression), indexerProperty.Parameters[i].Type),
+                                hold || i < lastSideEffect))
+                            .Prepend(owner).ToArray();
+
+                        lvalue = new CallbackLValue(indexerProperty.Type,
+                            clone => CallExtern(indexerProperty.GetMethod, position),
+                            value =>
+                            {
+                                if (indexerProperty.SetMethod != null)
+                                    CallExtern(indexerProperty.SetMethod, position.Append(ConvertTo(value, indexerProperty.Type)).ToArray());
+                                else
+                                    AddError($"'{elementAccess}' cannot be changed.", elementAccess);
+                            });
+
+                        if (structLocation != null)
+                            lvalue = new NestedMemberLValue(this, structLocation, owner, lvalue, hold);
+
+                        return true;
+                    }
+
                     if (!(containerType is IArrayTypeSymbol { Rank: 1 } arrayElementType))
                         return false;
 
@@ -1662,6 +1685,12 @@ namespace BetterUdon.Editor
                     if (symbol is IEventSymbol objectEvent &&
                         TryGetObjectEvent(objectEvent, EmitExpression(memberAccess.Expression), hold, out lvalue))
                         return true;
+
+                    if (symbol is IFieldSymbol { IsConst: true } constantField)
+                    {
+                        lvalue = new SlotLValue(this, EmitConstant(null, constantField.ConstantValue, constantField.Type));
+                        return true;
+                    }
 
                     if (symbol is IFieldSymbol field)
                     {

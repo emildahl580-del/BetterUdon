@@ -144,6 +144,28 @@ namespace BetterUdon.Editor
             return type is INamedTypeSymbol { IsGenericType: true, IsReferenceType: true };
         }
 
+        /// <summary>
+        /// True for a value of Unity or .NET that Udon can store alone but not in an array of its type, such as
+        /// most enums. The array is an <c>object[]</c>, so its elements start as null and have to be filled.
+        /// </summary>
+        public static bool HasNoArrayType(ITypeSymbol elementType)
+        {
+            return elementType != null && elementType.IsValueType && elementType.TypeKind != TypeKind.TypeParameter &&
+                   !HasLayout(elementType) && !IsUserEnum(elementType) && !IsNullable(elementType, out _) &&
+                   IsArrayMissing(GetUdonTypeName(elementType));
+        }
+
+        public static bool HasNoArrayType(Type elementType)
+        {
+            return elementType.IsValueType && !IsUserStruct(elementType) && !IsUserEnum(elementType) &&
+                   Nullable.GetUnderlyingType(elementType) == null && IsArrayMissing(Sanitize(elementType.FullName));
+        }
+
+        private static bool IsArrayMissing(string elementName)
+        {
+            return !UdonRegistry.Instance.HasExtern($"{elementName}Array.__ctor__SystemInt32__{elementName}Array");
+        }
+
         public static bool IsNullable(ITypeSymbol type, out ITypeSymbol underlying)
         {
             underlying = type is INamedTypeSymbol named &&
@@ -274,7 +296,7 @@ namespace BetterUdon.Editor
 
                 // Udon has no array type for a behaviour class, and inspector references are stored in
                 // an object[] as well.
-                if (IsBehaviour(arrayType.ElementType))
+                if (IsBehaviour(arrayType.ElementType) || HasNoArrayType(arrayType.ElementType))
                     return "SystemObjectArray";
 
                 return GetUdonTypeName(arrayType.ElementType) + "Array";
@@ -347,7 +369,8 @@ namespace BetterUdon.Editor
                 if (array.Rank > 1 ||
                     array.ElementType is IArrayTypeSymbol ||
                     HasLayout(array.ElementType) ||
-                    array.ElementType.TypeKind == TypeKind.Delegate)
+                    array.ElementType.TypeKind == TypeKind.Delegate ||
+                    HasNoArrayType(array.ElementType))
                     return "SystemObjectArray";
             }
 

@@ -58,9 +58,22 @@
 - `KeyValuePair` as a value: in variables, fields, lists and parameters, and deconstructed.
 - `string.Join` with lists, sets, dictionary keys and arrays of any type.
 - Lists, dictionaries, tuples and nullable values in public variables of another behaviour can be used directly.
+- `HashSet<T>`: `UnionWith`, `IntersectWith`, `ExceptWith`, `SymmetricExceptWith`, `Overlaps`, `SetEquals`, `IsSubsetOf`
+  and its variants, and `RemoveWhere`. `Dictionary<K,V>`: `TryAdd`, `GetValueOrDefault`, `ContainsValue`,
+  `Remove(key, out value)` and `new Dictionary<K,V>(other)`. `TryDequeue`, `TryPop`, `TryPeek`, and `CopyTo` on all of them.
+- `Enum.GetValues`, `GetNames`, `GetName`, `IsDefined`, `Parse`, `TryParse`, `ToObject`, `HasFlag` and `CompareTo`.
+- `==`, `switch`, `+`, `|` and casts to and from numbers for enums of Unity and .NET, such as `DayOfWeek`.
+- Indexers of Unity and .NET types: `vector[0]`, `matrix[1, 2]`, `builder[3]`, `match.Groups[1]`, and `foreach` over
+  `MatchCollection` and similar.
+- `Math.Clamp`, `StringBuilder.AppendJoin` and `string.Concat` with a collection, sorting by `DateTime` and `TimeSpan`, and
+  `%` on `long`, `uint` and `ulong`.
 
 ### Changed
 
+- Reading a key that is not in the dictionary, `Add` with a key that is already there, `Dequeue`, `Pop` and `Peek` on an
+  empty collection, and `Insert` and `RemoveAt` with a wrong index now log an error and end the event, like an exception in
+  C#. They used to give a default value, replace the old value or leave the list with a wrong length. Use `TryGetValue` or
+  `GetValueOrDefault` where a key can be missing.
 - Delegate targets are compiled once per signature instead of at every call, and programs with recursion or
   delegates are optimized like others. Both need far fewer instructions and heap slots.
 - Variables captured by a lambda are shared with the method, as in C#. `Action a = () => count++;` now changes
@@ -72,6 +85,9 @@
   and `plane.Flip()`, change it. In VRChat they had no effect. `Matrix4x4.SetRow` and `SetColumn` are reported as errors.
 - Arrays of a behaviour compile before Unity has loaded its script.
 - `is`, `as` and patterns on a value of type `object` or `Component` look at the value. `o is int` was always false.
+- `Stack<T>.ToArray` returns the values from the top down.
+- Calculating with `(int)day`, where `day` is an enum of Unity or .NET, stopped the behaviour in VRChat.
+- `&=` and `|=` on enums that are stored as a `byte` or `short` compile.
 - A `yield` inside a `foreach` over another iterator crashed the compiler.
 - Tuples, structs and collections print as in C#. They used to print `System.Object[]`.
 - `Clone`, `CopyTo`, `Array.Copy` and `Array.Clear` copy and clear the structs in an array. The copies used to share

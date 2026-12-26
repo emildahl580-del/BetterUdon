@@ -274,6 +274,10 @@ namespace BetterUdon.Editor
             type = Substitute(type);
             Slot source = CopyToTemporary(collection);
 
+            // Enum.GetValues returns an 'Array' whose real type is known.
+            if (type?.SpecialType == SpecialType.System_Array && collection.Type is IArrayTypeSymbol)
+                type = collection.Type;
+
             if (type?.SpecialType == SpecialType.System_String)
             {
                 ITypeSymbol charType = Special(SpecialType.System_Char);
@@ -331,6 +335,9 @@ namespace BetterUdon.Editor
             if (type != null && GetFullName(type) == "UnityEngine.Transform")
                 return ChildrenOf(source, type, node);
 
+            if (FindExternItems(type) is IMethodSymbol getItem && !UdonTypeSystem.HasLayout(type))
+                return ExternItemsOf(source, type, getItem, node);
+
             if (UdonTypeSystem.HasLayout(type) && FindEnumerator(type) is IMethodSymbol getEnumerator)
                 return BuildMethodQuery(getEnumerator, source, new List<Slot>(), node);
 
@@ -352,6 +359,50 @@ namespace BetterUdon.Editor
                     EmitCountedLoop(GetCount(sequence), node, index => body(ItemAt(sequence, index).Get(true)));
                 },
             };
+        }
+
+        /// <summary>What reads one item of a .NET collection such as <c>MatchCollection</c> or <c>Array</c>.</summary>
+        private static IMethodSymbol FindExternItems(ITypeSymbol type)
+        {
+            if (type?.SpecialType == SpecialType.System_Array)
+                return type.GetMembers("GetValue").OfType<IMethodSymbol>().First(method => IsInt(method));
+
+            return type != null && type.GetMembers("Count").OfType<IPropertySymbol>().Any() &&
+                   type.AllInterfaces.Any(candidate => candidate.SpecialType == SpecialType.System_Collections_IEnumerable)
+                ? type.GetMembers().OfType<IPropertySymbol>().FirstOrDefault(property => property.IsIndexer && IsInt(property.GetMethod))?.GetMethod
+                : null;
+
+            bool IsInt(IMethodSymbol method) =>
+                method?.Parameters.Length == 1 && method.Parameters[0].Type.SpecialType == SpecialType.System_Int32;
+        }
+
+        private Query ExternItemsOf(Slot source, ITypeSymbol type, IMethodSymbol getItem, SyntaxNode node)
+        {
+            Slot GetCount() => ReadExternMember(source,
+                UdonExternSignatures.PropertyGet(type.GetMembers().OfType<IPropertySymbol>().First(member => member.Name == "Count" || member.Name == "Length")),
+                _intType, node);
+
+            return new Query
+            {
+                ElementType = getItem.ReturnType,
+                Count = GetCount,
+                Each = body => EmitCountedLoop(GetCount(), node, index => body(CallExtern(getItem, source, index))),
+            };
+        }
+
+        /// <summary>Calls a function of Udon with the object, if there is one, and the arguments.</summary>
+        private Slot CallExtern(IMethodSymbol method, params Slot[] arguments)
+        {
+            foreach (Slot argument in arguments)
+                _asm.Push(argument);
+
+            Slot result = method.ReturnsVoid ? null : NewSlot(method.ReturnType, "called");
+
+            if (result != null)
+                _asm.Push(result);
+
+            Extern(UdonExternSignatures.Method(method), $"call to '{method.Name}'");
+            return result;
         }
 
         private Query ChildrenOf(Slot transform, ITypeSymbol type, SyntaxNode node)

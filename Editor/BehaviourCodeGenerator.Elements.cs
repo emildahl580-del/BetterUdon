@@ -166,11 +166,26 @@ namespace BetterUdon.Editor
         private bool KeepsItsType(ITypeSymbol type)
         {
             if (type is IArrayTypeSymbol array)
-                return array.Rank == 1 && !(array.ElementType is IArrayTypeSymbol) && KeepsItsType(array.ElementType);
+                return array.Rank == 1 && !(array.ElementType is IArrayTypeSymbol) &&
+                       !UdonTypeSystem.HasNoArrayType(array.ElementType) && KeepsItsType(array.ElementType);
 
             return !UdonTypeSystem.HasLayout(type) && !UdonTypeSystem.IsUserEnum(type) && !UdonTypeSystem.IsUserInterface(type) &&
                    !UdonTypeSystem.IsNullable(type, out _) && !DerivesFromBetterUdon(type) && type.TypeKind != TypeKind.Delegate &&
                    !(type is INamedTypeSymbol { IsGenericType: true });
+        }
+
+        private Slot EmitCast(CastExpressionSyntax cast)
+        {
+            ITypeSymbol type = GetType(cast);
+            Slot value = EmitExpression(cast.Expression);
+
+            if (GetSymbolInfo(cast).Symbol is IMethodSymbol { MethodKind: MethodKind.Conversion } conversion)
+                value = EmitUserConversion(conversion, value, cast);
+
+            value = ConvertTo(value, type);
+
+            // An own enum in an object is a number, and only its type tells the name.
+            return UdonTypeSystem.IsUserEnum(type) && value.Type?.SpecialType == SpecialType.System_Object ? Rebox(value, type) : value;
         }
 
         #endregion

@@ -136,6 +136,11 @@ namespace UnityEngine
     {
         public float x, y, z;
         public Vector3(float x, float y, float z) { this.x = x; this.y = y; this.z = z; }
+        public float this[int index]
+        {
+            get => index == 0 ? x : index == 1 ? y : z;
+            set { if (index == 0) x = value; else if (index == 1) y = value; else z = value; }
+        }
         public static Vector3 zero => default;
         public static Vector3 one => new Vector3(1, 1, 1);
         public float magnitude => (float)Math.Sqrt(x * x + y * y + z * z);

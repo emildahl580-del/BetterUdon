@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
@@ -39,6 +41,17 @@ namespace BetterUdon.Editor
             ITypeSymbol source = NumericStorageType(sourceType);
             ITypeSymbol target = NumericStorageType(targetType);
 
+            if (targetType.TypeKind == TypeKind.Enum && !UdonTypeSystem.IsUserEnum(targetType) && !(value.IsConstant && value.InitialValue != null))
+                return EmitNumberToEnum(ConvertTo(value, target), (INamedTypeSymbol)targetType);
+
+            if (sourceType.TypeKind == TypeKind.Enum && !UdonTypeSystem.IsUserEnum(sourceType))
+            {
+                value = value.IsConstant && value.InitialValue != null
+                    ? ConstantSlot(source, ConvertConstant(Convert.ChangeType(value.InitialValue, Enum.GetUnderlyingType(value.InitialValue.GetType())), source.SpecialType))
+                    : EmitEnumToNumber(value, source);
+                return ConvertTo(value, targetType);
+            }
+
             if (source.SpecialType == target.SpecialType)
                 return Rebox(value, targetType);
 
@@ -52,13 +65,120 @@ namespace BetterUdon.Editor
                     return ConstantSlot(targetType, converted);
             }
 
-            // Extern enums are boxed as the enum itself.
             if (!SymbolEqualityComparer.Default.Equals(source, sourceType))
                 value = Rebox(value, source);
 
             Slot result = EmitStorageConversion(value, source, target);
             return SymbolEqualityComparer.Default.Equals(target, targetType) ? result : Rebox(result, targetType);
         }
+
+        /// <summary><c>Math.Clamp</c>, which Udon does not have.</summary>
+        private Slot EmitClamp(IMethodSymbol method, List<Slot> arguments, SyntaxNode node)
+        {
+            ITypeSymbol type = method.ReturnType;
+            Slot minimum = ConvertTo(arguments[1], type);
+            Slot maximum = ConvertTo(arguments[2], type);
+            Slot result = CopyToTemporary(ConvertTo(arguments[0], type));
+
+            EmitWhen(EmitBinaryOperator(maximum, minimum, type, "op_LessThan", _boolType, node), () =>
+                EmitFailure(ConstantSlot(_stringType, "ArgumentException: The minimum of Math.Clamp is greater than the maximum.")));
+            EmitWhen(EmitBinaryOperator(result, minimum, type, "op_LessThan", _boolType, node), () => Copy(minimum, result));
+            EmitWhen(EmitBinaryOperator(maximum, result, type, "op_LessThan", _boolType, node), () => Copy(maximum, result));
+            return result;
+        }
+
+        /// <summary>Operators on numbers that Udon does not have, in terms of those that it has.</summary>
+        private bool TryEmitNumericOperator(Slot left, Slot right, ITypeSymbol type, string name, ITypeSymbol resultType, SyntaxNode node, out Slot result)
+        {
+            result = null;
+            ITypeSymbol storage = NumericStorageType(type);
+
+            if (storage == null)
+                return false;
+
+            // Enums of Unity and .NET have no operators. Neither do small numbers, where C# calculates with int.
+            bool isExternEnum = type.TypeKind == TypeKind.Enum && !UdonTypeSystem.IsUserEnum(type);
+
+            if (isExternEnum && (name == "op_Equality" || name == "op_Inequality"))
+            {
+                Slot equal = NewSlot(_boolType, "sameEnum");
+                _asm.Push(ConvertTo(left, type));
+                _asm.Push(ConvertTo(right, type));
+                _asm.Push(equal);
+                Extern("SystemObject.__Equals__SystemObject_SystemObject__SystemBoolean", "enum comparison");
+                result = name == "op_Equality" ? equal : EmitLogicalNot(equal);
+                return true;
+            }
+
+            if (isExternEnum || IsNarrowerThanInt(storage) && resultType.SpecialType != SpecialType.System_Boolean)
+            {
+                ITypeSymbol work = PromotedType(type);
+                bool isComparison = resultType.SpecialType == SpecialType.System_Boolean;
+                result = EmitBinaryOperator(ConvertTo(left, work), ConvertTo(right, work), work, name, isComparison ? _boolType : work, node);
+                result = isComparison ? result : ConvertTo(result, resultType);
+                return true;
+            }
+
+            // Udon has '%' for int, float and double only.
+            if (name != "op_Modulus" ||
+                !(storage.SpecialType is SpecialType.System_Int64 or SpecialType.System_UInt32 or SpecialType.System_UInt64))
+                return false;
+
+            left = CopyToTemporary(ConvertTo(left, type));
+            right = CopyToTemporary(ConvertTo(right, type));
+            Slot quotient = EmitBinaryOperator(left, right, type, "op_Division", type, node);
+            result = EmitBinaryOperator(left, EmitBinaryOperator(quotient, right, type, "op_Multiply", type, node), type, "op_Subtraction", type, node);
+            return true;
+        }
+
+        /// <summary>Enums of Unity and .NET keep their own type in Udon, so a copy would not be a number.</summary>
+        private Slot EmitEnumToNumber(Slot value, ITypeSymbol numberType)
+        {
+            Slot result = NewSlot(numberType, "enumNumber");
+            _asm.Push(value);
+            _asm.Push(result);
+            Extern($"SystemConvert.__To{GetClrName(numberType)}__SystemObject__{UdonTypeSystem.GetUdonTypeName(numberType)}", "enum conversion");
+            return result;
+        }
+
+        private const int MaxEnumTable = 4096;
+
+        /// <summary>
+        /// Udon cannot make an enum of Unity or .NET from a number. The program has a table with the enum of
+        /// every number up to a power of two, which includes combinations of flags.
+        /// </summary>
+        private Slot EmitNumberToEnum(Slot number, INamedTypeSymbol type)
+        {
+            Slot result = NewSlot(type, "enum");
+            Type systemType = UdonTypeSystem.ToSystemType(type);
+            List<decimal> values = SortedMembers(type).Select(member => Convert.ToDecimal(member.ConstantValue)).ToList();
+
+            // Some room for loops, which count past the last value.
+            int size = 256;
+
+            while (values.Count > 0 && size <= values.Max() && size <= MaxEnumTable)
+                size *= 2;
+
+            if (systemType == null || size > MaxEnumTable || values.Any(value => value < 0))
+            {
+                AddError($"A number cannot be converted to '{type.Name}' while the program runs. Use a switch that returns the values you need.");
+                return result;
+            }
+
+            if (!_enumTables.TryGetValue(type, out Slot table))
+            {
+                table = ConstantSlot(MakeArrayType(_objectType), Enumerable.Range(0, size).Select(value => Enum.ToObject(systemType, value)).ToArray());
+                _enumTables[type] = table;
+            }
+
+            _asm.Push(table);
+            _asm.Push(ConvertTo(number, _intType));
+            _asm.Push(result);
+            Extern("SystemObjectArray.__Get__SystemInt32__SystemObject", "enum conversion");
+            return result;
+        }
+
+        private readonly Dictionary<ITypeSymbol, Slot> _enumTables = new Dictionary<ITypeSymbol, Slot>(SymbolEqualityComparer.Default);
 
         private Slot EmitStorageConversion(Slot value, ITypeSymbol source, ITypeSymbol target)
         {
@@ -285,6 +405,13 @@ namespace BetterUdon.Editor
         {
             ITypeSymbol leftType = Substitute(operatorMethod.Parameters[0].Type);
             ITypeSymbol rightType = Substitute(operatorMethod.Parameters[1].Type);
+
+            // 'day + 1' has an enum on one side.
+            ITypeSymbol operandType = rightType.TypeKind == TypeKind.Enum ? rightType : leftType;
+
+            if ((operandType.TypeKind == TypeKind.Enum || SymbolEqualityComparer.Default.Equals(leftType, rightType)) &&
+                TryEmitNumericOperator(left, right, operandType, operatorMethod.Name, operatorMethod.ReturnType, node, out Slot calculated))
+                return calculated;
 
             string signature = UdonExternSignatures.Operator(operatorMethod);
 

@@ -52,7 +52,7 @@ namespace BetterUdon.Editor
             Slot items = NewSlot(itemsType, "gridItems");
             CreateArray(items, itemsType, count);
 
-            if (UdonTypeSystem.IsUserStruct(type.ElementType))
+            if (StartsAsNull(type.ElementType))
                 FillDefaultStructs(items, itemsType, count, type.ElementType, node);
 
             return CreateGrid(type, lengths, items);
@@ -141,7 +141,7 @@ namespace BetterUdon.Editor
 
             ITypeSymbol elementType = ((instance ?? arguments.FirstOrDefault())?.Type as IArrayTypeSymbol)?.ElementType;
 
-            if (!UdonTypeSystem.IsUserStruct(elementType))
+            if (!UdonTypeSystem.IsUserStruct(elementType) && !(method.Name == "Clear" && StartsAsNull(elementType)))
                 return false;
 
             switch (method.Name)

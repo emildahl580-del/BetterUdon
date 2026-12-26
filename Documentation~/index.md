@@ -321,14 +321,20 @@ Growth doubles capacity with a floor of 4, matching the BCL policy.
 
 | Type | Representation | Coverage |
 | --- | --- | --- |
-| `Queue<T>` | `[T[] items, int count]` | `Enqueue`, `Dequeue`, `Peek`, `Count`, `Contains`, `Clear`, `ToArray`, `TrimExcess` |
-| `Stack<T>` | `[T[] items, int count]` | `Push`, `Pop`, `Peek`, `Count`, `Contains`, `Clear`, `ToArray`, `TrimExcess` |
-| `HashSet<T>` | `[T[] items, int count]` | `Add`, `Remove`, `Contains`, `Count`, `Clear`, `ToArray`, `TrimExcess` |
-| `Dictionary<K,V>` | `[K[] keys, V[] values, int count]` | indexer, `Add`, `ContainsKey`, `TryGetValue`, `Remove`, `Count`, `Clear`, `TrimExcess`, `KeyValuePair` foreach |
+| `Queue<T>` | `[T[] items, int count]` | `Enqueue`, `Dequeue`, `Peek`, `Count`, `Contains`, `Clear`, `ToArray`, `CopyTo`, `TryDequeue`, `TryPeek`, `TrimExcess` |
+| `Stack<T>` | `[T[] items, int count]` | `Push`, `Pop`, `Peek`, `Count`, `Contains`, `Clear`, `ToArray`, `CopyTo`, `TryPop`, `TryPeek`, `TrimExcess` |
+| `HashSet<T>` | `[T[] items, int count]` | `Add`, `Remove`, `RemoveWhere`, `Contains`, `Count`, `Clear`, `CopyTo`, `UnionWith`, `IntersectWith`, `ExceptWith`, `SymmetricExceptWith`, `Overlaps`, `SetEquals`, `IsSubsetOf` and its variants, `TrimExcess` |
+| `Dictionary<K,V>` | `[K[] keys, V[] values, int count]` | indexer, `Add`, `TryAdd`, `ContainsKey`, `ContainsValue`, `TryGetValue`, `GetValueOrDefault`, `Remove` with and without `out`, copy constructor, `Count`, `Clear`, `TrimExcess`, `KeyValuePair` foreach |
 
 Queue dequeue shifts the live elements down; Stack uses the tail as its top. Dictionary and HashSet
 use member-wise equality and a linear scan instead of a hash table. This is slower than the BCL but
 keeps equality correct for primitives, strings and user structs without a runtime service.
+
+What throws in C# logs the same error and ends the event, like `throw` does: reading a key that is not in the
+dictionary, `Add` with a key that is already there, `Dequeue`, `Pop` and `Peek` on an empty collection, and `Insert` and
+`RemoveAt` with an index outside the list. `list[i]` is not checked against `Count`, because that would slow down every
+loop: an index between `Count` and the capacity reads an old or empty value. After a removal, values keep the order in
+which they were added, while a .NET set or dictionary may put the next new value in the gap.
 
 ### 5.3 Dictionary keys and values
 
@@ -433,7 +439,8 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | Generic methods and structs | monomorphised |
 | Virtual and interface calls | closed-world type-marker dispatch |
 | User enums | underlying integer; the names are only compiled in where a value is printed |
-| Extern enums (`KeyCode`, `Space`) | real Udon enum type; compare as `(int)` |
+| Extern enums (`KeyCode`, `Space`) | real Udon enum type; `==` uses `Object.Equals`, a number becomes an enum through a table |
+| `text[0]`, `vector[1]`, `match.Groups[1]` | the `get_Item` function of Udon, or `get_Chars` |
 | Extern struct initialisers | `new Color(...)`, `new Vector3(...)` baked as values |
 
 ### 6.2 Functions and properties
@@ -470,8 +477,13 @@ string label = health switch
 ### 6.4 Enums, types and Unity helpers
 
 User-defined enums are stored as their underlying integer, so comparisons, casts, `[Flags]` and switch
-work as C# expects. Extern enums keep their Udon enum type but have no operators in the registry, so
-the compiler compares them as `(int)`.
+work as C# expects. Extern enums keep their Udon enum type but have no operators in the registry. The compiler compares
+them with `Object.Equals` and calculates with them as numbers. Udon cannot make such an enum from a number, so the program
+gets a table with all values. That works for enums without negative values and up to 4095.
+
+Udon has no function of `System.Enum`. `GetValues`, `GetNames`, `GetName`, `IsDefined`, `Parse`, `TryParse`, `ToObject`,
+`HasFlag` and `CompareTo` are compiled from the declaration, so the enum has to be known: `typeof(Rank)` or a type
+parameter, not a variable of type `Type`.
 
 `typeof(T)` produces a real `System.Type` heap constant. `GetComponent<T>()` and its common variants
 work for BetterUdon behaviours and normal Unity component types.
@@ -964,6 +976,7 @@ BetterUdon cannot add capabilities the runtime lacks.
 | `int[,]` cannot be synced, inspected or passed to .NET methods | It is an `object[]` that only the program understands |
 | An index past the end of a row in `int[,]` is not detected | Only the array that holds all elements checks its bounds |
 | No `is` test on an `object` for own structs, own enums and collections | They are arrays and numbers in Udon |
+| `list[i]` between `Count` and the capacity is not detected | A check would slow down every loop |
 | No `async` / `await` / coroutines / manual `IEnumerator` | No scheduler or coroutine runtime is provided |
 | No runtime generic construction | Udon cannot instantiate a generic type at runtime |
 | No generic behaviour components | Unity component types cannot be generic |

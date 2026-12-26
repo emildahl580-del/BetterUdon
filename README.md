@@ -21,7 +21,8 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
   and `ToString`.
 - **Grids**: `int[,]` and arrays with more dimensions, with initializers, `GetLength` and `foreach`.
 - **Collections**: `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `Queue<T>`, `Stack<T>`, `KeyValuePair`,
-  `Keys`/`Values`, `foreach`, capacity, `TrimExcess` and `string.Join`.
+  `Keys`/`Values`, `foreach`, set operations such as `UnionWith`, `TryAdd`, `TryDequeue` and `string.Join`.
+- **Enums**: names, flags, `Enum.GetValues`, `Enum.TryParse` and `HasFlag`, for your own and Unity's enums.
 - **Generics**: generic methods and generic structs, monomorphised per instantiation, including
   `default(T)`, `new T()`, `typeof(T)`, `T[]` and `ref`/`out T`.
 - **Recursion**: direct and mutual recursion through `[RecursiveMethod]`, with arguments, return values
@@ -424,6 +425,8 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
   own copy of a static variable**, because Udon programs cannot share memory. To share a value, keep it on one
   behaviour and reference that. Static
   constructors and initializers run before the first event the behaviour receives, not at the first use.
+- Reading a missing dictionary key, adding a key twice, `Dequeue` and `Pop` on an empty collection log an error and end the
+  event, as an exception would. Reading `list[i]` beyond `Count` is not detected and can give an old value.
 - `ref` and `out` parameters are copied back when the method returns, so a method that changes the same variable in
   another way as well does not see it at once. A `ref` variable cannot be pointed at another variable later, and
   methods cannot return a `ref`.

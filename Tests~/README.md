@@ -73,9 +73,9 @@ A run of this suite uses no real SDK or client. Its cases were run once by hand 
 the same as the C#, as long as Udon works the way the stand-ins do.
 
 - **Which functions Udon exposes.** Names are built by reflection over a short list of types, not read from the SDK.
-  A program can pass here and be rejected in Unity for an extern that VRChat does not expose, or the reverse. The
-  arithmetic operators on `byte`, `sbyte`, `short` and `ushort`, and which types can be synced or interpolated,
-  are assumptions.
+  A program can pass here and be rejected in Unity for an extern that VRChat does not expose, or the reverse. Arithmetic
+  operators on small numbers and arrays of enums are left out, as in SDK 3.10.6. Which types can be synced or
+  interpolated is an assumption.
 - **How the VM behaves.** It follows `Documentation~/index.md`. Struct methods that change their receiver have no
   effect, as measured in SDK 3.10.6. It is stricter where being strict finds bugs: it stops
   when an initial value has the wrong type, where the package in Unity catches the error and logs a warning, and it

@@ -393,9 +393,10 @@ namespace BetterUdon.Editor
                 {
                     Slot count = ListCount(list);
                     Slot required = EmitBinaryOperator(count, IntConstant(1), _intType, "op_Addition", _intType, invocation);
+                    Slot index = CopyToTemporary(ConvertTo(arguments[0], _intType));
+                    EmitCheckIndex(index, count, "Index must be within the bounds of the List.", invocation);
                     EmitEnsureCapacity(list, elementType, required);
 
-                    Slot index = ConvertTo(arguments[0], _intType);
                     Slot shift = NewSlot(_intType, "i");
                     Copy(count, shift);
 
@@ -419,64 +420,18 @@ namespace BetterUdon.Editor
 
                 case "RemoveAt":
                 {
-                    Slot count = ListCount(list);
-                    Slot index = ConvertTo(arguments[0], _intType);
-                    Slot last = EmitBinaryOperator(count, IntConstant(1), _intType, "op_Subtraction", _intType, invocation);
-
-                    Slot shift = NewSlot(_intType, "i");
-                    Copy(index, shift);
-
-                    string loopLabel = NewLabel("shiftDownLoop");
-                    string loopEnd = NewLabel("shiftDownEnd");
-                    _asm.MarkLabel(loopLabel);
-
-                    Slot shifting = EmitBinaryOperator(shift, last, _intType, "op_LessThan", _boolType, invocation);
-                    _asm.JumpIfFalse(shifting, loopEnd);
-
-                    Slot next = EmitBinaryOperator(shift, IntConstant(1), _intType, "op_Addition", _intType, invocation);
-                    ListElementSet(list, elementType, shift, ListElementGet(list, elementType, next));
-                    Copy(next, shift);
-                    _asm.Jump(loopLabel);
-                    _asm.MarkLabel(loopEnd);
-
-                    SetListCount(list, last);
+                    Slot index = CopyToTemporary(ConvertTo(arguments[0], _intType));
+                    EmitCheckIndex(index, Calculate(ListCount(list), "op_Subtraction", IntConstant(1), invocation),
+                        "Index was out of range. Must be non-negative and less than the size of the collection.", invocation);
+                    EmitShiftDown(list, elementType, index, invocation);
                     return true;
                 }
 
                 case "Remove":
                 {
                     Slot index = EmitListIndexOf(list, elementType, arguments[0], invocation);
-                    Slot found = EmitBinaryOperator(index, IntConstant(0), _intType, "op_GreaterThanOrEqual", _boolType, invocation);
-
-                    string skipLabel = NewLabel("removeSkip");
-                    result = NewSlot(_boolType, "removed");
-                    Copy(ConstantSlot(_boolType, false), result);
-
-                    _asm.JumpIfFalse(found, skipLabel);
-
-                    Slot count = ListCount(list);
-                    Slot last = EmitBinaryOperator(count, IntConstant(1), _intType, "op_Subtraction", _intType, invocation);
-
-                    Slot shift = NewSlot(_intType, "i");
-                    Copy(index, shift);
-
-                    string loopLabel = NewLabel("removeLoop");
-                    string loopEnd = NewLabel("removeEnd");
-                    _asm.MarkLabel(loopLabel);
-
-                    Slot shifting = EmitBinaryOperator(shift, last, _intType, "op_LessThan", _boolType, invocation);
-                    _asm.JumpIfFalse(shifting, loopEnd);
-
-                    Slot next = EmitBinaryOperator(shift, IntConstant(1), _intType, "op_Addition", _intType, invocation);
-                    ListElementSet(list, elementType, shift, ListElementGet(list, elementType, next));
-                    Copy(next, shift);
-                    _asm.Jump(loopLabel);
-                    _asm.MarkLabel(loopEnd);
-
-                    SetListCount(list, last);
-                    Copy(ConstantSlot(_boolType, true), result);
-
-                    _asm.MarkLabel(skipLabel);
+                    Slot isRemoved = result = CopyToTemporary(IsLess(IntConstant(-1), index, invocation));
+                    EmitWhen(isRemoved, () => EmitShiftDown(list, elementType, index, invocation));
                     return true;
                 }
 
@@ -515,6 +470,21 @@ namespace BetterUdon.Editor
         }
 
         #endregion
+
+        /// <summary>
+        /// An index beyond the list would leave it with a wrong length, so it is an error like in C#. Reading
+        /// <c>list[i]</c> is not checked against the length, because that would slow down every loop.
+        /// </summary>
+        private void EmitCheckIndex(Slot index, Slot highest, string message, SyntaxNode node)
+        {
+            string failLabel = NewLabel("indexInvalid");
+            string endLabel = NewLabel("indexValid");
+            _asm.JumpIfFalse(IsLess(IntConstant(-1), index, node), failLabel);
+            _asm.JumpIfFalse(IsLess(highest, index, node), endLabel);
+            _asm.MarkLabel(failLabel);
+            EmitFailure(ConstantSlot(_stringType, $"ArgumentOutOfRangeException: {message} (Parameter 'index')"));
+            _asm.MarkLabel(endLabel);
+        }
 
         #region Expressions
 

@@ -86,37 +86,51 @@ namespace BetterUdon.Editor
             return value.Type.SpecialType == SpecialType.System_String ? value : EmitToString(value, value.Type, _stringType);
         }
 
-        /// <summary><c>string.Join</c> with a collection, or with an array that is not one of text or objects.</summary>
+        /// <summary><c>builder.AppendJoin(", ", values)</c> with a collection.</summary>
+        private bool TryEmitAppendJoin(IMethodSymbol method, Slot builder, List<Slot> arguments, SyntaxNode node, out Slot result)
+        {
+            result = null;
+
+            if (method.Name != "AppendJoin" || GetFullName(method.ContainingType) != "System.Text.StringBuilder" ||
+                !IsListInterface(Substitute(method.Parameters[1].Type), out _))
+                return false;
+
+            Slot text = EmitJoin(ConvertTo(arguments[0], _stringType), arguments[1], node);
+            result = CallExtern(method.ContainingType.GetMembers("Append").OfType<IMethodSymbol>()
+                .First(append => append.Parameters.Length == 1 && append.Parameters[0].Type.SpecialType == SpecialType.System_String), builder, text);
+            return true;
+        }
+
+        /// <summary><c>string.Join</c> and <c>string.Concat</c> with a collection, or with an array that is not one of text or objects.</summary>
         private bool TryEmitJoin(IMethodSymbol method, List<Slot> arguments, SyntaxNode node, out Slot result)
         {
             result = null;
 
-            if (method.ContainingType.SpecialType != SpecialType.System_String || method.Name != "Join" || arguments.Count != 2 ||
-                Substitute(method.Parameters[1].Type) is IArrayTypeSymbol)
+            if (method.ContainingType.SpecialType != SpecialType.System_String || !(method.Name == "Join" && arguments.Count == 2 || method.Name == "Concat" && arguments.Count == 1) ||
+                !IsListInterface(Substitute(method.Parameters[arguments.Count - 1].Type), out _))
                 return false;
 
-            if (!TryGetSequence(arguments[1], arguments[1].Type, out Sequence sequence))
-            {
-                AddError($"'string.Join' does not support '{arguments[1].Type.ToDisplayString()}'.", node);
-                result = NewSlot(_stringType, "bad");
-                return true;
-            }
+            result = EmitJoin(arguments.Count == 2 ? arguments[0] : null, arguments[arguments.Count - 1], node);
+            return true;
+        }
 
-            Slot separator = arguments[0];
+        private Slot EmitJoin(Slot separator, Slot values, SyntaxNode node)
+        {
+            if (!TryGetSequence(values, values.Type, out Sequence sequence))
+                sequence = Collect(QueryOf(values, values.Type, node), node);
+
             Slot text = NewSlot(_stringType, "joined");
             Copy(ConstantSlot(_stringType, ""), text);
 
             EmitCountedLoop(sequence.Count, node, index =>
             {
-                string firstLabel = NewLabel("joinFirst");
-                _asm.JumpIfFalse(EmitBinaryOperator(index, IntConstant(0), _intType, "op_GreaterThan", _boolType, node), firstLabel);
-                Copy(Concatenate(text, separator, node), text);
-                _asm.MarkLabel(firstLabel);
+                if (separator != null)
+                    EmitWhen(IsLess(IntConstant(0), index, node), () => Copy(Concatenate(text, separator, node), text));
+
                 Copy(Concatenate(text, EmitText(ItemAt(sequence, index).Get(false), node), node), text);
             });
 
-            result = text;
-            return true;
+            return text;
         }
 
         #region KeyValuePair
