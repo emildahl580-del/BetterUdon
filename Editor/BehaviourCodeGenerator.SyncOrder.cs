@@ -184,12 +184,20 @@ namespace BetterUdon.Editor
 
             if (_syncedCallbacks.Count > 0)
             {
-                // The owner gets nothing from the network, so another behaviour has set the variable.
+                // The owner gets nothing from the network, so another behaviour has set the variable. That is
+                // forgotten here, or it would count as a change when something else arrives later.
                 Slot isOwner = NewSlot(_boolType, "syncIsOwner");
                 _asm.Push(_asm.Slots.First(slot => slot.Name == "__gameObject"));
                 _asm.Push(isOwner);
                 Extern("VRCSDKBaseNetworking.__IsOwner__UnityEngineGameObject__SystemBoolean", "arrival of synced values");
-                _asm.JumpIfFalse(EmitNot(isOwner), end);
+                string notOwner = NewLabel("arrivedFromOwner");
+                _asm.JumpIfFalse(isOwner, notOwner);
+
+                foreach (SyncedCallback callback in _syncedCallbacks.Where(callback => callback.Changed != null))
+                    SetFlag(callback.Changed, false);
+
+                _asm.Jump(end);
+                _asm.MarkLabel(notOwner);
                 EmitSyncedCallbacks();
             }
 

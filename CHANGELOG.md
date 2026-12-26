@@ -25,6 +25,25 @@
 - `Contains`, `IndexOf`, `Remove` and dictionary lookups with numbers, text, characters or your own enums search with one
   call of `Array.IndexOf` where the SDK has it.
 - `list.IndexOf(float.NaN)` finds `NaN` when that function is used, like in C#.
+- Synced strings, `VRCUrl`s and arrays that are null when they are sent, and null elements in them, become empty. VRChat
+  does not send a behaviour while a synced array is null.
+- Behaviours with synced variables next to `VRCObjectSync` use continuous sync, because VRChat does not build a world with
+  manual sync there. Arrays, structs and `[BetterUdonBehaviourSyncMode(Manual)]` still need another object, and the editor
+  says so.
+- Synced structs send one more byte. It tells whether the sender filled them in.
+
+### Fixed
+
+- Late joiners, and players for whom the object was still inactive, kept the starting values of synced structs and got no
+  `OnChange` until something was sent again, when the values arrived before `Start` or without `OnDeserialization`.
+- Synced structs became 0 for others when the program of their owner had not run yet.
+- `OnChange` could run much later for a change that the player had made through another behaviour.
+- A synced variable that was null in the scene, such as a `[NonSerialized]` array, stopped the whole behaviour from syncing.
+- Two synced structs whose fields lead to the same hidden name, such as a field `length` in a struct array or private
+  fields with the same name in a base class, stopped the compiler.
+- `OnDeserialization()` without a parameter compiles, as in UdonSharp.
+- Static synced variables, and arrays in structs of a synced array, are errors now. They compiled and did not sync.
+- Sync settings are saved in instances of prefabs.
 
 ## 3.0.0
 

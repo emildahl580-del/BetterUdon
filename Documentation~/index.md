@@ -950,7 +950,7 @@ Rules:
 
 - synced fields can be public, private or hidden; `List<T>`, auto properties, tuples and nullable values cannot be synced;
 - a synced `string`, `VRCUrl` or array without a starting value starts empty, because VRChat does not send a behaviour while
-  one of its synced variables is null. Do not assign null to them either;
+  one of its synced variables is null. If one of them, or an element, is null when it is sent, it becomes empty;
 - the field type must be syncable (`UdonNetworkTypes.CanSync`);
 - synced fields are stored with their precise Udon type, not `SystemObject`;
 - interpolation is requested per field with `BetterUdonSyncMode.Linear` or `Smooth`.
@@ -971,6 +971,8 @@ with the same validation UdonSharp applies.
 Sync mode belongs to the **GameObject**, not the behaviour. Udon's `SyncMethod` setter applies to every
 `UdonBehaviour` on the object, so several behaviours on one object share one mode. A behaviour without synced variables
 follows the others. When one needs `Manual` and another `Continuous`, the editor logs a warning: put them on two objects.
+VRChat does not allow manual sync next to `VRCObjectSync`, so `Any` becomes `Continuous` there. Arrays and structs cannot be
+synced that way and need another object.
 
 ### 13.3 Network events and callables
 
@@ -1005,7 +1007,8 @@ private void OnHealthChanged()
 ```
 
 The callbacks run on `OnDeserialization`, when all variables have their new values and struct mirrors are unpacked, and
-before the user's `OnDeserialization` body. `_onVarChange_<name>` notes which variables changed.
+before the user's `OnDeserialization` body. `_onVarChange_<name>` notes which variables changed. Values that arrive before
+`Start` are reported after it, and values that VRChat delivers without `OnDeserialization` in the next frame.
 
 - They do not run for the player who changes the variable, and not when the same value arrives again. Someone who joins
   late gets a callback for each variable that differs from its starting value.

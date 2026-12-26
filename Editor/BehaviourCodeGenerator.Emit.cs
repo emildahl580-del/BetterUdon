@@ -528,7 +528,10 @@ namespace BetterUdon.Editor
             _asm.MarkEntryPoint(definition.UdonName);
             _exportedEntryPoints.Add(definition.UdonName);
 
-            if (method.Parameters.Length != definition.ArgumentSymbols.Length)
+            // UdonSharp has OnDeserialization() too, without the result.
+            bool ignoresResult = definition.UdonName == "_onDeserialization" && method.Parameters.Length == 0;
+
+            if (method.Parameters.Length != definition.ArgumentSymbols.Length && !ignoresResult)
             {
                 AddError($"{method.Name} must take {definition.ArgumentSymbols.Length} argument(s) to match the Udon event.", method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
                 Halt();

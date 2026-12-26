@@ -120,7 +120,7 @@ namespace BetterUdon.Editor
 
                 ITypeSymbol leafType = GetSyncLeafType(field.Type);
 
-                if (leafType == null)
+                if (leafType == null || mirror.IsArray && leafType is IArrayTypeSymbol)
                 {
                     AddError($"'{structType.Name}.{field.Name}' has type '{field.Type.ToDisplayString()}', " +
                              "which Udon cannot synchronise.", location);

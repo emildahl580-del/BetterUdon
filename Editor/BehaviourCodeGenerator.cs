@@ -98,6 +98,8 @@ namespace BetterUdon.Editor
         /// </summary>
         public int SyncModeOverride { get; private set; }
 
+        public bool SyncNeedsManual => HasSyncedStructs || _syncedArrayFields.Count > 0;
+
         /// <summary>
         /// True when a synced field asks for interpolation, which requires continuous synchronisation
         /// instead of the manual mode that plain synced variables use.
@@ -278,6 +280,8 @@ namespace BetterUdon.Editor
 
                     if (seen.Add(isEvent ? method.Name : $"{method.Name}`{method.Arity}({parameters})"))
                         methods.Add(method);
+                    else if (method.Name == "OnDeserialization" && methods.Any(m => m.Name == method.Name && m.Parameters.Length != method.Parameters.Length))
+                        AddError("OnDeserialization can be written with or without the result, but not both.", method.DeclaringSyntaxReferences[0].GetSyntax());
                 }
             }
 

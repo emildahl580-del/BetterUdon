@@ -168,3 +168,107 @@ public class SyncedWrongOverload : BetterUdonBehaviour
     [BetterUdonSynced(OnChange = nameof(Changed))] public int count;
     public void Changed(int value) => Debug.Log(value);
 }
+
+public abstract class SyncedShapeBase : BetterUdonBehaviour
+{
+    [BetterUdonSynced(OnChange = nameof(ColorChanged))] public Color32 color = new Color32(1, 2, 3, 4);
+    [BetterUdonSynced(OnChange = nameof(Height))] protected float _height;
+
+    public virtual float Height
+    {
+        get => _height;
+        set { _height = value; Debug.Log("base height " + value); }
+    }
+
+    protected virtual void ColorChanged() => Debug.Log("base color");
+}
+
+public class SyncedShape : SyncedShapeBase
+{
+    [BetterUdonSynced(OnChange = nameof(StatsChanged))] private SyncedStats[] _stats;
+    [BetterUdonSynced(OnChange = nameof(Turn))] private Quaternion _turn;
+    [BetterUdonSynced(OnChange = nameof(Loud))] private SyncedStats _loud;
+
+    public Quaternion Turn { get => _turn; set { Debug.Log("turn " + _turn.w + " -> " + value.w); _turn = value; } }
+    public SyncedStats Loud { get => _loud; set { Debug.Log("loud " + _loud.speed + " -> " + value.speed); _loud = value; } }
+
+    public override float Height
+    {
+        get => _height;
+        set { base.Height = value; Debug.Log("height " + value); }
+    }
+
+    protected override void ColorChanged() { base.ColorChanged(); Debug.Log("color " + color.r); }
+
+    private void StatsChanged()
+    {
+        Debug.Log("stats " + _stats.Length);
+        SendCustomEvent(nameof(Nested));
+        Debug.Log("done " + _stats.Length);
+    }
+
+    public void Nested()
+    {
+        SyncedStats[] copy = (SyncedStats[])_stats.Clone();
+        copy[0].speed++;
+        Debug.Log("nested " + copy[0].speed + " " + _stats[0].speed);
+    }
+
+    public void OnDeserialization() => Debug.Log("arrived " + _loud.speed);
+
+    public void OnPreSerialization()
+    {
+        _loud.speed++;
+        if (_loud.speed > 0)
+            return;
+        Debug.Log("never");
+    }
+
+    public void Change()
+    {
+        color = new Color32(9, 9, 9, 9);
+        _height = 2f;
+        _stats = new SyncedStats[2];
+        _stats[0].speed = 4;
+        _turn = new Quaternion(0f, 0f, 0f, 1f);
+        RequestSerialization();
+    }
+
+    public void ChangeStats() { _stats[0].speed = 6; RequestSerialization(); }
+}
+
+public class SyncedScore : BetterUdonBehaviour
+{
+    [BetterUdonSynced(OnChange = nameof(CountChanged))] public int count;
+    [BetterUdonSynced] public string title = "";
+
+    public void CountChanged() => Debug.Log("count " + count);
+    public void OnDeserialization() => Debug.Log("title " + title);
+}
+
+public class SyncedScoreKeeper : BetterUdonBehaviour
+{
+    public SyncedScore score;
+
+    public void Count()
+    {
+        Networking.SetOwner(Networking.LocalPlayer, score.gameObject);
+        score.count = 5;
+        score.RequestSerialization();
+    }
+
+    public void Rename()
+    {
+        Networking.SetOwner(Networking.LocalPlayer, score.gameObject);
+        score.title = "new";
+        score.RequestSerialization();
+    }
+}
+
+[ExpectCompileError("but not both")]
+public class SyncedTwoDeserializations : BetterUdonBehaviour
+{
+    [BetterUdonSynced] public int count;
+    public void OnDeserialization() => Debug.Log("a");
+    public void OnDeserialization(VRC.Udon.Common.DeserializationResult result) => Debug.Log("b");
+}
