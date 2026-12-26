@@ -82,7 +82,11 @@ public class Nullables : BetterUdonBehaviour
 
         byte? small = 3;
         small++;
+        small += 255;
         Debug.Log(small);
+
+        wide++;
+        Debug.Log(wide);
     }
 
     public void TestStructs()

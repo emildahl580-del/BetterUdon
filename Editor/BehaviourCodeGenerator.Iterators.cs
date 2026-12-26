@@ -147,9 +147,10 @@ namespace BetterUdon.Editor
         private bool TryEmitIteratorArguments(IMethodSymbol method, InvocationExpressionSyntax invocation, out Slot[] arguments)
         {
             arguments = new Slot[method.Parameters.Length];
+            int lastSideEffect = LastSideEffect(invocation.ArgumentList);
 
             for (int i = 0; i < invocation.ArgumentList.Arguments.Count && i < arguments.Length; i++)
-                arguments[i] = EmitExpression(invocation.ArgumentList.Arguments[i].Expression);
+                arguments[i] = Hold(EmitExpression(invocation.ArgumentList.Arguments[i].Expression), i < lastSideEffect);
 
             for (int i = 0; i < arguments.Length; i++)
             {

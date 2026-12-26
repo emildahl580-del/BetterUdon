@@ -715,7 +715,7 @@ namespace BetterUdon.Editor
             if (!(invocation.Expression is MemberAccessExpressionSyntax memberAccess))
                 return false;
 
-            Slot dictionary = EmitExpression(memberAccess.Expression);
+            Slot dictionary = EmitCallReceiver(memberAccess.Expression, invocation);
             if (dictionary == null)
                 return false;
 

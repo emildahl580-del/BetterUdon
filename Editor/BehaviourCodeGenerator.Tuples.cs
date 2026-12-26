@@ -136,7 +136,7 @@ namespace BetterUdon.Editor
             if (GetSymbolInfo(expression).Symbol is IDiscardSymbol)
                 return null;
 
-            LValue target = EmitLValue(expression);
+            LValue target = EmitHeldLValue(expression, true);
 
             if (target == null)
                 AddError($"'{expression}' is not assignable.", expression);

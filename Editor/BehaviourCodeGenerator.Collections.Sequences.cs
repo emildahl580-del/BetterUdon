@@ -62,7 +62,7 @@ namespace BetterUdon.Editor
             if (!(invocation.Expression is MemberAccessExpressionSyntax memberAccess))
                 return false;
 
-            Slot set = EmitExpression(memberAccess.Expression);
+            Slot set = EmitCallReceiver(memberAccess.Expression, invocation);
             if (set == null)
                 return false;
 
@@ -176,7 +176,7 @@ namespace BetterUdon.Editor
             if (!(invocation.Expression is MemberAccessExpressionSyntax memberAccess))
                 return false;
 
-            Slot collection = EmitExpression(memberAccess.Expression);
+            Slot collection = EmitCallReceiver(memberAccess.Expression, invocation);
             if (collection == null)
                 return false;
 

@@ -45,6 +45,16 @@ public class Tuples : BetterUdonBehaviour
         Debug.Log(pair.a + pair.b + c + "," + d + e + f);
     }
 
+    public void TestTargetsAreEvaluatedFirst()
+    {
+        int[] values = { 0, 0, 0 };
+        int index = 0;
+        (index, values[index]) = (2, 7);
+        Debug.Log(index + ":" + values[0] + values[2]);
+        (index, index) = (index++, index);
+        Debug.Log(index);
+    }
+
     public void TestSwap()
     {
         int a = 1;

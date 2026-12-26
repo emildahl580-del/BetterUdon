@@ -407,7 +407,9 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | `switch` / `when` | chain of pattern tests with guards |
 | `?:` | branch and convert both arms to the result type |
 | `nameof(x)` | compile-time string |
-| String interpolation | string `op_Addition` concatenation |
+| String interpolation | string `op_Addition` concatenation, `String.Format` for `{value,alignment:format}` |
+| Casts between number types | truncate and wrap like unchecked C# |
+| Struct operators and conversions | inlined |
 | `foreach` over arrays / `List<T>` | index loop |
 | `typeof(T)` | `System.Type` heap constant |
 | `GetComponent<T>()` | Udon `SystemType` overload / marker lookup for behaviours |

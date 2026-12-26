@@ -38,6 +38,23 @@
 - `++` and `--` on `uint`, `byte`, `sbyte`, `short`, `ushort` and `char` use correctly typed operands.
 - Collection initializers on `List<T>`, `HashSet<T>` and `Dictionary<K,V>` add their elements instead of
   silently producing an empty collection.
+- Operands, arguments, receivers and indices are evaluated left to right and keep their value when a later
+  operand changes the variable, as in `i + Next()`, `values[i] = Next()` and `Foo(i, i++)`.
+- The value of an assignment is the assigned value; a property's getter no longer runs for `P = value`.
+- `foreach` over an array or `List<T>` keeps its collection when the body reassigns the variable.
+- Narrowing casts and `++`/`--` wrap like C# where they used to stop the program with an overflow, and casts
+  involving `char`, `decimal` and enums with another underlying type produce a value of the right type.
+- Compound assignment on types narrower than `int` computes as `int`.
+- Fields such as `public float speed = 5` start with a value of the declared type.
+- Operators and conversions declared on structs run; they had no effect before. Implicit extern conversions
+  (`Vector3` to `Vector2`, `if (someObject)`) are applied.
+- Struct constructors honour `: this(...)`, named arguments, default values and `params`, and initializers can
+  set auto properties. A struct field initializer that cannot be evaluated while compiling is now an error
+  instead of a wrong value.
+- `new Vector3 { x = 1 }` applies its initializer.
+- Interpolated strings apply alignment and format (`{value:F2}`) and unescape `{{` and `}}`.
+- `a?.b` is reset when `a` is null, and `other?.Method(...)` always targets `other`.
+- `out` and `ref` arguments of Unity and .NET calls are written back to array elements and properties.
 
 ## 2.3.0
 
