@@ -112,7 +112,7 @@ namespace VRC.Udon
         public void SendCustomEventDelayedFrames(string eventName, int delayFrames, EventTiming eventTiming = EventTiming.Update)
         {
             if (eventName.StartsWith("__") && delayFrames == 1)
-                PlayerLoop.NextFrame(() => SendCustomEvent(eventName));
+                PlayerLoop.NextFrame(() => SendCustomEvent(eventName), 1);
             else
                 Debug.Log("[Delayed] " + eventName + " in " + delayFrames + " frames");
         }

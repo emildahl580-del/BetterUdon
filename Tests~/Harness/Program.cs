@@ -210,7 +210,7 @@ namespace BetterUdon.Tests
 
         private const int MaxFrames = 1000;
 
-        private static List<string> Execute(World world, Type type, string eventName)
+        public static List<string> Execute(World world, Type type, string eventName)
         {
             UnityEngine.PlayerLoop.Reset();
             VRC.Udon.UdonBehaviour behaviour = world.Create(type);

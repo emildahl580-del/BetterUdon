@@ -716,6 +716,11 @@ public override void Interact() => StartCoroutine(Fade(2f));
 `other.StartCoroutine(...)` runs a coroutine on another behaviour. Coroutines stop when their GameObject becomes inactive,
 and go on when only the component is disabled.
 
+The timing is that of Unity 2022.3, which was measured: every `yield return` costs at least one frame, also when the
+condition is already true or the other coroutine has already ended. `StopCoroutine` also stops what `yield return Other()`
+runs, but not what `yield return StartCoroutine(Other())` started, and it does not run `finally` blocks. Only one
+coroutine can wait for another one.
+
 Every coroutine that waits uses one delayed event of VRChat per wait. A coroutine that waits for seconds therefore costs
 nothing in the meantime, and one that waits for a frame or a condition costs a little every frame.
 

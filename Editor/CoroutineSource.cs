@@ -4,8 +4,9 @@ namespace BetterUdon.Editor
     /// The part of Unity that runs coroutines, written in C# and compiled into every behaviour that uses them.
     ///
     /// Unity's own <c>StartCoroutine</c> does not exist in Udon. What does exist is a delayed event, so each
-    /// coroutine that waits asks for one event of its own. Events of the same kind arrive in the order in which
-    /// they are due, which is also the order of the lists here, so an event does not have to say whose it is.
+    /// coroutine that waits asks for one event of its own. The events of one frame all arrive in that frame, but
+    /// VRChat first runs those that wait for seconds. An event therefore does not say whose it is: each one goes on
+    /// with the coroutine that is next in the order of Unity.
     /// </summary>
     internal static class CoroutineSource
     {
@@ -69,6 +70,12 @@ namespace BetterUdon.Compiled
         // The coroutine that goes on when this one has ended.
         public Routine Waiter;
 
+        // The one that 'yield return Other()' made. It is stopped together with this one.
+        public Routine Inner;
+
+        // Whether it has waited for something.
+        public bool Waited;
+
         // What is asked every frame.
         public object Condition;
 
@@ -88,6 +95,7 @@ namespace BetterUdon.Compiled
         private static Routine _firstFrame;
         private static Routine _lastFrame;
         private static Routine _firstTimed;
+        private static bool _asksAgain;
 
         [RecursiveMethod]
         public static Routine Start(BetterUdonBehaviour host, IEnumerator code, string name)
@@ -152,12 +160,21 @@ namespace BetterUdon.Compiled
 
                 if (!goesOn)
                 {
+                    bool atOnce = !routine.Waited;
                     routine.Done = true;
                     Remove(routine);
                     routine = routine.Waiter;
 
                     if (routine == null || routine.Stopped)
                         return;
+
+                    routine.Inner = null;
+
+                    if (atOnce)
+                    {
+                        WaitForFrame(host, routine);
+                        return;
+                    }
 
                     if (routine.Host != host)
                     {
@@ -171,6 +188,7 @@ namespace BetterUdon.Compiled
                 }
 
                 object wait = routine.Code.Current;
+                routine.Waited = true;
 
                 if (wait == null)
                 {
@@ -187,7 +205,10 @@ namespace BetterUdon.Compiled
                 if (wait is Routine started)
                 {
                     if (started.Done)
-                        continue;
+                    {
+                        WaitForFrame(host, routine);
+                        return;
+                    }
 
                     if (started.Waiter != null)
                     {
@@ -203,17 +224,16 @@ namespace BetterUdon.Compiled
                 {
                     Routine nested = Create(host, inner, null);
                     nested.Waiter = routine;
+                    routine.Inner = nested;
                     routine = nested;
                     continue;
                 }
 
-                if (wait is Until || wait is While || wait is RealSeconds)
-                {
-                    if (!KeepsWaiting(wait))
-                        continue;
-
+                if ((wait is Until || wait is While || wait is RealSeconds) && KeepsWaiting(wait))
                     routine.Condition = wait;
-                }
+
+                if (routine.Stopped)
+                    return;
 
                 WaitForFrame(host, routine);
                 return;
@@ -254,18 +274,20 @@ namespace BetterUdon.Compiled
                 _lastFrame.Next = routine;
 
             _lastFrame = routine;
-            host.SendCustomEventDelayedFrames(""__coroutineFrame"", 1);
+            host.SendCustomEventDelayedFrames(""__coroutineWait"", 1);
         }
 
         private static void WaitForTime(BetterUdonBehaviour host, Routine routine, float seconds)
         {
             if (!(seconds > 0f))
-                seconds = 0f;
+            {
+                WaitForFrame(host, routine);
+                return;
+            }
 
-            routine.Frame = Time.frameCount;
             routine.Due = Time.timeAsDouble + seconds;
             Insert(routine);
-            host.SendCustomEventDelayedSeconds(""__coroutineTime"", seconds);
+            host.SendCustomEventDelayedSeconds(""__coroutineWait"", seconds);
         }
 
         private static void Insert(Routine routine)
@@ -288,8 +310,8 @@ namespace BetterUdon.Compiled
             before.Next = routine;
         }
 
-        // Stopped coroutines stay in the lists until they are due, because their events still come.
-        public static void FrameEvent(BetterUdonBehaviour host)
+        // Goes on with the next coroutine that is due. Stopped ones stay in the lists until then.
+        public static void WaitEnded(BetterUdonBehaviour host)
         {
             int frame = Time.frameCount;
 
@@ -298,45 +320,48 @@ namespace BetterUdon.Compiled
 
             Routine routine = _firstFrame;
 
-            if (routine == null || routine.Frame >= frame || routine.Stopped)
-                return;
-
-            _firstFrame = routine.Next;
-
-            if (routine.Condition != null)
+            if (routine != null && routine.Frame < frame)
             {
-                if (KeepsWaiting(routine.Condition))
+                _firstFrame = routine.Next;
+
+                if (routine.Condition != null)
                 {
-                    WaitForFrame(host, routine);
-                    return;
+                    if (KeepsWaiting(routine.Condition))
+                    {
+                        if (!routine.Stopped)
+                            WaitForFrame(host, routine);
+
+                        return;
+                    }
+
+                    routine.Condition = null;
+
+                    if (routine.Stopped)
+                        return;
                 }
 
-                routine.Condition = null;
-
-                if (routine.Stopped)
-                    return;
+                Run(host, routine);
+                return;
             }
 
-            Run(host, routine);
-        }
-
-        public static void TimeEvent(BetterUdonBehaviour host)
-        {
             double now = Time.timeAsDouble;
 
-            while (_firstTimed != null && _firstTimed.Stopped && _firstTimed.Due <= now)
+            while (_firstTimed != null && _firstTimed.Stopped)
                 _firstTimed = _firstTimed.Next;
 
-            Routine routine = _firstTimed;
+            routine = _firstTimed;
 
-            if (routine == null || routine.Stopped)
+            if (routine == null)
                 return;
 
             // The clock of the events adds up the length of every frame, so it can differ a little.
             if (routine.Due > now + 0.001)
             {
-                if (routine.Due < now + 0.1)
-                    host.SendCustomEventDelayedSeconds(""__coroutineTime"", (float)(routine.Due - now));
+                if (routine.Due < now + 0.1 && !_asksAgain)
+                {
+                    _asksAgain = true;
+                    host.SendCustomEventDelayedSeconds(""__coroutineAgain"", (float)(routine.Due - now));
+                }
 
                 return;
             }
@@ -345,14 +370,24 @@ namespace BetterUdon.Compiled
             Run(host, routine);
         }
 
+        public static void WaitEndedAgain(BetterUdonBehaviour host)
+        {
+            _asksAgain = false;
+            WaitEnded(host);
+        }
+
         [RecursiveMethod]
         public static void Stop(Routine routine)
         {
             if (routine == null)
                 throw new NullReferenceException(""routine is null"");
 
-            routine.Stopped = true;
-            Remove(routine);
+            while (routine != null)
+            {
+                routine.Stopped = true;
+                Remove(routine);
+                routine = routine.Inner;
+            }
         }
 
         [RecursiveMethod]

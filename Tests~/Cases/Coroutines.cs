@@ -86,6 +86,13 @@ public class Coroutines : BetterUdonBehaviour
         StopAllCoroutines(); StartCoroutine(Frames("c", 2)); StartCoroutine(After(0.125f, "d"));
     }
 
+    private IEnumerator Holds(bool starts) { if (starts) yield return StartCoroutine(Frames("started", 4)); else yield return Frames("inner", 4); Say("never"); }
+    public void TestStopOuter() { Begin(); _running = StartCoroutine(Holds(false)); StartCoroutine(Holds(true)); StartCoroutine(Stopper(() => StopCoroutine(_running), 2)); }
+    public void TestStopOuterOfStarted() { Begin(); _running = StartCoroutine(Holds(true)); StartCoroutine(Stopper(() => StopCoroutine(_running), 2)); }
+
+    private IEnumerator Every(string name, float seconds) { for (int i = 0; i < 6; i++) { yield return seconds < 0f ? null : new WaitForSeconds(seconds); Say(name + i); } }
+    public void TestOrderInOneFrame() { Begin(); StartCoroutine(Every("a", -1f)); StartCoroutine(Every("b", 0f)); StartCoroutine(Every("c", 0.03125f)); StartCoroutine(Every("d", -1f)); StartCoroutine(Every("e", 0.015625f)); StartCoroutine(Every("f", 0.02f)); }
+
     private IEnumerator StopsItself() { Say("one"); yield return null; StopCoroutine(_running); Say("still in this part"); yield return null; Say("never"); }
     public void TestStopsItself() { Begin(); _running = StartCoroutine(StopsItself()); }
 
@@ -253,4 +260,48 @@ public class CoroutineObjects : BetterUdonBehaviour
         StartCoroutine(Waits());
         all[2] = null; Debug.Log(all[2] == null); Debug.Log(all[0] != null);
     }
+}
+
+// The same steps as the script that was measured in Unity 2022.3.22f1. HostTests/CoroutineTiming.cs has its log.
+public class CoroutineReference : BetterUdonBehaviour
+{
+    private int _start;
+    private void Write(string text) { Debug.Log((Time.frameCount - _start) + " " + text); }
+
+    private IEnumerator Steps()
+    {
+        _start = Time.frameCount;
+        Write("1 before"); yield return StartCoroutine(Empty()); Write("1 empty coroutine");
+        yield return Empty(); Write("2 empty enumerator");
+        yield return new WaitUntil(() => true); Write("3 WaitUntil true");
+        yield return new WaitWhile(() => false); Write("4 WaitWhile false");
+        yield return new WaitForSeconds(0); Write("5 WaitForSeconds 0");
+        yield return new WaitForSecondsRealtime(0); Write("6 Realtime 0");
+        yield return 5; Write("7 number");
+        yield return "text"; Write("8 text");
+        Coroutine done = StartCoroutine(Empty());
+        yield return done; Write("9 finished coroutine");
+        yield return StartCoroutine(TwoFrames("10a")); Write("10 nested coroutine");
+        yield return TwoFrames("11a"); Write("11 nested enumerator");
+        Coroutine outer = StartCoroutine(Outer(true));
+        yield return null; StopCoroutine(outer); Write("12 stopped outer of StartCoroutine");
+        yield return null; yield return null; yield return null;
+        outer = StartCoroutine(Outer(false));
+        yield return null; StopCoroutine(outer); Write("13 stopped outer of enumerator");
+        yield return null; yield return null; yield return null;
+        Coroutine cleaned = StartCoroutine(WithFinally("14"));
+        yield return null; StopCoroutine(cleaned); Write("14 stopped"); yield return null;
+        Coroutine shared = StartCoroutine(TwoFrames("15s"));
+        StartCoroutine(WaitFor(shared, "15a")); StartCoroutine(WaitFor(shared, "15b"));
+        for (int i = 0; i < 5; i++) yield return null;
+        StartCoroutine(Order("A", 0)); StartCoroutine(Order("B", 1)); StartCoroutine(Order("C", 0));
+    }
+
+    private IEnumerator Empty() { yield break; }
+    private IEnumerator TwoFrames(string name) { Write(name + " start"); yield return null; Write(name + " middle"); yield return null; Write(name + " end"); }
+    private IEnumerator Outer(bool started) { if (started) yield return StartCoroutine(TwoFrames("12i")); else yield return TwoFrames("13i"); Write("outer went on"); }
+    private IEnumerator WithFinally(string name) { try { yield return null; yield return null; yield return null; } finally { Write(name + " finally"); } }
+    private IEnumerator WaitFor(Coroutine other, string name) { yield return other; Write(name + " went on"); }
+    private IEnumerator Order(string name, int kind) { for (int i = 0; i < 3; i++) { if (kind == 0) yield return null; else yield return new WaitForSeconds(0); Write("20 " + name + i); } }
+    public void TestReference() { StartCoroutine(Steps()); }
 }

@@ -20,13 +20,17 @@ namespace UnityEngine
         public static float realtimeSinceStartup => time;
     }
 
-    /// <summary>Runs what waits for a later frame, in the order of Unity: first due first, then first come.</summary>
+    /// <summary>
+    /// Runs what waits for a later frame. Unity goes by the time at which something is due, and then by who came first.
+    /// VRChat first runs the events that wait for seconds, and then those that wait for frames.
+    /// </summary>
     public static class PlayerLoop
     {
         private sealed class Waiting
         {
             public int Frame;
             public double Time;
+            public int Group;
             public Action Run;
         }
 
@@ -38,12 +42,11 @@ namespace UnityEngine
             Time.frameCount = 100;
         }
 
-        internal static void NextFrame(Action run) => Add(Time.timeAsDouble, run);
+        internal static void NextFrame(Action run, int group = 0) => Add(0f, run, group);
+        internal static void After(float seconds, Action run) => Add(Math.Max(seconds, 0f), run, 0);
 
-        internal static void After(float seconds, Action run) => Add(Time.timeAsDouble + Math.Max(seconds, 0f), run);
-
-        private static void Add(double time, Action run) =>
-            _waiting.Add(new Waiting { Frame = Time.frameCount + 1, Time = Math.Max(time, Time.timeAsDouble), Run = run });
+        private static void Add(float seconds, Action run, int group) =>
+            _waiting.Add(new Waiting { Frame = Time.frameCount + 1, Time = Time.timeAsDouble + seconds, Group = group, Run = run });
 
         /// <summary>Runs frames until nothing waits any more. False when that does not happen.</summary>
         public static bool RunFrames(int limit)
@@ -52,7 +55,7 @@ namespace UnityEngine
             {
                 Time.frameCount++;
 
-                foreach (Waiting due in _waiting.Where(w => w.Frame <= Time.frameCount && w.Time <= Time.timeAsDouble).OrderBy(w => w.Time).ToList())
+                foreach (Waiting due in _waiting.Where(w => w.Frame <= Time.frameCount && w.Time <= Time.timeAsDouble).OrderBy(w => w.Group).ThenBy(w => w.Time).ToList())
                 {
                     _waiting.Remove(due);
                     due.Run();
@@ -122,6 +125,7 @@ namespace UnityEngine
         internal IEnumerator Code;
         internal string Name;
         internal bool Done, Stopped;
+        internal Coroutine Inner;
         internal Action WhenDone;
     }
 
@@ -161,7 +165,14 @@ namespace UnityEngine
             if (routine == null)
                 throw new NullReferenceException("routine is null");
 
-            routine.Stopped = true;
+            Stop(routine);
+        }
+
+        /// <summary>Also stops what 'yield return Other()' runs, but not what StartCoroutine started.</summary>
+        private static void Stop(Coroutine routine)
+        {
+            for (; routine != null; routine = routine.Inner)
+                routine.Stopped = true;
         }
 
         public void StopCoroutine(IEnumerator routine)
@@ -171,10 +182,10 @@ namespace UnityEngine
 
             Coroutine found = _coroutines.LastOrDefault(c => c.Code == routine && !c.Stopped);
             if (found != null)
-                found.Stopped = true;
+                Stop(found);
         }
 
-        public void StopCoroutine(string methodName) => _coroutines.Where(c => c.Name == methodName).ToList().ForEach(c => c.Stopped = true);
+        public void StopCoroutine(string methodName) => _coroutines.Where(c => c.Name == methodName).ToList().ForEach(Stop);
         public void StopAllCoroutines() => _coroutines.ForEach(c => c.Stopped = true);
 
         internal override void ActiveChanged(bool active)
@@ -217,8 +228,9 @@ namespace UnityEngine
                     PlayerLoop.After(wait.Seconds, () => Continue(coroutine));
                     break;
 
+                // Even something that has ended already costs a frame.
                 case Coroutine other when other.Done:
-                    Continue(coroutine);
+                    PlayerLoop.NextFrame(() => Continue(coroutine));
                     break;
 
                 case Coroutine other when other.WhenDone != null:
@@ -230,9 +242,16 @@ namespace UnityEngine
                     break;
 
                 case IEnumerator inner:
-                    Coroutine nested = new Coroutine { Code = inner, WhenDone = () => Continue(coroutine) };
+                    Coroutine nested = new Coroutine { Code = inner };
+                    coroutine.Inner = nested;
                     _coroutines.Add(nested);
                     Continue(nested);
+
+                    if (nested.Done)
+                        PlayerLoop.NextFrame(() => Continue(coroutine));
+                    else
+                        nested.WhenDone = () => Continue(coroutine);
+
                     break;
 
                 default:
