@@ -253,6 +253,7 @@ namespace BetterUdon.Editor
                 case "Sort" when syntax.Count == 1 || TryGetDelegateInvoke(Substitute(method.Parameters[1].Type), out _):
                 case "IndexOf" when syntax.Count == 2:
                 case "LastIndexOf" when syntax.Count == 2:
+                case "BinarySearch" when syntax.Count == 2:
                 case "Find":
                 case "FindLast":
                 case "FindIndex" when syntax.Count == 2:
@@ -362,6 +363,10 @@ namespace BetterUdon.Editor
                         item => EmitValueEquality(item, wanted, elementType, node), node);
                     return true;
                 }
+
+                case "BinarySearch" when argumentCount == 1:
+                    result = EmitBinarySearch(sequence, ConvertTo(arguments[first], elementType), node);
+                    return true;
 
                 case "FindIndex" when argumentCount == 1:
                 case "FindLastIndex" when argumentCount == 1:
@@ -534,6 +539,35 @@ namespace BetterUdon.Editor
             _asm.JumpIfFalse(IsLess(limit, result, node), withinLabel);
             Copy(limit, result);
             _asm.MarkLabel(withinLabel);
+            return result;
+        }
+
+        /// <summary>The position of a value in sorted items, or the complement of where it belongs.</summary>
+        private Slot EmitBinarySearch(Sequence sequence, Slot wanted, SyntaxNode node)
+        {
+            Slot low = CopyToTemporary(IntConstant(0));
+            Slot high = CopyToTemporary(Calculate(sequence.Count, "op_Subtraction", IntConstant(1), node));
+            Slot result = NewSlot(_intType, "found");
+            string loopLabel = NewLabel("searchLoop"), lowerLabel = NewLabel("searchLower");
+            string missingLabel = NewLabel("searchMissing"), endLabel = NewLabel("searchEnd");
+
+            _asm.MarkLabel(loopLabel);
+            _asm.JumpIfFalse(Compare(low, "op_LessThanOrEqual", high), missingLabel);
+            Copy(Calculate(Calculate(low, "op_Addition", high, node), "op_Division", IntConstant(2), node), result);
+            Slot order = EmitCompare(ItemAt(sequence, result).Get(false), wanted, sequence.ElementType, node);
+            _asm.JumpIfFalse(Compare(order, "op_Inequality", IntConstant(0)), endLabel);
+            _asm.JumpIfFalse(Compare(order, "op_LessThan", IntConstant(0)), lowerLabel);
+            Copy(Calculate(result, "op_Addition", IntConstant(1), node), low);
+            _asm.Jump(loopLabel);
+
+            _asm.MarkLabel(lowerLabel);
+            Copy(Calculate(result, "op_Subtraction", IntConstant(1), node), high);
+            _asm.Jump(loopLabel);
+
+            // ~low
+            _asm.MarkLabel(missingLabel);
+            Copy(Calculate(IntConstant(-1), "op_Subtraction", low, node), result);
+            _asm.MarkLabel(endLabel);
             return result;
         }
 

@@ -150,7 +150,8 @@ statement becomes control flow over labels.
 - **Conversions** — `ConvertTo` maps implicit and explicit C# conversions to
   `SystemConvert.__ToX__` externs, with reference conversions free and struct copies explicit.
 - **Inlining** — normal user calls, constructors, local functions and property accessors are expanded
-  at the call site. `[RecursiveMethod]` methods are compiled once as callable blocks.
+  at the call site. Methods that call themselves, and `[RecursiveMethod]` methods,
+  are compiled once as callable blocks.
 - **Extern construction** — `UdonExternSignatures` builds signatures from Roslyn symbols and validates
   them against the SDK.
 - **Monomorphisation** — generic type arguments are substituted through inlined bodies, slots, arrays,
@@ -435,7 +436,7 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | `typeof(T)` | `System.Type` heap constant |
 | `GetComponent<T>()` | Udon `SystemType` overload / marker lookup for behaviours |
 | `base.Method()` | inlined like a local method |
-| `[RecursiveMethod]` | jumpable block with software frames |
+| Methods that call themselves, `[RecursiveMethod]` | jumpable block with software frames |
 | Generic methods and structs | monomorphised |
 | Virtual and interface calls | closed-world type-marker dispatch |
 | User enums | underlying integer; the names are only compiled in where a value is printed |
@@ -536,38 +537,32 @@ shows the same ratio.
 
 ## 8. Recursion
 
-Udon has no native call stack. BetterUdon normally assumes a method cannot call itself and inlines it.
-
-`[RecursiveMethod]` changes that:
-
-```csharp
-[RecursiveMethod]
-private int Factorial(int n)
-{
-    if (n <= 1)
-        return 1;
-
-    return n * Factorial(n - 1);
-}
-```
-
-The method is emitted once as a labelled block. A call stores a return address and jumps to the block;
-the block returns with `JUMP_INDIRECT`. When a call can lead back to the block it is in, the caller's slots
-are pushed onto a growable heap stack first and restored after the call returns.
-
-Both direct and mutual recursion work:
+Udon has no native call stack, and BetterUdon normally inlines a method where it is called. A method that calls
+itself, directly or through others, cannot be inlined. The compiler finds these methods by itself:
 
 ```csharp
-[RecursiveMethod] private bool IsEven(int n) => n == 0 || IsOdd(n - 1);
-[RecursiveMethod] private bool IsOdd(int n) => n != 0 && IsEven(n - 1);
+private int Factorial(int n) => n <= 1 ? 1 : n * Factorial(n - 1);
+
+private bool IsEven(int n) => n == 0 || IsOdd(n - 1);
+private bool IsOdd(int n) => n != 0 && IsEven(n - 1);
 ```
+
+When inlining reaches a method that is already being inlined, the behaviour is compiled again with that method as a
+labelled block. A call stores a return address and jumps to the block; the block returns with `JUMP_INDIRECT`. When a
+call can lead back to the block it is in, the caller's slots are pushed onto a growable heap stack first and restored
+after the call returns.
+
+This works for methods, properties, operators, constructors and local functions, with `ref` and `out` parameters, for
+generic methods (one block for each set of type arguments), on your own classes and structs, on other behaviours, and
+for events with arguments and `[NetworkCallable]` methods.
+
+`[RecursiveMethod]` is optional. On a method that does not call itself it gives one block instead of a copy at every
+call, which makes a program smaller when a long method is called from many places.
 
 Restrictions:
 
-- recursive methods cannot be generic;
-- they must be declared on the behaviour itself, not called on another behaviour;
-- Udon events with arguments cannot be recursive; move the recursion into a helper;
-- `[NetworkCallable]` and `[RecursiveMethod]` cannot be combined.
+- a method with `yield` cannot call itself. Collect the values in a list that you pass along;
+- a method that never stops calling itself logs an error and ends the event when the stack holds a million values.
 
 The frame stack grows to twice the size the current frame needs when it fills up.
 
@@ -703,7 +698,7 @@ public class ArmoredTarget : Target
 Objects of your own classes use the class name in their first element instead of `__betterUdonType`. A member that a
 class overrides, or that is called through an interface, gets one callable block per program. It compares the name
 with every class of the project that fits and runs the matching implementation, so an implementation can call the same
-member on other objects without `[RecursiveMethod]`. A member that nothing overrides is inlined. When behaviours and
+member on other objects. A member that nothing overrides is inlined. When behaviours and
 classes implement the same interface, the program first checks which of the two the receiver is. Calling a member on a
 null object stops the program. A generic method has one block for each set of type arguments, and `ref` and `out`
 parameters are copied back from the block after the call.
@@ -980,7 +975,10 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `async` / `await` / coroutines / manual `IEnumerator` | No scheduler or coroutine runtime is provided |
 | No runtime generic construction | Udon cannot instantiate a generic type at runtime |
 | No generic behaviour components | Unity component types cannot be generic |
-| No `lock`, `unsafe`, threads or native code | Not exposed by Udon |
+| No `unsafe`, threads or native code | Not exposed by Udon. `lock` runs its body, because nothing else runs at the same time |
+| No struct in a variable of an interface type | An interface can only hold classes and behaviours, which know their type at runtime |
+| Changing a list during `foreach` over it is not detected | A check would slow down every loop |
+| Casts between behaviours are not checked | A wrong cast gives a behaviour of the wrong type; use `is` or `as` |
 | No `record struct` | Requires C# 10; the project compiles as C# 9 |
 | No list patterns | Require C# 11; the project compiles as C# 9 |
 | Static variables are per behaviour | Udon programs cannot share memory, so `Score.Total` is separate in each behaviour |
@@ -990,6 +988,28 @@ BetterUdon cannot add capabilities the runtime lacks.
 | A null object is not always noticed | A method called on null only stops the program when it uses a field |
 | BCL surface is limited | Only SDK externs and implemented intrinsics are callable |
 | No open-world type checks | Dispatch and `is`/`as` use the project's closed-world type table |
+
+### What to use instead
+
+The compiler reports these with the line in your code and the same advice.
+
+| Not supported | Use |
+| --- | --- |
+| `StartCoroutine`, `WaitForSeconds`, `async`, `Task`, `Thread` | `SendCustomEventDelayedSeconds` or `SendCustomEventDelayedFrames` |
+| `LinkedList<T>` | `List<T>`, `Queue<T>` or `Stack<T>` |
+| `SortedDictionary`, `SortedList`, `SortedSet`, `PriorityQueue` | `List<T>` with `Sort`, or `OrderBy` |
+| `ArrayList`, `Hashtable` | `List<object>`, `Dictionary<object, object>` |
+| `Span<T>`, `Memory<T>`, `ArraySegment<T>` | An array, or `array[start..end]` |
+| `Tuple<int, string>` | `(int, string)` |
+| `Lazy<T>` | `value ??= Create()` |
+| `MathF` | `Mathf` |
+| `HashCode.Combine(a, b)` | `a * 31 + b` |
+| `Console`, `Environment` | `Debug.Log`, `Time.time`, `"\n"` |
+| `IComparer<T>`, `StringComparer` | A lambda in `Sort`, or changed keys such as `ToLowerInvariant()` |
+| `GetEnumerator` and `MoveNext` | `foreach` |
+| `GetInvocationList` | A `List<Action>` |
+| `HttpClient`, `Uri` | `VRCStringDownloader`, `VRCImageDownloader`, `VRCUrl` |
+| `PlayerPrefs`, `Resources` | `PlayerData`, a public field |
 
 Additional authoring notes:
 

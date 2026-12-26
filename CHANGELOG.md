@@ -67,6 +67,13 @@
   `MatchCollection` and similar.
 - `Math.Clamp`, `StringBuilder.AppendJoin` and `string.Concat` with a collection, sorting by `DateTime` and `TimeSpan`, and
   `%` on `long`, `uint` and `ulong`.
+- Recursion without `[RecursiveMethod]`: methods, properties, operators, constructors and local functions that call
+  themselves or each other, also generic ones, on other behaviours, and in events with arguments and `[NetworkCallable]`
+  methods. Endless recursion logs an error and ends the event.
+- Events with their own `add` and `remove`, `+` and `-` on delegates, and `new Action(Method)`.
+- Indexers on behaviours, `List<T>.BinarySearch`, `lock`, `operator true`, `new A { [3] = 9 }` with your own indexer, and
+  comparing, printing and naming the types of objects: `a.GetType() == typeof(Dog)`, `a.GetType().Name`.
+- Errors for unsupported parts of .NET and Unity name the line and what to use instead.
 
 ### Changed
 
@@ -78,8 +85,16 @@
   delegates are optimized like others. Both need far fewer instructions and heap slots.
 - Variables captured by a lambda are shared with the method, as in C#. `Action a = () => count++;` now changes
   `count`, and every loop iteration captures its own variable. They used to be copied.
+- `[RecursiveMethod]` is no longer needed for recursion. It still compiles a method once instead of at every call.
+- A struct in a variable of an interface type is a compile error.
 
 ### Fixed
+
+- `list.Add(value)` and other members of generic .NET types inside a generic method. They stopped the program.
+- `new T()` runs the constructor and starting values of your own class.
+- `Equals` of your own structs is used by collections, `Contains`, `IndexOf` and `object.Equals`. They compared every field.
+- `onDone += callback` with a variable adds all its handlers, and `-=` removes the last match, as in C#.
+- A wrong cast of an object of your own classes logs an error and ends the event, instead of going on with the wrong type.
 
 - Methods that change a Unity struct, such as `v.Set(1, 2, 3)`, `v.Normalize()`, `v.Scale(s)`, `bounds.Encapsulate(p)`
   and `plane.Flip()`, change it. In VRChat they had no effect. `Matrix4x4.SetRow` and `SetColumn` are reported as errors.

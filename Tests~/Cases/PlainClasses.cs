@@ -514,8 +514,7 @@ public class PlainChain
     public PlainChain(int count) { if (count > 0) next = new PlainChain(count - 1); }
 }
 
-[ExpectCompileError("Create it outside the constructor")]
 public class PlainChainUser : BetterUdonBehaviour
 {
-    public void TestValue() { Debug.Log(new PlainChain(2).next == null); }
+    public void TestValue() { Debug.Log((new PlainChain(2).next.next == null) + " " + (new PlainChain(1).next.next == null)); }
 }

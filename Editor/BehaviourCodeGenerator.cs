@@ -76,8 +76,10 @@ namespace BetterUdon.Editor
         public IReadOnlyList<CompileDiagnostic> Diagnostics => _diagnostics;
 
         public BehaviourCodeGenerator(SemanticModel model, INamedTypeSymbol behaviourType,
-            UdonOptimizationFlags optimizationFlags = UdonOptimizationFlags.Recommended)
+            UdonOptimizationFlags optimizationFlags = UdonOptimizationFlags.Recommended,
+            HashSet<IMethodSymbol> methodsThatRecurse = null)
         {
+            _methodsThatRecurse = methodsThatRecurse ?? new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
             _model = model;
             _behaviourType = behaviourType;
             _optimizationFlags = optimizationFlags;
@@ -130,10 +132,6 @@ namespace BetterUdon.Editor
 
             List<IMethodSymbol> methods = GetEntryPointCandidates();
 
-            // Recursive methods are compiled as blocks before anything can jump to them.
-            PrepareRecursiveMethods(methods);
-            EmitRecursiveMethodBlocks(methods);
-
             foreach (IMethodSymbol method in methods)
             {
                 if (IsCompilerIntrinsic(method))
@@ -141,13 +139,6 @@ namespace BetterUdon.Editor
 
                 if (IsNetworkCallable(method))
                 {
-                    if (IsRecursiveMethod(method))
-                    {
-                        AddError($"'{method.Name}' cannot be both [NetworkCallable] and [RecursiveMethod].",
-                            method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
-                        continue;
-                    }
-
                     TryEmitNetworkCallableEntryPoint(method);
                     continue;
                 }
@@ -232,7 +223,7 @@ namespace BetterUdon.Editor
                 RegisterStructLayouts(pair.Key is IFieldSymbol field ? field.Type : null);
 
             // Code around an error can be incomplete, such as jumps to labels that do not exist.
-            if (_diagnostics.Count > 0)
+            if (_diagnostics.Count > 0 || FoundRecursion)
                 return null;
 
             UnoptimizedSlotCount = _asm.Slots.Count;
@@ -968,9 +959,9 @@ namespace BetterUdon.Editor
                 return EmitObjectToString(value, null);
 
             // A boxed struct has no class name to choose an implementation with.
-            if (sourceType?.IsValueType == true && IsObjectInterface(targetType))
-                AddError($"The struct '{sourceType.Name}' is used as '{targetType.Name}'. That is not supported for an interface that " +
-                         "classes implement. Make it a class.");
+            if (sourceType?.IsValueType == true && UdonTypeSystem.IsUserInterface(targetType))
+                AddError($"The struct '{sourceType.Name}' is used as '{targetType.Name}'. An interface can only hold classes and " +
+                         "behaviours. Make it a class, or use a type parameter: void Use<T>(T value) where T : " + targetType.Name + ".");
 
             if (IsReferenceType(sourceType) && IsReferenceType(targetType))
                 return value;
@@ -1097,14 +1088,21 @@ namespace BetterUdon.Editor
 
         #region Diagnostics
 
+        /// <summary>The statement or expression that is being compiled, for errors that name no other place.</summary>
+        private SyntaxNode _currentNode;
+
         private void ValidateExtern(string signature, string context)
         {
-            if (UdonRegistry.Instance.IsAvailable && !UdonRegistry.Instance.HasExtern(signature))
-                AddError($"{context}: Udon does not expose the extern '{signature}'.");
+            if (!UdonRegistry.Instance.IsAvailable || UdonRegistry.Instance.HasExtern(signature))
+                return;
+
+            string advice = UdonAlternatives.GetAdvice(signature);
+            AddError(advice ?? $"{context}: Udon does not expose the extern '{signature}'.");
         }
 
         private void AddError(string message, SyntaxNode node = null)
         {
+            node = node ?? _currentNode;
             FileLinePositionSpan span = default;
             if (node != null)
                 span = node.GetLocation().GetLineSpan();

@@ -85,6 +85,16 @@ namespace BetterUdon.Editor
             }
         }
 
+        /// <summary>The method or lambda that is used as a value. The symbol of <c>a + b</c> is a method as well, but another one.</summary>
+        private IMethodSymbol GetNamedMethod(ExpressionSyntax value)
+        {
+            return GetSymbolInfo(value).Symbol is IMethodSymbol method && method.MethodKind != MethodKind.BuiltinOperator &&
+                   method.MethodKind != MethodKind.UserDefinedOperator && method.MethodKind != MethodKind.Conversion &&
+                   method.MethodKind != MethodKind.Constructor
+                ? method
+                : null;
+        }
+
         private bool TryEmitDelegateValue(ExpressionSyntax expression, ITypeSymbol targetType, SyntaxNode node,
             out Slot result)
         {
@@ -97,8 +107,7 @@ namespace BetterUdon.Editor
             if (expression is InvocationExpressionSyntax)
                 return false;
 
-            ISymbol symbol = GetSymbolInfo(expression).Symbol;
-            IMethodSymbol lambda = symbol as IMethodSymbol;
+            IMethodSymbol lambda = GetNamedMethod(expression);
 
             if (lambda == null && expression is LambdaExpressionSyntax lambdaSyntax)
                 lambda = GetSymbolInfo(lambdaSyntax.Body).Symbol as IMethodSymbol;
@@ -117,15 +126,15 @@ namespace BetterUdon.Editor
             return true;
         }
 
-        private bool TryEmitDelegateAssignment(LValue target, ExpressionSyntax value, SyntaxNode node)        {
+        private bool TryEmitDelegateAssignment(LValue target, ExpressionSyntax value, SyntaxNode node)
+        {
             if (target == null || !TryGetDelegateInvoke(target.Type, out IMethodSymbol invoke))
                 return false;
 
             if (value is InvocationExpressionSyntax)
                 return false;
 
-            if (value.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) ||
-                !(GetSymbolInfo(value).Symbol is IMethodSymbol))
+            if (value.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) || GetNamedMethod(value) == null)
                 return false;
 
             if (!TryGetDelegateMethod(value, invoke, node, out IMethodSymbol method, out Slot targetSlot))
@@ -144,8 +153,7 @@ namespace BetterUdon.Editor
             if (value is InvocationExpressionSyntax)
                 return false;
 
-            if (value.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) ||
-                !(GetSymbolInfo(value).Symbol is IMethodSymbol))
+            if (value.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) || GetNamedMethod(value) == null)
                 return false;
 
             if (!TryGetDelegateMethod(value, invoke, node, out IMethodSymbol method, out Slot targetSlot))
@@ -159,7 +167,7 @@ namespace BetterUdon.Editor
         private bool TryGetDelegateMethod(ExpressionSyntax value, IMethodSymbol invoke, SyntaxNode node,
             out IMethodSymbol method, out Slot target)
         {
-            method = GetSymbolInfo(value).Symbol as IMethodSymbol;
+            method = GetNamedMethod(value);
             target = null;
 
             if (method == null)
@@ -365,42 +373,6 @@ namespace BetterUdon.Editor
             return array;
         }
 
-        private Slot CopyDelegateArray(Slot source, Slot extraEntry = null)
-        {
-            Slot length = ArrayLength(source);
-            Slot newLength = extraEntry != null
-                ? EmitBinaryOperator(length, IntConstant(1), _intType, "op_Addition", _intType, null)
-                : length;
-
-            Slot copy = NewSlot(_objectArrayType, "delegateEntries");
-            CreateArray(copy, _objectArrayType, newLength);
-
-            Slot index = NewSlot(_intType, "i");
-            Copy(IntConstant(0), index);
-            string loopLabel = NewLabel("delegateCopy");
-            string endLabel = NewLabel("delegateCopyEnd");
-            _asm.MarkLabel(loopLabel);
-
-            Slot inRange = EmitBinaryOperator(index, length, _intType, "op_LessThan", _boolType, null);
-            _asm.JumpIfFalse(inRange, endLabel);
-
-            ArrayElementLValue sourceElement = new ArrayElementLValue(this, source, index, _objectArrayType, _objectType);
-            ArrayElementLValue targetElement = new ArrayElementLValue(this, copy, index, _objectArrayType, _objectType);
-            targetElement.Set(sourceElement.Get(false));
-
-            Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, null), index);
-            _asm.Jump(loopLabel);
-            _asm.MarkLabel(endLabel);
-
-            if (extraEntry != null)
-            {
-                ArrayElementLValue last = new ArrayElementLValue(this, copy, length, _objectArrayType, _objectType);
-                last.Set(extraEntry);
-            }
-
-            return copy;
-        }
-
         private bool TryEmitDelegateAdd(LValue target, ExpressionSyntax value, bool add, SyntaxNode node)
         {
             if (target == null || !TryGetDelegateInvoke(target.Type, out IMethodSymbol invoke))
@@ -409,131 +381,15 @@ namespace BetterUdon.Editor
             if (value is InvocationExpressionSyntax)
                 return false;
 
-            if (value.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) ||
-                !(GetSymbolInfo(value).Symbol is IMethodSymbol))
+            if (value.IsKind(Microsoft.CodeAnalysis.CSharp.SyntaxKind.NullLiteralExpression) || GetNamedMethod(value) == null)
                 return false;
 
             if (!TryGetDelegateMethod(value, invoke, node, out IMethodSymbol method, out Slot targetSlot))
                 return true;
 
-            int id = GetDelegateMethodId(method);
-            Slot entry = CreateDelegateEntry(targetSlot, id, CreateLambdaClosure(method, node));
-            Slot current = target.Get(false);
-            string endLabel = NewLabel("delegateUpdateEnd");
-            Slot isNull = EmitBinaryOperator(current, ConstantSlot(_objectType, null), _objectType,
-                "op_Equality", _boolType, node);
-            string notNullLabel = NewLabel("delegateUpdateNotNull");
-
-            _asm.JumpIfFalse(isNull, notNullLabel);
-
-            if (add)
-                target.Set(CreateDelegateArray(entry));
-
-            _asm.Jump(endLabel);
-            _asm.MarkLabel(notNullLabel);
-
-            if (add)
-            {
-                target.Set(CopyDelegateArray(current, entry));
-            }
-            else
-            {
-                Slot length = ArrayLength(current);
-                Slot index = EmitDelegateFindEntry(current, id, targetSlot, node);
-                string missingLabel = NewLabel("delegateRemoveMissing");
-                string foundLabel = NewLabel("delegateRemoveFound");
-                Slot found = EmitBinaryOperator(index, IntConstant(0), _intType, "op_GreaterThanOrEqual",
-                    _boolType, node);
-                _asm.JumpIfFalse(found, missingLabel);
-                _asm.Jump(foundLabel);
-                _asm.MarkLabel(missingLabel);
-                _asm.Jump(endLabel);
-                _asm.MarkLabel(foundLabel);
-
-                Slot one = IntConstant(1);
-                Slot shorter = EmitBinaryOperator(length, one, _intType, "op_Subtraction", _intType, node);
-                Slot isEmpty = EmitBinaryOperator(shorter, IntConstant(0), _intType, "op_LessThanOrEqual",
-                    _boolType, node);
-                string notEmptyLabel = NewLabel("delegateRemoveNotEmpty");
-                _asm.JumpIfFalse(isEmpty, notEmptyLabel);
-                target.Set(ConstantSlot(_objectType, null));
-                _asm.Jump(endLabel);
-                _asm.MarkLabel(notEmptyLabel);
-
-                Slot copy = NewSlot(_objectArrayType, "delegateEntries");
-                CreateArray(copy, _objectArrayType, shorter);
-                Slot sourceIndex = NewSlot(_intType, "src");
-                Slot targetIndex = NewSlot(_intType, "dst");
-                Copy(IntConstant(0), sourceIndex);
-                Copy(IntConstant(0), targetIndex);
-
-                string loopLabel = NewLabel("delegateRemoveLoop");
-                string loopEnd = NewLabel("delegateRemoveEnd");
-                _asm.MarkLabel(loopLabel);
-                Slot inRange = EmitBinaryOperator(sourceIndex, length, _intType, "op_LessThan", _boolType, node);
-                _asm.JumpIfFalse(inRange, loopEnd);
-                Slot skip = EmitBinaryOperator(sourceIndex, index, _intType, "op_Equality", _boolType, node);
-                string copyLabel = NewLabel("delegateRemoveCopy");
-                string nextLabel = NewLabel("delegateRemoveNext");
-                _asm.JumpIfFalse(skip, copyLabel);
-                Copy(EmitBinaryOperator(sourceIndex, IntConstant(1), _intType, "op_Addition", _intType, node), sourceIndex);
-                _asm.Jump(nextLabel);
-                _asm.MarkLabel(copyLabel);
-
-                ArrayElementLValue sourceElement = new ArrayElementLValue(this, current, sourceIndex, _objectArrayType, _objectType);
-                ArrayElementLValue targetElement = new ArrayElementLValue(this, copy, targetIndex, _objectArrayType, _objectType);
-                targetElement.Set(sourceElement.Get(false));
-                Copy(EmitBinaryOperator(targetIndex, IntConstant(1), _intType, "op_Addition", _intType, node), targetIndex);
-                Copy(EmitBinaryOperator(sourceIndex, IntConstant(1), _intType, "op_Addition", _intType, node), sourceIndex);
-
-                _asm.MarkLabel(nextLabel);
-                _asm.Jump(loopLabel);
-                _asm.MarkLabel(loopEnd);
-                target.Set(copy);
-            }
-
-            _asm.MarkLabel(endLabel);
+            Slot entry = CreateDelegateEntry(targetSlot, GetDelegateMethodId(method), CreateLambdaClosure(method, node));
+            target.Set(EmitDelegateUpdate(target.Get(false), CreateDelegateArray(entry), add));
             return true;
-        }
-
-        private Slot EmitDelegateFindEntry(Slot array, int methodId, Slot target, SyntaxNode node)
-        {
-            Slot result = NewSlot(_intType, "findId");
-            Copy(IntConstant(-1), result);
-            Slot length = ArrayLength(array);
-            Slot index = NewSlot(_intType, "i");
-            Copy(IntConstant(0), index);
-
-            string loopLabel = NewLabel("findIdLoop");
-            string nextLabel = NewLabel("findIdNext");
-            string endLabel = NewLabel("findIdEnd");
-            _asm.MarkLabel(loopLabel);
-            Slot inRange = EmitBinaryOperator(index, length, _intType, "op_LessThan", _boolType, node);
-            _asm.JumpIfFalse(inRange, endLabel);
-
-            ArrayElementLValue entryElement = new ArrayElementLValue(this, array, index, _objectArrayType, _objectType);
-            Slot entry = entryElement.Get(false);
-            Slot id = NewSlot(_intType, "entryId");
-            PushObjectArrayIndex(entry, 1, id);
-
-            Slot equal = EmitBinaryOperator(id, IntConstant(methodId), _intType,
-                "op_Equality", _boolType, node);
-            _asm.JumpIfFalse(equal, nextLabel);
-
-            Slot entryTarget = NewSlot(_objectType, "entryTarget");
-            PushObjectArrayIndex(entry, 0, entryTarget);
-            Slot targetEqual = EmitBinaryOperator(entryTarget,
-                target ?? ConstantSlot(_objectType, null), _objectType, "op_Equality", _boolType, node);
-            _asm.JumpIfFalse(targetEqual, nextLabel);
-
-            Copy(index, result);
-            _asm.Jump(endLabel);
-
-            _asm.MarkLabel(nextLabel);
-            Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, node), index);
-            _asm.Jump(loopLabel);
-            _asm.MarkLabel(endLabel);
-            return result;
         }
 
         private Slot EmitDelegateEquality(Slot left, Slot right, SyntaxNode node)
@@ -598,9 +454,7 @@ namespace BetterUdon.Editor
             PushObjectArrayIndex(leftEntry, 2, leftClosure);
             Slot rightClosure = NewSlot(_objectType, "delegateEqRightClosure");
             PushObjectArrayIndex(rightEntry, 2, rightClosure);
-            Slot closuresEqual = EmitBinaryOperator(leftClosure, rightClosure, _objectType,
-                "op_Equality", _boolType, node);
-            _asm.JumpIfFalse(closuresEqual, endLabel);
+            _asm.JumpIfFalse(EmitClosureEquality(leftClosure, rightClosure, node), endLabel);
 
             Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, node), index);
             _asm.Jump(loopLabel);
@@ -884,8 +738,6 @@ namespace BetterUdon.Editor
 
                 if (isObject && IsPolymorphic(method))
                     value = EmitObjectCall(method, target, arguments, node);
-                else if (isInlined && IsRecursiveMethod(method))
-                    value = EmitRecursiveCall(method, target, arguments, node);
                 else if (!IsUserDefinedMethod(method) && method.DeclaringSyntaxReferences.Length == 0)
                     value = EmitStaticExtern(method, arguments);
                 else if (isInlined)

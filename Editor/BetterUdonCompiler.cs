@@ -211,8 +211,17 @@ namespace BetterUdon.Editor
                 ClassName = classSymbol.Name,
             };
 
-            BehaviourCodeGenerator generator = new BehaviourCodeGenerator(model, classSymbol, optimizationFlags);
-            string assembly = generator.Compile();
+            HashSet<IMethodSymbol> methodsThatRecurse = new HashSet<IMethodSymbol>(SymbolEqualityComparer.Default);
+            BehaviourCodeGenerator generator;
+            string assembly;
+
+            // Each round finds at least one more method that calls itself.
+            do
+            {
+                generator = new BehaviourCodeGenerator(model, classSymbol, optimizationFlags, methodsThatRecurse);
+                assembly = generator.Compile();
+            }
+            while (generator.FoundRecursion);
 
             result.Diagnostics.AddRange(generator.Diagnostics);
             result.HeapInitialValues = generator.ComputeHeapInitialValues();

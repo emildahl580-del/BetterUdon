@@ -498,20 +498,6 @@ namespace BetterUdon.Editor
             _asm.MarkEntryPoint(definition.UdonName);
             _exportedEntryPoints.Add(definition.UdonName);
 
-            if (IsRecursiveMethod(method))
-            {
-                if (method.Parameters.Length != 0)
-                {
-                    AddError($"'{method.Name}' is an Udon event with arguments, so it cannot be a [RecursiveMethod]. " +
-                             "Move the recursion into a separate method.", method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
-                    Halt();
-                    return;
-                }
-
-                EmitRecursiveEntryPointTrampoline(method);
-                return;
-            }
-
             if (method.Parameters.Length != definition.ArgumentSymbols.Length)
             {
                 AddError($"{method.Name} must take {definition.ArgumentSymbols.Length} argument(s) to match the Udon event.", method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
@@ -537,6 +523,8 @@ namespace BetterUdon.Editor
 
             using (PushScope())
             {
+                List<Slot> arguments = new List<Slot>();
+
                 for (int i = 0; i < method.Parameters.Length; i++)
                 {
                     Slot parameterSlot = GetParameterSlot(definition.ArgumentSymbols[i], method.Parameters[i].Type);
@@ -545,10 +533,20 @@ namespace BetterUdon.Editor
                         definition.ArgumentTypes[i] = method.Parameters[i].Type;
 
                     _scopes[_scopes.Count - 1][method.Parameters[i]] = parameterSlot;
-                    BoxIfCaptured(method.Parameters[i]);
+                    arguments.Add(parameterSlot);
                 }
 
-                EmitMethodBody(method, returnContext);
+                if (IsRecursiveMethod(method))
+                {
+                    EmitRecursiveEntryPoint(method, arguments, returnContext.ReturnSlot);
+                }
+                else
+                {
+                    foreach (IParameterSymbol parameter in method.Parameters)
+                        BoxIfCaptured(parameter);
+
+                    EmitMethodBody(method, returnContext);
+                }
             }
 
             _asm.MarkLabel(returnContext.EndLabel);
@@ -575,7 +573,8 @@ namespace BetterUdon.Editor
 
             if (IsRecursiveMethod(method))
             {
-                EmitRecursiveEntryPointTrampoline(method);
+                EmitRecursiveEntryPoint(method, new List<Slot>(), null);
+                Halt();
                 return;
             }
 
@@ -596,6 +595,9 @@ namespace BetterUdon.Editor
                 return;
 
             SyntaxNode node = method.DeclaringSyntaxReferences[0].GetSyntax();
+
+            if (method.IsAsync)
+                AddError($"'{method.Name}' is async, which Udon does not support. Use SendCustomEventDelayedSeconds to go on later.", node);
 
             BlockSyntax body = null;
             ExpressionSyntax expressionBody = null;
@@ -686,6 +688,8 @@ namespace BetterUdon.Editor
 
         private void EmitStatement(StatementSyntax statement)
         {
+            _currentNode = statement;
+
             switch (statement)
             {
                 case BlockSyntax block:
@@ -780,6 +784,12 @@ namespace BetterUdon.Editor
                     EmitBlock(checkedStatement.Block);
                     break;
 
+                case LockStatementSyntax lockStatement:
+                    // Udon runs one event at a time, so nothing has to be locked.
+                    EmitExpression(lockStatement.Expression);
+                    EmitStatement(lockStatement.Statement);
+                    break;
+
                 case LocalFunctionStatementSyntax _:
                     // Local functions are inlined at their call sites, the declaration itself emits
                     // no code.
@@ -840,6 +850,8 @@ namespace BetterUdon.Editor
 
                 if (target != null)
                     _referenceVariables[GetDeclaredSymbol(declarator)] = target;
+                else if (declarator.Initializer?.Value is RefExpressionSyntax { Expression: InvocationExpressionSyntax call })
+                    AddError(DescribeUnassignable(call), declarator);
                 else
                     AddError($"'{declarator.Identifier.ValueText}' has to refer to a variable, a field or an element of an array or list.", declarator);
             }
@@ -914,6 +926,13 @@ namespace BetterUdon.Editor
         private Slot EmitCondition(ExpressionSyntax expression)
         {
             Slot value = EmitExpression(expression);
+            ITypeSymbol type = GetType(expression);
+
+            // A type can declare 'operator true' instead of a conversion to bool.
+            if (value != null && UdonTypeSystem.HasLayout(type) && value.Type?.SpecialType != SpecialType.System_Boolean &&
+                FindOperator(type, "op_True") is IMethodSymbol isTrue)
+                return InlineMethod(isTrue, null, new List<Slot> { value }, expression);
+
             return ConvertTo(value, _boolType, false);
         }
 

@@ -11,6 +11,21 @@ namespace BetterUdon.Editor
     /// </summary>
     internal sealed partial class BehaviourCodeGenerator
     {
+        /// <summary>
+        /// The method that a struct or a type of .NET uses for a member of an interface, such as
+        /// <c>string.CompareTo</c> for a <c>T</c> that is <c>IComparable&lt;T&gt;</c>. Null when the object decides.
+        /// </summary>
+        private IMethodSymbol FindValueImplementation(IMethodSymbol method, ITypeSymbol type)
+        {
+            if (method.ContainingType.TypeKind != TypeKind.Interface || !(type is INamedTypeSymbol { TypeKind: TypeKind.Struct or TypeKind.Class } known) ||
+                UdonTypeSystem.IsUserClass(known) || DerivesFromBetterUdon(known) || type.SpecialType == SpecialType.System_Object)
+                return null;
+
+            return known.FindImplementationForInterfaceMember(SubstituteMember(method).ConstructedFrom) is IMethodSymbol found
+                ? ConstructLike(found, SubstituteMember(method))
+                : null;
+        }
+
         private bool TryEmitCompareTo(IMethodSymbol method, Slot instance, List<Slot> arguments, SyntaxNode node, out Slot result)
         {
             result = null;

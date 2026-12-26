@@ -346,10 +346,9 @@ public class InhStructClass : IInhStruct { public int Get() => 2; }
 [ExpectCompileError("The struct 'InhStruct' is used as")]
 public class InhStructUser : BetterUdonBehaviour { public void TestStruct() { IInhStruct s = new InhStruct(); Debug.Log(s.Get()); } }
 
-public class InhLoopA { public InhLoopA() { new InhLoopB(); } }
+public class InhLoopA { public static int made; public InhLoopA() { if (++made < 4) new InhLoopB(); } }
 public class InhLoopB : InhLoopA { }
-[ExpectCompileError("Create it outside the constructor")]
-public class InhLoop : BetterUdonBehaviour { public void TestLoop() { new InhLoopA(); } }
+public class InhLoop : BetterUdonBehaviour { public void TestLoop() { new InhLoopA(); Debug.Log(InhLoopA.made); } }
 
 public class InhStore
 {

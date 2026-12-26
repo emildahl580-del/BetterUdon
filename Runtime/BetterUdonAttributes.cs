@@ -67,8 +67,8 @@ namespace BetterUdon
     }
 
     /// <summary>
-    /// Allows the method to call itself. Udon has no call stack, so marked methods are compiled as a
-    /// jumpable block with a manual frame stack; unmarked recursion is a compile error.
+    /// Compiles the method once instead of at every call, which makes a program smaller when a long method is
+    /// called from many places. Methods that call themselves are compiled this way without the attribute.
     /// </summary>
     [AttributeUsage(AttributeTargets.Method)]
     public sealed class RecursiveMethodAttribute : Attribute

@@ -25,8 +25,8 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
 - **Enums**: names, flags, `Enum.GetValues`, `Enum.TryParse` and `HasFlag`, for your own and Unity's enums.
 - **Generics**: generic methods and generic structs, monomorphised per instantiation, including
   `default(T)`, `new T()`, `typeof(T)`, `T[]` and `ref`/`out T`.
-- **Recursion**: direct and mutual recursion through `[RecursiveMethod]`, with arguments, return values
-  and a growable runtime frame stack.
+- **Recursion**: methods, properties, constructors and local functions that call themselves or each other, without an
+  attribute, on a growable runtime frame stack.
 - **C# call semantics**: `ref`, `out`, `in`, `out var`, `out _`, `ref` variables, named and optional arguments, `params`, local
   functions with captures, and implicit numeric conversions such as passing `int` where a `float` is
   expected.
@@ -217,7 +217,7 @@ This is the practical difference, not a marketing table:
 | No objects of your own classes | `new Enemy()` with constructors, methods, properties, events, inheritance and interfaces, shared by reference |
 | No collections | `List<T>`, `Dictionary<K,V>`, `HashSet<T>`, `Queue<T>`, `Stack<T>` |
 | No generics | Generic methods and generic structs, monomorphised |
-| No recursion | Direct and mutual recursion through `[RecursiveMethod]` |
+| No recursion | Direct and mutual recursion, without an attribute |
 | No `ref` / `out` | `ref`, `out`, `in`, `out var`, copy-in/copy-back |
 | No local functions | Local functions with captures |
 | No delegates or events | Method groups, lambdas, capturing closures, multicast events |
@@ -239,7 +239,7 @@ each behaviour into a Udon program:
 1. **Front end** — parse every `.cs` file under `Assets/`, resolve real C# symbols, overloads and
    conversions.
 2. **Lowering** — turn expressions, statements, structs, collections, generics, calls and events into
-   heap slots and labels. Normal calls are inlined; `[RecursiveMethod]` methods become callable blocks.
+   heap slots and labels. Normal calls are inlined; methods that call themselves become callable blocks.
 3. **Emission** — build Udon assembly, validate every extern signature against the installed SDK, and
    assemble it with VRChat's toolchain.
 4. **Storage** — serialize the resulting `UdonProgram` into a normal Udon program asset.
@@ -319,10 +319,10 @@ is no runtime generic construction — every instantiation must be visible at bu
 
 ### Recursion
 
-Unmarked recursion is a compile error. Mark a method with `[RecursiveMethod]` and it is compiled once
-as a labelled block. Calls store a return address and jump; re-entry saves the caller's live slots on a
-growable heap stack. Direct and mutual recursion work, also with `ref` and `out` parameters. Recursive methods
-cannot be generic, be called on another behaviour, or be combined with `[NetworkCallable]`.
+A method that calls itself, directly or through others, is found by the compiler and compiled once as a labelled
+block. Calls store a return address and jump; re-entry saves the caller's live slots on a growable heap stack. This
+also works for generic methods, `ref` and `out` parameters, other behaviours and `[NetworkCallable]` methods. A method
+with `yield` cannot call itself. `[RecursiveMethod]` is optional and compiles any method once instead of at every call.
 
 ### Delegates and events
 
@@ -401,7 +401,7 @@ Everything UdonSharp can express is covered:
 | `[FieldChangeCallback]` | `[BetterUdonSynced(OnChange = nameof(...))]` |
 | `[UdonBehaviourSyncMode]` | `[BetterUdonBehaviourSyncMode]` |
 | `SendCustomNetworkEvent` | Same, with `[NetworkCallable]` parameters |
-| `[RecursiveMethod]` | Same, with both direct and mutual recursion |
+| `[RecursiveMethod]` | Not needed for recursion. It compiles a method once instead of at every call |
 | Udon events (`OnPlayerJoined`, …) | Same event names |
 | `SendCustomEvent`, delayed variants, `Get`/`SetProgramVariable` | Same |
 | Inheritance between behaviours | Same, with base fields and methods inlined |
@@ -445,8 +445,7 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
   the second collection completely before it starts.
 - A `Stack<T>`, a dictionary, and its `Keys` and `Values` cannot be stored as `IEnumerable<T>`. Use `.ToList()`.
 - Finalizers are not supported on your own classes. A struct cannot be stored as an interface that a class
-  implements too. A method that calls itself, on this or another object, needs `[RecursiveMethod]`, unless the call is
-  virtual or goes through an interface.
+  implements too.
 - Objects are created by the program: the inspector cannot show them and they cannot be synced. They can be
   passed to other behaviours, including their events and delegates.
 - The callable BCL/Unity surface is the set of externs exposed by the installed SDK, plus the
