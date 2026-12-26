@@ -33,6 +33,7 @@ namespace VRC.SDKBase
         void SetOwner(VRCPlayerApi player, GameObject obj);
         void RequestSerialization(VRC.Udon.UdonBehaviour behaviour);
         void SendEvent(VRC.Udon.UdonBehaviour behaviour, VRC.Udon.Common.Interfaces.NetworkEventTarget target, string eventName, object[] parameters);
+        void RunLater(VRC.Udon.UdonBehaviour behaviour, Action action);
     }
 
     public static class Networking
@@ -154,7 +155,9 @@ namespace VRC.Udon
 
         public void SendCustomEventDelayedFrames(string eventName, int delayFrames, EventTiming eventTiming = EventTiming.Update)
         {
-            if (eventName.StartsWith("__") && delayFrames == 1)
+            if (eventName.StartsWith("__") && Networking.Simulation != null)
+                Networking.Simulation.RunLater(this, () => SendCustomEvent(eventName));
+            else if (eventName.StartsWith("__") && delayFrames == 1)
                 PlayerLoop.NextFrame(() => SendCustomEvent(eventName), 1);
             else
                 Debug.Log("[Delayed] " + eventName + " in " + delayFrames + " frames");

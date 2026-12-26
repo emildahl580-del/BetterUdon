@@ -166,20 +166,11 @@ namespace BetterUdon.Editor
             // OnChange callbacks run when values arrive, so those entry points always have to exist.
             if (HasSyncedStructs || _syncedCallbacks.Count > 0)
             {
-                if (HasSyncedStructs && !_exportedEntryPoints.Contains("_onPreSerialization"))
-                {
-                    _asm.MarkEntryPoint("_onPreSerialization");
-                    _exportedEntryPoints.Add("_onPreSerialization");
-                    EmitPackSyncedStructs();
-                    Halt();
-                }
-
                 if (!_exportedEntryPoints.Contains("_onDeserialization"))
                 {
                     _asm.MarkEntryPoint("_onDeserialization");
                     _exportedEntryPoints.Add("_onDeserialization");
-                    EmitUnpackSyncedStructs();
-                    EmitSyncedCallbacks();
+                    EmitArrivedValues();
                     Halt();
                 }
 
@@ -191,6 +182,15 @@ namespace BetterUdon.Editor
                 }
 
                 EmitChangeDetection();
+                EmitArrivalEvents();
+            }
+
+            if (NeedsPreSerialization && !_exportedEntryPoints.Contains("_onPreSerialization"))
+            {
+                _asm.MarkEntryPoint("_onPreSerialization");
+                _exportedEntryPoints.Add("_onPreSerialization");
+                EmitBeforeSerialization();
+                Halt();
             }
 
             EmitCoroutineEntryPoints();
@@ -198,11 +198,15 @@ namespace BetterUdon.Editor
             // Other behaviours may use the variables before this one has received an event of its own.
             foreach (string name in new[] { "_onEnable", "_start" })
             {
-                if (_behaviourFields.RuntimeFields.Count == 0 || _exportedEntryPoints.Contains(name))
+                bool startsSync = name == "_start" && NotesArrivals;
+
+                if (_behaviourFields.RuntimeFields.Count == 0 && !startsSync || _exportedEntryPoints.Contains(name))
                     continue;
 
                 _asm.MarkEntryPoint(name);
                 _exportedEntryPoints.Add(name);
+                if (startsSync)
+                    EmitCallbacksAfterStart();
                 Halt();
             }
 
@@ -353,6 +357,12 @@ namespace BetterUdon.Editor
 
         private void CreateFieldSlots()
         {
+            for (INamedTypeSymbol current = _behaviourType; current != null; current = current.BaseType)
+            {
+                foreach (IFieldSymbol field in current.GetMembers().OfType<IFieldSymbol>().Where(f => f.IsStatic && GetSyncMode(f) != null))
+                    AddError($"'{field.Name}' is static, and Udon can only synchronise variables of an object.", field.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
+            }
+
             foreach (IFieldSymbol field in GetSerializableFields(_behaviourType))
             {
                 string syncMode = GetSyncMode(field);

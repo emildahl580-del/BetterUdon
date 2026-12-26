@@ -556,8 +556,11 @@ namespace BetterUdon.Editor
             // OnChange callbacks fire before the user's handler sees the new state.
             if (definition.UdonName == "_onDeserialization")
             {
-                EmitUnpackSyncedStructs();
-                EmitSyncedCallbacks();
+                EmitArrivedValues();
+            }
+            else if (definition.UdonName == "_onEnable" || definition.UdonName == "_start")
+            {
+                EmitUnpackBeforeStart();
             }
 
             using (PushScope())
@@ -592,7 +595,9 @@ namespace BetterUdon.Editor
 
             // Packing runs on the way out, so a body that returns early still publishes the structs.
             if (definition.UdonName == "_onPreSerialization")
-                EmitPackSyncedStructs();
+                EmitBeforeSerialization();
+            else if (definition.UdonName == "_start")
+                EmitCallbacksAfterStart();
 
             Halt();
         }
