@@ -63,7 +63,8 @@ namespace BetterUdon.Editor
             {
                 captured = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
 
-                foreach (AnonymousFunctionExpressionSyntax lambda in member.DescendantNodes().OfType<AnonymousFunctionExpressionSyntax>())
+                foreach (AnonymousFunctionExpressionSyntax lambda in member.DescendantNodes().OfType<AnonymousFunctionExpressionSyntax>()
+                             .Where(lambda => !IsInlined(lambda)))
                     captured.UnionWith(FindFreeVariables(lambda));
 
                 foreach (IdentifierNameSyntax name in member.DescendantNodes().OfType<IdentifierNameSyntax>())

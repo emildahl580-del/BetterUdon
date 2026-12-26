@@ -42,6 +42,16 @@
   `Action<Dog>` or a `Func<Dog>` to a `Func<Animal>`.
 - `Deconstruct` as an extension or virtual method, and in positional patterns: `size is (1, var height)`.
 - Lambdas as return values, and the `default` literal.
+- LINQ: about 60 methods of `System.Linq`, and `from ... where ... orderby ... select`. A chain compiles to one loop.
+- Anonymous types: `new { item.Name, item.Price }`.
+- Static .NET and Unity methods as delegates: `values.Select(Mathf.Abs)`, `names.ForEach(Debug.Log)`.
+- `foreach` over `HashSet<T>`, `Queue<T>`, `Stack<T>`, `transform` and your own classes with a `GetEnumerator` that uses
+  `yield`.
+- Methods with `yield` on your own classes, on other behaviours, as extension methods and local functions, and inside each
+  other.
+- Variables, parameters and results of type `IEnumerable<T>`, `IReadOnlyList<T>`, `IList<T>`, `ICollection<T>`,
+  `IDictionary<K,V>`, `IReadOnlyDictionary<K,V>` and `ISet<T>`.
+- `new Bag { "a", "b" }` for your own classes with an `Add` method, and `ToString` and `Equals` on nullable values.
 - Records: `record Item(string Name, int Price)` with `==`, `Equals`, `ToString`, `with`, deconstruction, generics and
   inheritance.
 - Multidimensional arrays such as `int[,]`, with initializers, `GetLength`, `Length` and `foreach`.
@@ -62,6 +72,7 @@
   and `plane.Flip()`, change it. In VRChat they had no effect. `Matrix4x4.SetRow` and `SetColumn` are reported as errors.
 - Arrays of a behaviour compile before Unity has loaded its script.
 - `is`, `as` and patterns on a value of type `object` or `Component` look at the value. `o is int` was always false.
+- A `yield` inside a `foreach` over another iterator crashed the compiler.
 - Tuples, structs and collections print as in C#. They used to print `System.Object[]`.
 - `Clone`, `CopyTo`, `Array.Copy` and `Array.Clear` copy and clear the structs in an array. The copies used to share
   their structs with the original.

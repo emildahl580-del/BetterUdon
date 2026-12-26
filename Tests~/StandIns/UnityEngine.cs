@@ -47,8 +47,10 @@ namespace UnityEngine
     public class Behaviour : Component { public bool enabled { get; set; } = true; }
     public class MonoBehaviour : Behaviour { }
 
-    public class Transform : Component
+    public class Transform : Component, System.Collections.IEnumerable
     {
+        public System.Collections.IEnumerator GetEnumerator() { for (int i = 0; i < childCount; i++) yield return GetChild(i); }
+
         private readonly List<Transform> _children = new List<Transform>();
 
         public Transform parent { get; private set; }

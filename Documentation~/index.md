@@ -420,7 +420,10 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | String interpolation | string `op_Addition` concatenation, `String.Format` for `{value,alignment:format}` |
 | Casts between number types | truncate and wrap like unchecked C# |
 | Struct operators and conversions | inlined |
-| `foreach` over arrays / `List<T>` / strings, also with `var (a, b)` | index loop |
+| `foreach` over collections, strings, grids and `transform`, also with `var (a, b)` | index loop |
+| LINQ and `from ... select` | one loop per chain; lambdas are inlined; sorting and grouping use lists |
+| `new { a, b }` | `object[]`, like a tuple that can be null |
+| `IEnumerable<T>`, `IReadOnlyList<T>`, `IList<T>` | a `List<T>`; an array gets a list object around the same array |
 | `a[^1]`, `a[1..3]` | length minus index, `Array.Copy` or `Substring` |
 | `value is int` on an `object` | `Type.IsInstanceOfType` |
 | `typeof(T)` | `System.Type` heap constant |
@@ -629,7 +632,22 @@ foreach (int number in Numbers(4))
 A state slot records which `yield` was reached. Locals live on the heap, so re-entering the block jumps
 back after the previous yield. Nested loops, arguments, locals, struct elements and `yield break` work.
 
-This is a synchronous lowering for direct `foreach`. Manual `IEnumerator` objects, coroutine
+An iterator can be a method of a behaviour, of your own class or struct, an extension method or a local function. It
+can loop over another iterator, and LINQ can use it: `Numbers(9).Where(i => i > 2).Sum()`.
+
+### 10.1 LINQ
+
+A query is not an object. The compiler knows for each LINQ method how to emit its loop, and emits what happens with a
+value inside the loop that produces it. `enemies.Where(e => e.IsAlive).Select(e => e.Health).Sum()` is one loop
+with the condition and the addition in it, in the same order as in C#. `OrderBy`, `GroupBy`, `Reverse` and `Join` collect
+the values in a list first.
+
+`var alive = enemies.Where(...)` names the query. It runs each time the variable is used, and sees the changes to
+the list since then. Because a query is only known while compiling, the variable cannot be replaced or used in a lambda,
+and a query cannot be stored in a field. `ToList()` makes a normal list of it. `Distinct`, `Union`, `Intersect`, `Except`,
+`GroupBy` and `ToDictionary` compare each value with all earlier ones, so they are slow for more than about a hundred.
+
+This is a synchronous lowering. Manual `IEnumerator` objects, coroutine
 scheduling, `yield` inside `try`/`finally`, and `async`/`await` are not supported.
 
 ---
@@ -937,6 +955,10 @@ BetterUdon cannot add capabilities the runtime lacks.
 | --- | --- |
 | No `catch` | The VM halts on an exception and has no unwinding |
 | No `checked` | Udon does not detect overflow |
+| A query or iterator cannot be stored in a field or returned from a longer method | It only exists while compiling; use `ToList()` |
+| No recursive or virtual methods with `yield` | The loop is placed where it is used |
+| No `IEnumerator` variables, `ToLookup` or comparers | Not implemented; reported as a compile error |
+| A `Stack<T>` or dictionary cannot be stored as `IEnumerable<T>` | Udon cannot tell at runtime which collection a variable holds |
 | An `object` that holds a struct, tuple or collection prints as `System.Object[]` | The array does not contain its C# type |
 | No record `GetHashCode`, own `PrintMembers` or own copy constructor | Not implemented; reported as a compile error |
 | `int[,]` cannot be synced, inspected or passed to .NET methods | It is an `object[]` that only the program understands |

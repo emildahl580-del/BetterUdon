@@ -98,8 +98,11 @@ Implement the collection library in lowered code, not as a runtime service.
 ## 5. Iterators and async state machines
 
 - [x] `yield return` and `yield break` lowered to a state machine with a heap-resident state.
-- [—] `IEnumerable<T>` / `IEnumerator<T>` / non-generic `IEnumerable` lowering. Direct `foreach`
-      over an iterator call is supported; manual enumerator objects are out of scope.
+- [x] Iterators of classes, structs, extension methods and other behaviours, iterators that use iterators, and
+      `GetEnumerator` of your own collections.
+- [x] `IEnumerable<T>`, `IReadOnlyList<T>`, `IList<T>`, `IDictionary<K,V>` and `ISet<T>` as types of variables.
+- [x] LINQ as fused loops, query syntax and anonymous types.
+- [—] `IEnumerator<T>` objects.
 - [x] `foreach` over compiler-generated iterators.
 - [x] Iterator methods with arguments and locals.
 - [—] `try`/`finally` cleanup around `yield` (out of scope with async/coroutines).

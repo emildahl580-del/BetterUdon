@@ -54,7 +54,7 @@ namespace BetterUdon.Editor
             if (expression == null)
                 return null;
 
-            Slot value = EmitExpressionCore(Unwrap(expression));
+            Slot value = IsQuery(expression) ? EmitQueryValue(expression) : EmitExpressionCore(Unwrap(expression));
 
             // A new collection is only an array to the code that creates it.
             if (value != null && value.Type == null && GetType(expression) is ITypeSymbol type)
@@ -201,6 +201,9 @@ namespace BetterUdon.Editor
                 case IsPatternExpressionSyntax isPattern:
                     return EmitIsPattern(isPattern);
 
+                case AnonymousObjectCreationExpressionSyntax anonymous:
+                    return EmitAnonymousObject(anonymous);
+
                 case WithExpressionSyntax with:
                     return EmitWith(with);
 
@@ -223,7 +226,7 @@ namespace BetterUdon.Editor
         {
             ISymbol symbol = GetSymbolInfo(identifier).Symbol;
 
-            if (symbol is ILocalSymbol || symbol is IParameterSymbol)
+            if (symbol is ILocalSymbol || symbol is IParameterSymbol || symbol is IRangeVariableSymbol)
             {
                 if (TryGetVariable(symbol, out LValue variable))
                     return variable.Get(true);
@@ -384,6 +387,9 @@ namespace BetterUdon.Editor
 
             if (symbol is IPropertySymbol property)
             {
+                if (property.ContainingType.IsAnonymousType)
+                    return ReadAnonymousPart(EmitExpression(receiverSyntax), property);
+
                 if (TryEmitNullableMember(property, receiverSyntax, memberAccess, out Slot nullableMember))
                     return nullableMember;
 
@@ -488,6 +494,8 @@ namespace BetterUdon.Editor
 
         private Slot EmitBinary(BinaryExpressionSyntax binary)
         {
+            RejectAnonymousComparison(binary);
+
             SyntaxKind kind = binary.Kind();
 
             if (kind == SyntaxKind.LogicalAndExpression || kind == SyntaxKind.LogicalOrExpression)
@@ -1170,7 +1178,7 @@ namespace BetterUdon.Editor
 
         private Slot EmitCollectionProperty(Slot collection, IPropertySymbol property, SyntaxNode node)
         {
-            ITypeSymbol type = property.ContainingType;
+            ITypeSymbol type = OwnerOf(property, collection.Type);
 
             if (TryGetListElementType(type, out ITypeSymbol elementType))
                 return EmitListProperty(node, property, collection, elementType);
@@ -1193,6 +1201,9 @@ namespace BetterUdon.Editor
 
             if (IsCollectionProperty(property))
                 return EmitCollectionProperty(receiver, property, node);
+
+            if (property.ContainingType.IsAnonymousType)
+                return ReadAnonymousPart(receiver, property);
 
             if (IsPairType(receiverType))
                 return MaybeCloneStruct(ReadPairPart(receiver, property.Name));
@@ -1401,7 +1412,7 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
-                    if (symbol is ILocalSymbol || symbol is IParameterSymbol)
+                    if (symbol is ILocalSymbol || symbol is IParameterSymbol || symbol is IRangeVariableSymbol)
                     {
                         return TryGetVariable(symbol, out lvalue);
                     }

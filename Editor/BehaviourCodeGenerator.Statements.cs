@@ -54,7 +54,13 @@ namespace BetterUdon.Editor
 
         private void EmitForEach(CommonForEachStatementSyntax node)
         {
-            if (TryEmitForEachIterator(node) || TryEmitForEachDictionary(node))
+            if (IsQuery(node.Expression))
+            {
+                EmitForEachQuery(node, BuildQuery(node.Expression));
+                return;
+            }
+
+            if (TryEmitForEachDictionary(node))
                 return;
 
             ITypeSymbol collectionType = GetType(node.Expression);
@@ -66,40 +72,11 @@ namespace BetterUdon.Editor
             {
                 EmitForEachEntry(node, EmitExpression(memberAccess.Expression), property.Name == "Keys", keyType, valueType);
             }
-            else if (TryGetDictionaryCollectionTypes(collectionType, out keyType, out valueType, out bool keys))
-            {
-                EmitForEachEntry(node, DictionaryOfCollection(EmitExpression(node.Expression)), keys, keyType, valueType);
-            }
-            else if (TryGetListElementType(collectionType, out ITypeSymbol elementType))
-            {
-                Slot list = Hold(EmitExpression(node.Expression));
-                EmitForEachLoop(node, ListCount(list), index => ListElementGet(list, elementType, index));
-            }
-            else if (collectionType?.SpecialType == SpecialType.System_String)
-            {
-                ITypeSymbol charType = Special(SpecialType.System_Char);
-                EmitForEachElement(node, EmitToCharArray(EmitExpression(node.Expression)), charType);
-            }
-            else if (collectionType is IArrayTypeSymbol { Rank: 1 } arrayType)
-            {
-                // The loop keeps iterating the original array when its body reassigns the variable.
-                EmitForEachElement(node, Hold(EmitExpression(node.Expression)), arrayType.ElementType);
-            }
-            else if (IsMultidimensional(collectionType))
-            {
-                EmitForEachElement(node, GridItems(EmitExpression(node.Expression)), ((IArrayTypeSymbol)collectionType).ElementType);
-            }
             else
             {
-                AddError("foreach is only supported over arrays, strings, List<T>, Dictionary<K, V> and iterator methods.", node);
+                // The loop keeps iterating the original collection when its body reassigns the variable.
+                EmitForEachQuery(node, QueryOf(EmitExpression(node.Expression), collectionType, node.Expression));
             }
-        }
-
-        private void EmitForEachElement(CommonForEachStatementSyntax node, Slot array, ITypeSymbol elementType)
-        {
-            ITypeSymbol arrayType = MakeArrayType(elementType);
-            EmitForEachLoop(node, ArrayLength(array),
-                index => new ArrayElementLValue(this, array, index, arrayType, elementType).Get(true));
         }
 
         private void EmitForEachEntry(CommonForEachStatementSyntax node, Slot dictionary, bool keys, ITypeSymbol keyType, ITypeSymbol valueType)
@@ -457,7 +434,12 @@ namespace BetterUdon.Editor
             }
 
             // The message can use what the blocks around it clean up.
-            text = Hold(text);
+            EmitFailure(Hold(text));
+        }
+
+        /// <summary>Logs an exception and ends the event.</summary>
+        private void EmitFailure(Slot text)
+        {
             EmitCleanups(_returns.Count > 0 ? _returns.Peek().Cleanups : 0);
 
             _asm.Push(text);

@@ -231,6 +231,10 @@ namespace BetterUdon.Editor
             foreach (KeyValuePair<ISymbol, Slot> pair in _fieldSlots)
                 RegisterStructLayouts(pair.Key is IFieldSymbol field ? field.Type : null);
 
+            // Code around an error can be incomplete, such as jumps to labels that do not exist.
+            if (_diagnostics.Count > 0)
+                return null;
+
             UnoptimizedSlotCount = _asm.Slots.Count;
             _asm.Optimize(_optimizationFlags);
             ProtectFromNestedEvents();
@@ -743,6 +747,9 @@ namespace BetterUdon.Editor
                 case INamedTypeSymbol _ when TryGetKeyValuePairTypes(type, out ITypeSymbol keyType, out ITypeSymbol valueType):
                     return MakePairType(Substitute(keyType), Substitute(valueType));
 
+                case INamedTypeSymbol { IsAnonymousType: true } anonymous:
+                    return MakeAnonymousType(anonymous);
+
                 case INamedTypeSymbol named when named.IsGenericType:
                 {
                     bool changed = false;
@@ -938,6 +945,9 @@ namespace BetterUdon.Editor
 
             if (TryConvertNullable(value, targetType, out Slot nullableResult))
                 return nullableResult;
+
+            if (TryConvertToInterface(value, targetType, out Slot interfaceResult))
+                return interfaceResult;
 
             if (sourceType != null && SymbolEqualityComparer.Default.Equals(sourceType, targetType))
                 return cloneStructs ? MaybeCloneStruct(value) : value;
