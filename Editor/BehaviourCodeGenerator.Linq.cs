@@ -28,6 +28,9 @@ namespace BetterUdon.Editor
         {
             public Selector Selector;
             public bool Descending;
+
+            /// <summary>Null to compare as usual.</summary>
+            public Func<Slot, Slot, Slot> Compare;
         }
 
         #region Arguments
@@ -59,8 +62,12 @@ namespace BetterUdon.Editor
             if (invocation.ArgumentList.Arguments.Any(argument => argument.NameColon != null))
                 AddError($"Named arguments of '{method.Name}' are not supported.", invocation);
 
-            if (method.Parameters.Any(parameter => parameter.Type.Name == "IEqualityComparer" || parameter.Type.Name == "IComparer"))
+            // The comparer is always the last argument.
+            if (method.Parameters.Any(parameter => parameter.Type.Name == "IEqualityComparer" || parameter.Type.Name == "IComparer" && !(method.Name is "OrderBy" or "OrderByDescending" or "ThenBy" or "ThenByDescending")))
+            {
                 AddError($"'{method.Name}' with a comparer is not supported.", invocation);
+                arguments.RemoveAt(arguments.Count - 1);
+            }
 
             return new LinqCall { Method = method, Node = invocation, Arguments = arguments };
         }
@@ -364,9 +371,11 @@ namespace BetterUdon.Editor
                 {
                     bool isFirst = call.Name.StartsWith("OrderBy", StringComparison.Ordinal);
                     List<SortKey> keys = isFirst ? new List<SortKey>() : source.Keys.ToList();
+                    Selector selector = SelectorOf(call, 1);
                     keys.Add(new SortKey
                     {
-                        Selector = SelectorOf(call, 1),
+                        Selector = selector,
+                        Compare = call.Count > 2 ? ComparerOf(EmitExpression(call.Arguments[2]), selector.ResultType, node) : null,
                         Descending = call.Name.EndsWith("Descending", StringComparison.Ordinal),
                     });
                     return Sorted(isFirst ? source : source.Unsorted, keys, node);
@@ -592,14 +601,14 @@ namespace BetterUdon.Editor
                 {
                     Sequence items = Collect(source, node);
                     List<Sequence> values = keys.Select(key => EmitKeys(items, key.Selector, node)).ToList();
-                    Sequence order = EmitOrder(values, keys.Select(key => key.Descending).ToList(), items.Count, node);
+                    Sequence order = EmitOrder(values, keys, items.Count, node);
                     EmitCountedLoop(items.Count, node, index => body(ItemAt(items, ItemAt(order, index).Get(false)).Get(false)));
                 },
             };
         }
 
         /// <summary>The positions of the values after sorting by the first keys, then by the second, and so on.</summary>
-        private Sequence EmitOrder(List<Sequence> keys, List<bool> descending, Slot count, SyntaxNode node)
+        private Sequence EmitOrder(List<Sequence> keys, List<SortKey> sortKeys, Slot count, SyntaxNode node)
         {
             Sequence order = CreateSequence(_intType, count);
             EmitCountedLoop(count, node, index => ItemAt(order, index).Set(index));
@@ -611,9 +620,9 @@ namespace BetterUdon.Editor
 
                 for (int i = 0; i < keys.Count; i++)
                 {
-                    Slot first = ItemAt(keys[i], descending[i] ? right : left).Get(false);
-                    Slot second = ItemAt(keys[i], descending[i] ? left : right).Get(false);
-                    Copy(EmitCompare(first, second, keys[i].ElementType, node), result);
+                    Slot first = ItemAt(keys[i], sortKeys[i].Descending ? right : left).Get(false);
+                    Slot second = ItemAt(keys[i], sortKeys[i].Descending ? left : right).Get(false);
+                    Copy(sortKeys[i].Compare?.Invoke(first, second) ?? EmitCompare(first, second, keys[i].ElementType, node), result);
 
                     if (i < keys.Count - 1)
                         _asm.JumpIfFalse(EmitBinaryOperator(result, IntConstant(0), _intType, "op_Equality", _boolType, node), endLabel);
@@ -780,27 +789,86 @@ namespace BetterUdon.Editor
                 ElementType = groupType,
                 Each = body =>
                 {
-                    Slot keys = CreateList(keyType, IntConstant(0));
-                    Slot groups = CreateList(groupType, IntConstant(0));
-
-                    emitValues((key, getValue) =>
-                    {
-                        Slot position = CopyToTemporary(EmitListIndexOf(keys, keyType, key, node));
-
-                        EmitWhen(IsLess(position, IntConstant(0), node), () =>
-                        {
-                            Copy(ListCount(keys), position);
-                            EmitSequencePush(keys, keyType, key, node);
-                            EmitSequencePush(groups, groupType, CreateGroup(key, valueType, groupType), node);
-                        });
-
-                        EmitSequencePush(ListElementGet(groups, groupType, position), valueType, getValue(), node);
-                    });
-
+                    Slot groups = EmitGroups(keyType, valueType, groupType, node, emitValues);
                     Sequence all = new Sequence { Items = ListItems(groups), Count = ListCount(groups), ElementType = groupType };
                     EmitCountedLoop(all.Count, node, index => body(ItemAt(all, index).Get(false)));
                 },
             };
+        }
+
+        private Slot EmitGroups(ITypeSymbol keyType, ITypeSymbol valueType, ITypeSymbol groupType, SyntaxNode node, Action<Action<Slot, Func<Slot>>> emitValues)
+        {
+            Slot keys = CreateList(keyType, IntConstant(0));
+            Slot groups = CreateList(groupType, IntConstant(0));
+
+            emitValues((key, getValue) =>
+            {
+                Slot position = CopyToTemporary(EmitListIndexOf(keys, keyType, key, node));
+
+                EmitWhen(IsLess(position, IntConstant(0), node), () =>
+                {
+                    Copy(ListCount(keys), position);
+                    EmitSequencePush(keys, keyType, key, node);
+                    EmitSequencePush(groups, groupType, CreateGroup(key, valueType, groupType), node);
+                });
+
+                EmitSequencePush(ListElementGet(groups, groupType, position), valueType, getValue(), node);
+            });
+
+            return groups;
+        }
+
+        /// <summary>A lookup is a list of its groups.</summary>
+        private Slot EmitToLookup(LinqCall call, Query source)
+        {
+            Selector getKey = SelectorOf(call, 1);
+            Selector getValue = call.Count > 2 ? SelectorOf(call, 2) : null;
+            ITypeSymbol lookupType = Substitute(call.Method.ReturnType);
+            IsLookup(lookupType, out ITypeSymbol keyType, out ITypeSymbol valueType, out ITypeSymbol groupType);
+
+            return Rebox(EmitGroups(keyType, valueType, groupType, call.Node, add => source.Each(item =>
+            {
+                Slot key = Call(getKey, call.Node, item);
+                add(key, () => getValue == null ? item : Call(getValue, call.Node, item));
+            })), lookupType);
+        }
+
+        private static bool IsLookup(ITypeSymbol type, out ITypeSymbol keyType, out ITypeSymbol valueType, out ITypeSymbol groupType)
+        {
+            keyType = valueType = groupType = null;
+
+            if (!(type is INamedTypeSymbol { Name: "ILookup" } lookup) || !IsListInterface(type, out groupType))
+                return false;
+
+            keyType = lookup.TypeArguments[0];
+            valueType = lookup.TypeArguments[1];
+            return true;
+        }
+
+        /// <summary>The position of the group with this key, or -1.</summary>
+        private Slot EmitLookupIndex(Slot lookup, Slot key, SyntaxNode node)
+        {
+            IsLookup(lookup.Type, out ITypeSymbol keyType, out _, out ITypeSymbol groupType);
+            Slot wanted = CopyToTemporary(ConvertTo(key, keyType));
+            Sequence groups = new Sequence { Items = ListItems(lookup), Count = ListCount(lookup), ElementType = groupType };
+            return EmitSearch(groups, false, group => EmitValueEquality(ReadGroupKey(group, keyType), wanted, keyType, node), node);
+        }
+
+        /// <summary><c>lookup[key]</c>, which has no values when no group has the key.</summary>
+        private Slot EmitLookupGet(Slot lookup, Slot key, ITypeSymbol resultType, SyntaxNode node)
+        {
+            IsLookup(lookup.Type, out _, out ITypeSymbol valueType, out ITypeSymbol groupType);
+            Slot position = CopyToTemporary(EmitLookupIndex(lookup, key, node));
+            Slot result = NewSlot(resultType, "lookupValues");
+            string missingLabel = NewLabel("lookupMissing");
+            string endLabel = NewLabel("lookupEnd");
+            _asm.JumpIfFalse(EmitBinaryOperator(position, IntConstant(0), _intType, "op_GreaterThanOrEqual", _boolType, node), missingLabel);
+            Copy(ListElementGet(lookup, groupType, position), result);
+            _asm.Jump(endLabel);
+            _asm.MarkLabel(missingLabel);
+            Copy(CreateList(valueType, IntConstant(0)), result);
+            _asm.MarkLabel(endLabel);
+            return result;
         }
 
         private Slot ReadGroupKey(Slot group, ITypeSymbol keyType)

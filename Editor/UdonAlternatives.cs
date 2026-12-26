@@ -50,7 +50,7 @@ namespace BetterUdon.Editor
             Entry("UnityEnginePlayerPrefs.", "PlayerPrefs is not supported in VRChat. Use PlayerData."),
         };
 
-        public const string Comparers = "Comparers are not supported. Pass a lambda to Sort, or change the keys, for example with ToLowerInvariant.";
+        public const string Comparers = "Comparers are not supported, except your own IComparer<T> classes. Pass a lambda to Sort, or change the keys, for example with ToLowerInvariant.";
 
         private const string _enumerators = "Only the enumerator of a method with 'yield' can be used directly. Use foreach for a collection.";
 

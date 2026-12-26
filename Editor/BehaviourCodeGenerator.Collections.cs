@@ -378,6 +378,11 @@ namespace BetterUdon.Editor
                     SetListCount(list, IntConstant(0));
                     return true;
 
+                case "Contains" when IsLookup(list.Type, out _, out _, out _):
+                    result = EmitBinaryOperator(EmitLookupIndex(list, arguments[0], invocation), IntConstant(0), _intType,
+                        "op_GreaterThanOrEqual", _boolType, invocation);
+                    return true;
+
                 case "Contains":
                     result = NewSlot(_boolType, "contains");
                     Copy(EmitBinaryOperator(EmitListIndexOf(list, elementType, arguments[0], invocation),

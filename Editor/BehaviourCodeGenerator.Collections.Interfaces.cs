@@ -34,6 +34,11 @@ namespace BetterUdon.Editor
                     elementType = named.TypeArguments[1];
                     return true;
 
+                case "System.Linq.ILookup<TKey, TElement>":
+                    elementType = named.AllInterfaces.First(candidate =>
+                        candidate.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T).TypeArguments[0];
+                    return true;
+
                 default:
                     return false;
             }

@@ -1677,6 +1677,15 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
+                    if (IsLookup(containerType, out _, out _, out _))
+                    {
+                        Slot lookup = Hold(emitContainer(), holdContainer);
+                        Slot wanted = Hold(EmitExpression(argumentList.Arguments[0].Expression), hold);
+                        ITypeSymbol valuesType = GetType(elementAccess);
+                        lvalue = new CallbackLValue(valuesType, clone => EmitLookupGet(lookup, wanted, valuesType, elementAccess), null);
+                        return true;
+                    }
+
                     if (TryGetListElementType(containerType, out ITypeSymbol listElementType))
                     {
                         Slot listSlot = Hold(emitContainer(), holdContainer);

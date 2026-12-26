@@ -438,7 +438,7 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 - No `unsafe`, threads or native code.
 - `record struct` needs C# 10 and list patterns need C# 11; the project compiles as C# 9, so those
   syntaxes are unavailable.
-- `checked` is not supported, because Udon does not detect overflow. `^1` and `1..3` only work directly inside `[...]`.
+- `^1` and `1..3` only work directly inside `[...]`.
 - An `object` cannot be tested for one of your own structs or enums, or for a collection such as `List<int>`: Udon stores
   those as another type. One of your own enums in an `object` counts as a number, for `is int` and when printed.
 - Static helper classes work: methods, extension methods, properties, fields and events. **Each behaviour has its
@@ -461,7 +461,8 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
   method, and as the value of a new variable. To store them in a field, pass them to your own method or return them from
   a longer method, add `.ToList()`. A method that only returns a query works. A method with `yield` cannot be
   virtual, unless it returns `IEnumerator`.
-- `ToLookup`, comparers and the `GetEnumerator()` of a collection are not supported. `Sum` does not notice overflow, and `Zip` reads
+- `StringComparer`, `IEqualityComparer<T>` and the `GetEnumerator()` of a collection are not supported. Your own
+  `IComparer<T>` classes work in `Sort` and `OrderBy`. `Sum` does not notice overflow, and `Zip` reads
   the second collection completely before it starts.
 - A `Stack<T>`, a dictionary, and its `Keys` and `Values` cannot be stored as `IEnumerable<T>`. Use `.ToList()`.
 - Calling a delegate or event that is null does nothing, where C# throws an exception.

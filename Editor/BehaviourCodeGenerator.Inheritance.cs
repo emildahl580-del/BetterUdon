@@ -756,7 +756,7 @@ namespace BetterUdon.Editor
                 return true;
             }
 
-            if (UdonTypeSystem.IsCompiledObject(targetType))
+            if (UdonTypeSystem.IsCompiledObject(targetType) && !UdonTypeSystem.IsComparerInterface(targetType))
             {
                 result = EmitCoroutineTypeTest(value, sourceType, targetType, node);
                 return true;

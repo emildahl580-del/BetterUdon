@@ -437,7 +437,7 @@ state, not inspector-serialisable; create and populate the collection in `Start`
 | `?:` | branch and convert both arms to the result type |
 | `nameof(x)` | compile-time string |
 | String interpolation | string `op_Addition` concatenation, `String.Format` for `{value,alignment:format}` |
-| Casts between number types | truncate and wrap like unchecked C# |
+| Casts between number types | truncate and wrap like unchecked C#; tested against the range of the type inside `checked` |
 | Struct operators and conversions | inlined |
 | `foreach` over collections, strings, grids and `transform`, also with `var (a, b)` | index loop |
 | LINQ and `from ... select` | one loop per chain; lambdas are inlined; sorting and grouping use lists |
@@ -514,7 +514,9 @@ working. A behaviour that called this one continues after the call, because Udon
 `finally` and `using` blocks of calling methods do not run. Within a method, `using` and `finally` run on every
 other way out: at the end, and on `return`, `break`, `continue`, `goto case` and `throw`.
 
-`checked` and `unsafe` are also outside the compiler's model.
+Udon does not detect overflow, so inside `checked` the program tests each result itself, and ends the event with an
+`OverflowException` like `throw` does. That makes the calculation slower, most of all for `long` and `ulong`.
+As in C#, methods that are called from a `checked` block are not checked. `unsafe` is outside the compiler's model.
 
 ---
 
@@ -667,7 +669,7 @@ the values in a list first.
 `var alive = enemies.Where(...)` names the query. It runs each time the variable is used, and sees the changes to
 the list since then. Because a query is only known while compiling, the variable cannot be replaced or used in a lambda,
 and a query cannot be stored in a field. `ToList()` makes a normal list of it. `Distinct`, `Union`, `Intersect`, `Except`,
-`GroupBy` and `ToDictionary` compare each value with all earlier ones, so they are slow for more than about a hundred.
+`GroupBy`, `ToLookup`, `lookup[key]` and `ToDictionary` compare each value with all earlier ones, so they are slow for more than about a hundred.
 
 An iterator that loops over itself, or has a `yield` inside `try`, `finally` or `using`, cannot be placed inside the loop. It
 becomes an object, as in 10.2, which costs a little more. One with such a `try` can only be used by `foreach`, not by LINQ.
@@ -1087,10 +1089,10 @@ BetterUdon cannot add capabilities the runtime lacks.
 | Limit | Reason |
 | --- | --- |
 | No `catch` | After an exception, `UdonBehaviour` never runs the behaviour again. See 6.5 |
-| No `checked` | Udon does not detect overflow |
 | A query or iterator cannot be stored in a field or returned from a longer method | It only exists while compiling; use `ToList()` |
 | No virtual methods that return `IEnumerable<T>` with `yield` | The loop is placed where it is used. `IEnumerator<T>` has no such limit |
-| No `GetEnumerator()` of a collection, `ToLookup` or comparers | Not implemented; reported as a compile error |
+| No `GetEnumerator()` of a collection | Not implemented; reported as a compile error |
+| No `StringComparer`, `Comparer<T>` or `IEqualityComparer<T>` | Udon has none of them, and every dictionary would have to carry one. Your own `IComparer<T>` classes work in `Sort`, `OrderBy` and `ThenBy` |
 | No `WaitForFixedUpdate` or `WaitForEndOfFrame` | VRChat has no delayed event at those moments |
 | A `Stack<T>` or dictionary cannot be stored as `IEnumerable<T>` | Udon cannot tell at runtime which collection a variable holds |
 | An `object` that holds a struct, tuple or collection prints as `System.Object[]` | The array does not contain its C# type |
@@ -1135,7 +1137,7 @@ The compiler reports these with the line in your code and the same advice.
 | `MathF` | `Mathf` |
 | `HashCode.Combine(a, b)` | `a * 31 + b` |
 | `Console`, `Environment` | `Debug.Log`, `Time.time`, `"\n"` |
-| `IComparer<T>`, `StringComparer` | A lambda in `Sort`, or changed keys such as `ToLowerInvariant()` |
+| `StringComparer`, `Comparer<T>`, `IEqualityComparer<T>` | A lambda or your own `IComparer<T>` class in `Sort`, or changed keys such as `ToLowerInvariant()` |
 | `list.GetEnumerator()` | `foreach` |
 | `GetInvocationList` | A `List<Action>` |
 | `HttpClient`, `Uri` | `VRCStringDownloader`, `VRCImageDownloader`, `VRCUrl` |

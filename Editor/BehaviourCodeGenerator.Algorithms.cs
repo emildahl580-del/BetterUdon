@@ -253,7 +253,8 @@ namespace BetterUdon.Editor
                 case "FindAll":
                 case "ConvertAll":
                 case "Reverse" when syntax.Count == 1:
-                case "Sort" when syntax.Count == 1 || TryGetDelegateInvoke(Substitute(method.Parameters[1].Type), out _):
+                case "Sort" when syntax.Count == 1 || TryGetDelegateInvoke(Substitute(method.Parameters[1].Type), out _) ||
+                                 syntax.Count == 2 && UdonTypeSystem.IsComparerInterface(method.Parameters[1].Type):
                 case "IndexOf" when syntax.Count == 2:
                 case "LastIndexOf" when syntax.Count == 2:
                 case "BinarySearch" when syntax.Count == 2:
@@ -338,6 +339,10 @@ namespace BetterUdon.Editor
 
                 case "Sort" when argumentCount == 1 && TryGetDelegateInvoke(Substitute(method.Parameters[first].Type), out _):
                     EmitMergeSort(sequence, (left, right) => CallDelegate(method, first, arguments[first], left, right), node);
+                    return true;
+
+                case "Sort" when argumentCount == 1 && UdonTypeSystem.IsComparerInterface(method.Parameters[first].Type):
+                    EmitMergeSort(sequence, ComparerOf(arguments[first], elementType, node), node);
                     return true;
 
                 case "Reverse" when argumentCount == 0:
@@ -427,6 +432,45 @@ namespace BetterUdon.Editor
             EmitBinaryOperator(left, right, _intType, operatorName, _intType, node);
 
         /// <summary>Calls the delegate that was passed as argument <paramref name="parameter"/> of a method.</summary>
+        /// <summary>Compares two values with an object of an own class that implements <c>IComparer&lt;T&gt;</c>, or as usual when it is null.</summary>
+        private Func<Slot, Slot, Slot> ComparerOf(Slot comparer, ITypeSymbol elementType, SyntaxNode node)
+        {
+            ITypeSymbol type = comparer.Type;
+            INamedTypeSymbol comparerType = type.AllInterfaces.Append(type as INamedTypeSymbol).FirstOrDefault(candidate =>
+                candidate != null && UdonTypeSystem.IsComparerInterface(candidate) && IsAssignableTo(elementType, candidate.TypeArguments[0]));
+
+            if (comparerType == null || !UdonTypeSystem.IsUserClass(type) && !IsObjectInterface(comparerType))
+            {
+                AddError(UdonAlternatives.Comparers, node);
+                return (left, right) => IntConstant(0);
+            }
+
+            IMethodSymbol compare = comparerType.GetMembers("Compare").OfType<IMethodSymbol>().Single();
+            ITypeSymbol valueType = comparerType.TypeArguments[0];
+            comparer = CopyToTemporary(comparer);
+
+            return (left, right) =>
+            {
+                Slot result = NewSlot(_intType, "compared");
+                string defaultLabel = NewLabel("compareDefault");
+                string endLabel = NewLabel("compareEnd");
+                left = CopyToTemporary(left);
+                right = CopyToTemporary(right);
+                _asm.JumpIfFalse(EmitIsNotNull(comparer, node), defaultLabel);
+                Copy(EmitVirtualCall(compare, comparerType, comparer, new List<Slot> { ConvertTo(left, valueType), ConvertTo(right, valueType) }, node), result);
+                _asm.Jump(endLabel);
+                _asm.MarkLabel(defaultLabel);
+
+                if (HasOrder(elementType))
+                    Copy(EmitCompare(left, right, elementType, node), result);
+                else
+                    EmitFailure(ConstantSlot(_stringType, "InvalidOperationException: Failed to compare two elements in the array."));
+
+                _asm.MarkLabel(endLabel);
+                return result;
+            };
+        }
+
         private Slot CallDelegate(IMethodSymbol method, int parameter, Slot handler, params Slot[] arguments)
         {
             TryGetDelegateInvoke(Substitute(method.Parameters[parameter].Type), out IMethodSymbol invoke);
@@ -581,6 +625,25 @@ namespace BetterUdon.Editor
             return result;
         }
 
+        private static IMethodSymbol FindCompareTo(ITypeSymbol type) =>
+            type.AllInterfaces
+                .Where(candidate => candidate.ConstructedFrom?.ToDisplayString() == "System.IComparable<T>" &&
+                                    SymbolEqualityComparer.Default.Equals(candidate.TypeArguments[0], type))
+                .Select(candidate => type.FindImplementationForInterfaceMember(candidate.GetMembers("CompareTo")[0]) as IMethodSymbol)
+                .FirstOrDefault();
+
+        /// <summary>Whether <see cref="EmitCompare"/> can compare values of this type.</summary>
+        private static bool HasOrder(ITypeSymbol type)
+        {
+            if (UdonTypeSystem.IsNullable(type, out ITypeSymbol underlying))
+                return HasOrder(underlying);
+
+            if (type is INamedTypeSymbol { IsTupleType: true } tuple)
+                return tuple.TupleElements.All(element => HasOrder(element.Type));
+
+            return type.TypeKind == TypeKind.Enum || FindCompareTo(type) != null;
+        }
+
         /// <summary>The order that <c>Sort()</c> uses when it gets no comparison.</summary>
         private Slot EmitCompare(Slot left, Slot right, ITypeSymbol type, SyntaxNode node)
         {
@@ -606,11 +669,7 @@ namespace BetterUdon.Editor
             if (type is INamedTypeSymbol { IsTupleType: true } tuple)
                 return EmitTupleCompare(left, right, tuple, node);
 
-            IMethodSymbol implementation = type.AllInterfaces
-                .Where(candidate => candidate.ConstructedFrom?.ToDisplayString() == "System.IComparable<T>" &&
-                                    SymbolEqualityComparer.Default.Equals(candidate.TypeArguments[0], type))
-                .Select(candidate => type.FindImplementationForInterfaceMember(candidate.GetMembers("CompareTo")[0]) as IMethodSymbol)
-                .FirstOrDefault();
+            IMethodSymbol implementation = FindCompareTo(type);
 
             // DateTime and TimeSpan, for example.
             if (implementation != null && !UdonTypeSystem.HasLayout(type) && type.DeclaringSyntaxReferences.Length == 0)

@@ -12,6 +12,9 @@
 - Methods with `yield` that return `IEnumerable<T>` can loop over themselves, and `yield` inside `try`, `finally` and `using`.
 - `async` and `await` with `Task` and `Task<T>`, in methods, events, lambdas and local functions: `Task.Delay`, `Task.Yield`,
   `Task.WhenAll`, `Task.WhenAny`, `Task.FromResult`, `Task.CompletedTask` and `TaskCompletionSource<T>`.
+- `checked`: arithmetic and casts that overflow end the event with an `OverflowException`.
+- Your own `IComparer<T>` classes in `List.Sort`, `Array.Sort`, `OrderBy` and `ThenBy`.
+- `ToLookup` and `ILookup<TKey, TElement>`.
 
 ### Changed
 

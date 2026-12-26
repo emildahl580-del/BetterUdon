@@ -29,6 +29,9 @@ namespace BetterUdon.Editor
                 case "ToHashSet":
                     return EmitToSet(source, Substitute(call.Method.TypeArguments[0]), node);
 
+                case "ToLookup":
+                    return EmitToLookup(call, source);
+
                 case "ToDictionary":
                     return EmitToDictionary(call, source);
 

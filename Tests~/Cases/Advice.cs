@@ -20,7 +20,7 @@ public class AdviceMath : BetterUdonBehaviour { public void TestIt() { Debug.Log
 [ExpectCompileError("Use Debug.Log")]
 public class AdviceConsole : BetterUdonBehaviour { public void TestIt() { Console.WriteLine("a"); } }
 
-[ExpectCompileError("Comparers are not supported")]
+[ExpectCompileError("Comparers are not supported, except your own")]
 public class AdviceComparer : BetterUdonBehaviour { public void TestIt() { var d = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase); d["a"] = 1; } }
 
 [ExpectCompileError("Udon has no threads, so 'Task.Run' is not supported")]

@@ -64,12 +64,6 @@ public class LinqPlaces : BetterUdonBehaviour
     }
 }
 
-[ExpectCompileError("The LINQ method 'ToLookup' is not supported")]
-public class LinqUnsupported : BetterUdonBehaviour
-{
-    public void TestLookup() { Debug.Log(new[] { 1 }.ToLookup(x => x).Count); }
-}
-
 public class LinqMethodGroups : BetterUdonBehaviour
 {
     private static string Name(int value) => "n" + value;
