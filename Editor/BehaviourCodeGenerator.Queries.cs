@@ -401,7 +401,8 @@ namespace BetterUdon.Editor
             if (result != null)
                 _asm.Push(result);
 
-            Extern(UdonExternSignatures.Method(method), $"call to '{method.Name}'");
+            Extern(UdonExternSignatures.Method(method), $"call to '{method.Name}'",
+                method.MethodKind == MethodKind.PropertySet && !method.IsStatic ? ChangedReceiver(arguments[0]) : null);
             return result;
         }
 

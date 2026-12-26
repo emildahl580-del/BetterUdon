@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Assigning a part of a Unity struct, such as `point.x = 5f`, could change every later `default(Vector3)` and the
+  parameters of later calls. This happened with the recommended optimizer settings when the variable was a parameter that
+  got a constant, or was declared without a value.
+
 ## 3.0.0
 
 This version adds most of everyday C#, and many programs that compiled but gave wrong results now match C#. Some worlds
