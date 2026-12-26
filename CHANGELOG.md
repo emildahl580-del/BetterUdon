@@ -76,6 +76,11 @@
 - A method with `yield` that loops over itself used the parameters of the inner call inside that loop.
 - Local functions with `yield` that loop over themselves, or that use `yield` inside `try`, can use the variables around them.
 
+### Fixed
+
+- Coroutines that a trigger, `FixedUpdate` or anything else before `Update` started no longer wait forever.
+- `OnChange` with the name of a coroutine is an error now. It compiled, but the coroutine never ran.
+
 ## 3.0.0
 
 This version adds most of everyday C#, and many programs that compiled but gave wrong results now match C#. Some worlds

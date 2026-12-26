@@ -21,3 +21,11 @@ public class CoroutineMissingName : BetterUdonBehaviour { public void TestIt() {
 public class CoroutineNoYield : BetterUdonBehaviour { private IEnumerator Go() { return null; } private IEnumerator Start() { return Go(); } public void TestIt() { Debug.Log(1); } }
 [ExpectCompileError("Collections have no enumerator object")]
 public class CoroutineOverList : BetterUdonBehaviour { private IEnumerator Go() { yield return ((IEnumerable)new List<int>()).GetEnumerator(); } public void TestIt() { StartCoroutine(Go()); } }
+
+[ExpectCompileError("OnChange cannot start the coroutine 'Changed'")]
+public class CoroutineOnChange : BetterUdonBehaviour
+{
+    [BetterUdonSynced(OnChange = nameof(Changed))] public int value;
+    public IEnumerator Changed() { yield return null; }
+    public void TestIt() { Debug.Log(value); }
+}

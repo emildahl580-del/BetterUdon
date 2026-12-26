@@ -742,6 +742,11 @@ What is different from Unity:
   that called `StartCoroutine`;
 - coroutines only run for the local player, like all code. Sync the state that the others have to see.
 
+Anything can change while a coroutine or an `async` method waits. Synced variables and the owner have the values of now
+afterwards, so check `Networking.IsOwner(gameObject)` again before you change synced variables. A player can have left:
+check `Utilities.IsValid(player)`. `NetworkCalling.CallingPlayer` is only known until the first wait, so store it in a
+variable before that. Arguments and local variables keep their values.
+
 ### 10.4 `async` and `await`
 
 An `async` method can return `void`, `Task` or `Task<T>`, and can be a lambda or a local function:
