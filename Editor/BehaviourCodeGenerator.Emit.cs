@@ -531,9 +531,8 @@ namespace BetterUdon.Editor
             // UdonSharp has OnDeserialization() too, without the result.
             bool ignoresResult = definition.UdonName == "_onDeserialization" && method.Parameters.Length == 0;
 
-            if (method.Parameters.Length != definition.ArgumentSymbols.Length && !ignoresResult)
+            if (!ignoresResult && !ValidateEventMethod(definition, method))
             {
-                AddError($"{method.Name} must take {definition.ArgumentSymbols.Length} argument(s) to match the Udon event.", method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
                 Halt();
                 return;
             }
@@ -575,9 +574,6 @@ namespace BetterUdon.Editor
                 for (int i = 0; i < method.Parameters.Length; i++)
                 {
                     Slot parameterSlot = GetParameterSlot(definition.ArgumentSymbols[i], method.Parameters[i].Type);
-
-                    if (definition.ArgumentTypes != null)
-                        definition.ArgumentTypes[i] = method.Parameters[i].Type;
 
                     // The same event can run again before this one ends, for example when OnOwnershipTransferred calls
                     // SetOwner. Its arguments are written into the same variables, so the method works on copies.

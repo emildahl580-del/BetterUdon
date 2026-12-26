@@ -284,7 +284,9 @@ namespace BetterUdon.Editor
     {
         public string UdonName;
         public string[] ArgumentSymbols;
-        public ITypeSymbol[] ArgumentTypes;
+
+        /// <summary>The types that the client writes into the arguments. An element is null if it is not known.</summary>
+        public Type[] ArgumentTypes;
     }
 
     /// <summary>
@@ -300,6 +302,17 @@ namespace BetterUdon.Editor
         private readonly HashSet<string> _definitions = new HashSet<string>();
         private readonly Dictionary<string, UdonNodeArity> _arities = new Dictionary<string, UdonNodeArity>(StringComparer.Ordinal);
         private readonly Dictionary<string, UdonEventDefinition> _events = new Dictionary<string, UdonEventDefinition>();
+
+        /// <summary>
+        /// Arguments that <c>UdonBehaviour</c> passes under another name than the node says, as in SDK 3.10.6. It drops
+        /// a value without a word when the program has no variable of that name.
+        /// </summary>
+        private static readonly Dictionary<(string Event, string Argument), string> _raisedArgumentNames =
+            new Dictionary<(string, string), string>
+            {
+                [("OnJointBreak", "breakForce")] = "force",
+                [("OnJointBreak2D", "brokenJoint")] = "joint",
+            };
 
         internal readonly struct UdonNodeArity
         {
@@ -373,12 +386,12 @@ namespace BetterUdon.Editor
                     {
                         UdonName = "_" + loweredName,
                         ArgumentSymbols = new string[outputs.Count],
-                        ArgumentTypes = new ITypeSymbol[outputs.Count],
+                        ArgumentTypes = outputs.Select(output => output.type).ToArray(),
                     };
 
                     for (int i = 0; i < outputs.Count; i++)
                     {
-                        string outputName = outputs[i].name;
+                        string outputName = _raisedArgumentNames.TryGetValue((eventName, outputs[i].name), out string raised) ? raised : outputs[i].name;
                         string capitalized = outputName.Length > 0
                             ? char.ToUpperInvariant(outputName[0]) + outputName.Substring(1)
                             : string.Empty;

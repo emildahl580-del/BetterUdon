@@ -144,6 +144,7 @@ namespace BetterUdon.Editor
             ReadSyncModeOverride();
             ValidateSyncModeOverride();
 
+            ReportEventsThatNeverRun();
             ReportHiddenNetworkCallables();
             List<IMethodSymbol> methods = GetEntryPointCandidates(_behaviourType);
 
@@ -293,7 +294,15 @@ namespace BetterUdon.Editor
                         method.IsAbstract || method.DeclaringSyntaxReferences.Length == 0)
                         continue;
 
-                    bool isEvent = UdonRegistry.Instance.TryGetEvent(method.Name, out _);
+                    bool isEvent = UdonRegistry.Instance.TryGetEvent(method.Name, out UdonEventDefinition definition);
+
+                    // 'void Update(float speed)' is a method like any other when there is also an 'Update()'.
+                    // OnDeserialization() is an event as well, so having both is an error below.
+                    if (isEvent && method.Parameters.Length != definition.ArgumentSymbols.Length &&
+                        !(method.Name == "OnDeserialization" && method.Parameters.Length == 0) &&
+                        FindEventMethod(method.Name, definition) != null)
+                        continue;
+
                     string parameters = string.Join(",", method.Parameters.Select(p => p.Type.ToDisplayString()));
 
                     if (seen.Add(isEvent ? method.Name : $"{method.Name}`{method.Arity}({parameters})"))

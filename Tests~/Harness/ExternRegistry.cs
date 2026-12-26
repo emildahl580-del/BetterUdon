@@ -51,7 +51,7 @@ namespace BetterUdon.Tests
             typeof(StringBuilder), typeof(Random), typeof(DateTime), typeof(DateTimeKind), typeof(DayOfWeek), typeof(TimeSpan), typeof(Guid),
             typeof(Stopwatch), typeof(BitConverter), typeof(CultureInfo), typeof(NumberStyles),
             typeof(Regex), typeof(RegexOptions), typeof(Match), typeof(MatchCollection), typeof(Group), typeof(GroupCollection), typeof(Capture),
-            typeof(Object), typeof(Component), typeof(Behaviour), typeof(GameObject), typeof(Transform),
+            typeof(Object), typeof(Component), typeof(Behaviour), typeof(GameObject), typeof(Transform), typeof(Collider),
             typeof(Mesh), typeof(Debug), typeof(Mathf), typeof(Time), typeof(Vector2), typeof(Vector3), typeof(Vector4),
             typeof(Quaternion), typeof(Bounds), typeof(Plane), typeof(Color), typeof(Color32), typeof(IUdonEventReceiver), typeof(NetworkEventTarget),
             typeof(VRC.Udon.Common.Enums.EventTiming), typeof(TMPro.TextMeshPro),
