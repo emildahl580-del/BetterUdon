@@ -784,6 +784,12 @@ namespace BetterUdon.Editor
             return result;
         }
 
+        private const string EventTimingType = "VRCUdonCommonEnumsEventTiming";
+
+        /// <summary>C# leaves out this optional argument of the delayed events; Udon has to pass it.</summary>
+        private Slot UpdateTiming() =>
+            ConstantSlot(_objectType, VRC.Udon.Common.Enums.EventTiming.Update, EventTimingType);
+
         private Slot EmitIntrinsic(IMethodSymbol method, InvocationExpressionSyntax invocation, Slot forcedReceiver)
         {
             // These APIs are also callable on *another* behaviour, which is how BetterUdon behaviours
@@ -817,15 +823,17 @@ namespace BetterUdon.Editor
                 case "SendCustomEventDelayedSeconds":
                     _asm.Push(receiver);
                     _asm.Push(ConvertTo(arguments[0], _stringType));
-                    _asm.Push(arguments[1]);
-                    Extern($"{UdonReceiverType}.__SendCustomEventDelayedSeconds__SystemString_SystemSingle__SystemVoid", "SendCustomEventDelayedSeconds");
+                    _asm.Push(ConvertTo(arguments[1], _floatType));
+                    _asm.Push(UpdateTiming());
+                    Extern($"{UdonReceiverType}.__SendCustomEventDelayedSeconds__SystemString_SystemSingle_{EventTimingType}__SystemVoid", "SendCustomEventDelayedSeconds");
                     return null;
 
                 case "SendCustomEventDelayedFrames":
                     _asm.Push(receiver);
                     _asm.Push(ConvertTo(arguments[0], _stringType));
                     _asm.Push(ConvertTo(arguments[1], _intType));
-                    Extern($"{UdonReceiverType}.__SendCustomEventDelayedFrames__SystemString_SystemInt32__SystemVoid", "SendCustomEventDelayedFrames");
+                    _asm.Push(UpdateTiming());
+                    Extern($"{UdonReceiverType}.__SendCustomEventDelayedFrames__SystemString_SystemInt32_{EventTimingType}__SystemVoid", "SendCustomEventDelayedFrames");
                     return null;
 
                 case "GetProgramVariable":

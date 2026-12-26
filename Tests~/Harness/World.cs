@@ -17,11 +17,24 @@ namespace BetterUdon.Tests
 
         public NativeBackend(BetterUdonBehaviour target) { _target = target; }
 
-        public bool HasEvent(string eventName) => _target.GetType().GetMethod(eventName, Flags, null, Type.EmptyTypes, null) != null;
-        public void RunEvent(string eventName) => World.Unwrap(() => _target.GetType().GetMethod(eventName, Flags, null, Type.EmptyTypes, null).Invoke(_target, null));
+        public bool HasEvent(string eventName) => FindEvent(eventName) != null;
+        public void RunEvent(string eventName) => World.Unwrap(() => FindEvent(eventName).Invoke(_target, null));
         public bool HasVariable(string symbolName) => World.FindField(_target.GetType(), symbolName) != null;
         public object GetVariable(string symbolName) => World.FindField(_target.GetType(), symbolName).GetValue(_target);
         public void SetVariable(string symbolName, object value) => World.FindField(_target.GetType(), symbolName).SetValue(_target, value);
+
+        /// <summary>Unity also calls private events of a base class, which reflection on the derived class leaves out.</summary>
+        private MethodInfo FindEvent(string name)
+        {
+            for (Type type = _target.GetType(); type != typeof(BetterUdonBehaviour); type = type.BaseType)
+            {
+                MethodInfo method = type.GetMethod(name, Flags | BindingFlags.DeclaredOnly, null, Type.EmptyTypes, null);
+                if (method != null)
+                    return method;
+            }
+
+            return null;
+        }
     }
 
     /// <summary>

@@ -43,6 +43,7 @@ namespace BetterUdon.Tests
             typeof(UnityEngine.Object), typeof(Component), typeof(Behaviour), typeof(GameObject), typeof(Transform),
             typeof(Mesh), typeof(Debug), typeof(Mathf), typeof(Vector2), typeof(Vector3), typeof(Vector4),
             typeof(Quaternion), typeof(Color), typeof(Color32), typeof(IUdonEventReceiver), typeof(NetworkEventTarget),
+            typeof(VRC.Udon.Common.Enums.EventTiming),
             typeof(VRC.SDKBase.Networking), typeof(VRC.SDKBase.VRCPlayerApi),
             typeof(VRC.Udon.Common.DeserializationResult), typeof(VRC.Udon.Common.SerializationResult),
         }).ToArray();

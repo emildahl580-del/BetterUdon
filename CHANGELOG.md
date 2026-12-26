@@ -33,6 +33,11 @@
 
 ### Fixed
 
+- Events of a base behaviour, such as `Start` or a method called by name, run on the behaviours that inherit them.
+- Delegates and events work between behaviours: `other.Rang += Hear`, a delegate passed as an argument, and a public
+  delegate variable. The handler runs in the behaviour that created it.
+- `SendCustomEventDelayedSeconds` and `SendCustomEventDelayedFrames` compile. They named a function Udon does not have.
+- A `[RecursiveMethod]` with struct variables no longer halts after another event used the same heap slots.
 - `List<string>`, `HashSet<string>` and `Dictionary<string, V>` find text that was built at runtime. They compared
   references, so `counts["a" + number]` was not found and could be added twice. The same goes for `List<object>`.
 - `points[i].y = 5` and `points[i].Normalize()` change the array element. They changed a copy. The same goes for a

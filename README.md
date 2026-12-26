@@ -415,7 +415,7 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
   creates a `Box<int>` itself. In others such a call does nothing and returns the default value.
 - An object in a variable of type `object` turns into the text `System.Object[]`. Use its own type or an interface.
 - Objects are created by the program: the inspector cannot show them and they cannot be synced. They can be
-  passed to other behaviours, but a delegate or event of an object only works in the behaviour that assigned it.
+  passed to other behaviours, including their events and delegates.
 - The callable BCL/Unity surface is the set of externs exposed by the installed SDK, plus the
   collection and language intrinsics BetterUdon implements itself.
 - Generic constraint calls work on your own structs and classes, and as `IComparable<T>.CompareTo` on numbers.
