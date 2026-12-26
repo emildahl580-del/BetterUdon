@@ -117,6 +117,14 @@ namespace UnityEngine
     {
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public float magnitude => (float)Math.Sqrt(x * x + y * y);
+        public Vector2 normalized => new Vector2(x / magnitude, y / magnitude);
+        public void Set(float newX, float newY) { x = newX; y = newY; }
+        public void Normalize() => this = normalized;
+        public void Scale(Vector2 scale) => this = Scale(this, scale);
+        public static Vector2 Scale(Vector2 a, Vector2 b) => new Vector2(a.x * b.x, a.y * b.y);
+        public static Vector2 operator +(Vector2 a, Vector2 b) => new Vector2(a.x + b.x, a.y + b.y);
+        public static Vector2 operator -(Vector2 a, Vector2 b) => new Vector2(a.x - b.x, a.y - b.y);
         public static implicit operator Vector2(Vector3 v) => new Vector2(v.x, v.y);
         public static implicit operator Vector3(Vector2 v) => new Vector3(v.x, v.y, 0);
         public override string ToString() => $"({x:F2}, {y:F2})";
@@ -130,7 +138,12 @@ namespace UnityEngine
         public static Vector3 one => new Vector3(1, 1, 1);
         public float magnitude => (float)Math.Sqrt(x * x + y * y + z * z);
         public void Set(float newX, float newY, float newZ) { x = newX; y = newY; z = newZ; }
-        public void Normalize() { float length = magnitude; Set(x / length, y / length, z / length); }
+        public Vector3 normalized => new Vector3(x / magnitude, y / magnitude, z / magnitude);
+        public void Normalize() => this = normalized;
+        public void Scale(Vector3 scale) => this = Scale(this, scale);
+        public static Vector3 Scale(Vector3 a, Vector3 b) => new Vector3(a.x * b.x, a.y * b.y, a.z * b.z);
+        public static Vector3 Min(Vector3 a, Vector3 b) => new Vector3(Math.Min(a.x, b.x), Math.Min(a.y, b.y), Math.Min(a.z, b.z));
+        public static Vector3 Max(Vector3 a, Vector3 b) => new Vector3(Math.Max(a.x, b.x), Math.Max(a.y, b.y), Math.Max(a.z, b.z));
         public static float Dot(Vector3 lhs, Vector3 rhs) => lhs.x * rhs.x + lhs.y * rhs.y + lhs.z * rhs.z;
         public static Vector3 operator +(Vector3 a, Vector3 b) => new Vector3(a.x + b.x, a.y + b.y, a.z + b.z);
         public static Vector3 operator -(Vector3 a, Vector3 b) => new Vector3(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -143,7 +156,48 @@ namespace UnityEngine
     }
 
     public struct Vector4 { public float x, y, z, w; }
-    public struct Quaternion { public float x, y, z, w; }
+
+    public struct Quaternion
+    {
+        public float x, y, z, w;
+        public Quaternion(float x, float y, float z, float w) { this.x = x; this.y = y; this.z = z; this.w = w; }
+        public Quaternion normalized
+        {
+            get
+            {
+                float length = (float)Math.Sqrt(x * x + y * y + z * z + w * w);
+                return new Quaternion(x / length, y / length, z / length, w / length);
+            }
+        }
+        public void Set(float newX, float newY, float newZ, float newW) => this = new Quaternion(newX, newY, newZ, newW);
+        public void Normalize() => this = normalized;
+    }
+
+    public struct Bounds
+    {
+        public Vector3 center { get; set; }
+        public Vector3 size { get; set; }
+        public Vector3 min => center - size * 0.5f;
+        public Vector3 max => center + size * 0.5f;
+        public Bounds(Vector3 center, Vector3 size) { this.center = center; this.size = size; }
+        public void SetMinMax(Vector3 min, Vector3 max) => this = new Bounds((min + max) * 0.5f, max - min);
+        public void Encapsulate(Vector3 point) => SetMinMax(Vector3.Min(min, point), Vector3.Max(max, point));
+        public void Encapsulate(Bounds bounds) { Encapsulate(bounds.min); Encapsulate(bounds.max); }
+        public void Expand(float amount) => size += new Vector3(amount, amount, amount);
+        public void Expand(Vector3 amount) => size += amount;
+    }
+
+    public struct Plane
+    {
+        public Vector3 normal { get; set; }
+        public float distance { get; set; }
+        public Plane(Vector3 inNormal, float d) { normal = inNormal; distance = d; }
+        public Plane flipped => new Plane(normal * -1f, -distance);
+        public void Flip() => this = flipped;
+        public void Translate(Vector3 translation) => this = Translate(this, translation);
+        public static Plane Translate(Plane plane, Vector3 translation) =>
+            new Plane(plane.normal, plane.distance + Vector3.Dot(plane.normal, translation));
+    }
 
     public struct Color32 { public byte r, g, b, a; }
 

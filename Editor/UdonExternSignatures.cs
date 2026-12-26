@@ -14,20 +14,29 @@ namespace BetterUdon.Editor
     /// </summary>
     internal static class UdonExternSignatures
     {
+        /// <summary>
+        /// True for elements that Udon has no array type for. Behaviours are recognised by their base class,
+        /// because Unity has not loaded a script that was only just written.
+        /// </summary>
+        private static bool IsStoredInObjectArray(ITypeSymbol elementType)
+        {
+            if (elementType is IArrayTypeSymbol ||
+                elementType.TypeKind == TypeKind.Delegate ||
+                UdonTypeSystem.HasLayout(elementType) ||
+                UdonTypeSystem.IsUserInterface(elementType) ||
+                UdonTypeSystem.IsGenericReference(elementType) ||
+                UdonTypeSystem.IsBehaviour(elementType))
+                return true;
+
+            Type systemType = UdonTypeSystem.ToSystemType(elementType);
+            return systemType != null && typeof(UnityEngine.Object).IsAssignableFrom(systemType);
+        }
+
         public static string GetArrayTypeName(ITypeSymbol arrayType)
         {
             if (arrayType is IArrayTypeSymbol array)
             {
-                ITypeSymbol elementType = array.ElementType;
-                Type systemType = UdonTypeSystem.ToSystemType(elementType);
-
-                if (systemType != null && typeof(UnityEngine.Object).IsAssignableFrom(systemType))
-                    return "SystemObjectArray";
-
-                if (elementType is IArrayTypeSymbol ||
-                    UdonTypeSystem.IsUserStruct(elementType) ||
-                    UdonTypeSystem.IsGenericReference(elementType) ||
-                    elementType.TypeKind == TypeKind.Delegate)
+                if (IsStoredInObjectArray(array.ElementType))
                     return "SystemObjectArray";
             }
 
@@ -38,16 +47,7 @@ namespace BetterUdon.Editor
         {
             if (arrayType is IArrayTypeSymbol array)
             {
-                ITypeSymbol elementType = array.ElementType;
-                Type systemType = UdonTypeSystem.ToSystemType(elementType);
-
-                if (systemType != null && typeof(UnityEngine.Object).IsAssignableFrom(systemType))
-                    return "SystemObject";
-
-                if (elementType is IArrayTypeSymbol ||
-                    UdonTypeSystem.IsUserStruct(elementType) ||
-                    UdonTypeSystem.IsGenericReference(elementType) ||
-                    elementType.TypeKind == TypeKind.Delegate)
+                if (IsStoredInObjectArray(array.ElementType))
                     return "SystemObject";
             }
 

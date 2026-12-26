@@ -69,14 +69,15 @@ the top of `ExternRegistry.cs`.
 
 ## What a green run does not prove
 
-Nothing here has been compared with the real SDK or a real client. A green run says that the compiler's output means
+A run of this suite uses no real SDK or client. Its cases were run once by hand in the Udon VM of SDK 3.10.6. A green run says that the compiler's output means
 the same as the C#, as long as Udon works the way the stand-ins do.
 
 - **Which functions Udon exposes.** Names are built by reflection over a short list of types, not read from the SDK.
   A program can pass here and be rejected in Unity for an extern that VRChat does not expose, or the reverse. The
   arithmetic operators on `byte`, `sbyte`, `short` and `ushort`, and which types can be synced or interpolated,
   are assumptions.
-- **How the VM behaves.** It follows `Documentation~/index.md`. It is stricter where being strict finds bugs: it stops
+- **How the VM behaves.** It follows `Documentation~/index.md`. Struct methods that change their receiver have no
+  effect, as measured in SDK 3.10.6. It is stricter where being strict finds bugs: it stops
   when an initial value has the wrong type, where the package in Unity catches the error and logs a warning, and it
   reports values left on the stack.
 - **Unity itself.** Only a few members exist, and their results come from the stand-ins. There are no frames, physics,
