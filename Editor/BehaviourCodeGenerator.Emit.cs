@@ -528,7 +528,10 @@ namespace BetterUdon.Editor
             _asm.MarkEntryPoint(definition.UdonName);
             _exportedEntryPoints.Add(definition.UdonName);
 
-            if (method.Parameters.Length != definition.ArgumentSymbols.Length)
+            // UdonSharp has OnDeserialization() too, without the result.
+            bool ignoresResult = definition.UdonName == "_onDeserialization" && method.Parameters.Length == 0;
+
+            if (method.Parameters.Length != definition.ArgumentSymbols.Length && !ignoresResult)
             {
                 AddError($"{method.Name} must take {definition.ArgumentSymbols.Length} argument(s) to match the Udon event.", method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
                 Halt();
@@ -556,8 +559,11 @@ namespace BetterUdon.Editor
             // OnChange callbacks fire before the user's handler sees the new state.
             if (definition.UdonName == "_onDeserialization")
             {
-                EmitUnpackSyncedStructs();
-                EmitSyncedCallbacks();
+                EmitArrivedValues();
+            }
+            else if (definition.UdonName == "_onEnable" || definition.UdonName == "_start")
+            {
+                EmitUnpackBeforeStart();
             }
 
             using (PushScope())
@@ -592,7 +598,9 @@ namespace BetterUdon.Editor
 
             // Packing runs on the way out, so a body that returns early still publishes the structs.
             if (definition.UdonName == "_onPreSerialization")
-                EmitPackSyncedStructs();
+                EmitBeforeSerialization();
+            else if (definition.UdonName == "_start")
+                EmitCallbacksAfterStart();
 
             Halt();
         }

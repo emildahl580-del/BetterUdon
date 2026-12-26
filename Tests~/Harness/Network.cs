@@ -38,6 +38,15 @@ namespace BetterUdon.Tests
         private Player _current;
         private int _lastId;
 
+        /// <summary>Whoever joins has the values before the first event of the program, which happens in VRChat too.</summary>
+        public bool ValuesBeforeStart;
+
+        /// <summary>Values arrive without OnDeserialization, as VRChat sometimes does for late joiners.</summary>
+        public bool WithoutDeserialization;
+
+        /// <summary>Everyone sends without OnPreSerialization, as when their object was never active.</summary>
+        public bool WithoutPreSerialization;
+
         public Network(string typeName, UdonOptimizationFlags level)
         {
             _type = Program.Cases.Behaviours.Single(t => t.Name == typeName);
@@ -71,7 +80,13 @@ namespace BetterUdon.Tests
             As(joined, () =>
             {
                 BetterUdonCompileResult last = null;
-                joined.World = new World(t => last = Program.Cases.Compile(t, _level), udon => _programs[udon] = last);
+                joined.World = new World(t => last = Program.Cases.Compile(t, _level), udon =>
+                {
+                    _programs[udon] = last;
+                    string created = joined.World.Behaviours.Single(b => b.Value == udon).Key;
+                    if (ValuesBeforeStart && _players[0] != joined)
+                        Receive(joined, created, Collect(_players.Single(p => p.Id == _players[0].Owners[created]), created));
+                });
                 joined.World.Create(_type, Root);
             });
 
@@ -90,7 +105,7 @@ namespace BetterUdon.Tests
             foreach (string behaviour in joined.World.Behaviours.Keys)
             {
                 Player owner = _players.Single(p => p.Id == _players[0].Owners[behaviour]);
-                if (owner != joined && VmOf(owner, behaviour).Program.SyncModes.Count > 0)
+                if (owner != joined && !ValuesBeforeStart && VmOf(owner, behaviour).Program.SyncModes.Count > 0)
                     Serialize(owner, behaviour, new List<Player> { joined });
             }
 
@@ -127,6 +142,19 @@ namespace BetterUdon.Tests
                     throw new UdonException("the players never stop sending");
                 _messages.Dequeue()();
             }
+        }
+
+        /// <summary>Lets time pass for everyone, for what waits for a later frame.</summary>
+        public void NextFrames()
+        {
+            if (!PlayerLoop.RunFrames(100))
+                throw new UdonException("something waits for frames forever");
+        }
+
+        public void RunLater(UdonBehaviour behaviour, Action action)
+        {
+            Player player = _current;
+            PlayerLoop.NextFrame(() => As(player, action), 1);
         }
 
         /// <summary>Behaviours with continuous sync are sent all the time, without RequestSerialization.</summary>
@@ -298,7 +326,37 @@ namespace BetterUdon.Tests
             if (sender.Owners[behaviour] != sender.Id)
                 return;
 
-            Raise(sender, behaviour, "_onPreSerialization");
+            Dictionary<string, object> values = Collect(sender, behaviour);
+            Raise(sender, behaviour, "_onPostSerialization", ("onPostSerializationResult", new VRC.Udon.Common.SerializationResult { success = true, byteCount = values.Count }));
+
+            foreach (Player receiver in receivers)
+            {
+                _messages.Enqueue(() =>
+                {
+                    // Whoever took the object in the meantime keeps their own values.
+                    if (receiver.Owners[behaviour] == receiver.Id)
+                        return;
+
+                    Receive(receiver, behaviour, values);
+
+                    if (!WithoutDeserialization)
+                        Raise(receiver, behaviour, "_onDeserialization", ("onDeserializationResult", new VRC.Udon.Common.DeserializationResult { sendTime = 1f }));
+                });
+            }
+        }
+
+        private void Receive(Player receiver, string behaviour, Dictionary<string, object> values) => As(receiver, () =>
+        {
+            foreach (KeyValuePair<string, object> value in values)
+                VmOf(receiver, behaviour).SetVariable(value.Key, Copy(value.Value));
+        });
+
+        /// <summary>The values that a player sends.</summary>
+        private Dictionary<string, object> Collect(Player sender, string behaviour)
+        {
+            if (!WithoutPreSerialization)
+                Raise(sender, behaviour, "_onPreSerialization");
+
             UdonVm vm = VmOf(sender, behaviour);
             Dictionary<string, object> values = new Dictionary<string, object>();
 
@@ -317,25 +375,7 @@ namespace BetterUdon.Tests
                 values.Add(name, Copy(value));
             }
 
-            Raise(sender, behaviour, "_onPostSerialization", ("onPostSerializationResult", new VRC.Udon.Common.SerializationResult { success = true, byteCount = values.Count }));
-
-            foreach (Player receiver in receivers)
-            {
-                _messages.Enqueue(() =>
-                {
-                    // Whoever took the object in the meantime keeps their own values.
-                    if (receiver.Owners[behaviour] == receiver.Id)
-                        return;
-
-                    As(receiver, () =>
-                    {
-                        foreach (KeyValuePair<string, object> value in values)
-                            VmOf(receiver, behaviour).SetVariable(value.Key, Copy(value.Value));
-                    });
-
-                    Raise(receiver, behaviour, "_onDeserialization", ("onDeserializationResult", new VRC.Udon.Common.DeserializationResult { sendTime = 1f }));
-                });
-            }
+            return values;
         }
     }
 }

@@ -55,6 +55,9 @@ namespace BetterUdon.Editor
         /// </summary>
         public bool SyncNeedsContinuous;
 
+        /// <summary>Arrays and structs are synced, which only manual sync can do.</summary>
+        public bool SyncNeedsManual;
+
         /// <summary>
         /// Forced sync mode from <c>[BetterUdonBehaviourSyncMode]</c>: 0 Any, 1 None, 2 NoVariableSync,
         /// 3 Continuous, 4 Manual.
@@ -234,6 +237,7 @@ namespace BetterUdon.Editor
             result.EntryPoints.AddRange(generator.ExportedEntryPoints);
             result.HasSyncedVariables = generator.HasSyncedVariables;
             result.SyncNeedsContinuous = generator.SyncNeedsContinuous;
+            result.SyncNeedsManual = generator.SyncNeedsManual;
             result.SyncModeOverride = generator.SyncModeOverride;
             result.NetworkMetadata = generator.NetworkMetadata.ToArray();
 
