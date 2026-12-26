@@ -55,6 +55,8 @@
 - Interpolated strings apply alignment and format (`{value:F2}`) and unescape `{{` and `}}`.
 - `a?.b` is reset when `a` is null, and `other?.Method(...)` always targets `other`.
 - `out` and `ref` arguments of Unity and .NET calls are written back to array elements and properties.
+- Operators with two different operand types, such as `Vector3 * float`, compile.
+- Arrays of behaviours (`public MyBehaviour[] others`) use a type that Udon has.
 
 ## 2.3.0
 
