@@ -820,7 +820,7 @@ namespace BetterUdon.Editor
                 // User enums are stored as their underlying integer, so the constant must not be boxed
                 // as an enum value.
                 if (UdonTypeSystem.IsUserEnum(type))
-                    return rawValue;
+                    return ConvertConstant(rawValue, NumericStorageType(type).SpecialType) ?? rawValue;
 
                 Type enumType = UdonTypeSystem.ToSystemType(type);
                 if (enumType != null)
@@ -829,10 +829,9 @@ namespace BetterUdon.Editor
                 return rawValue;
             }
 
-            if (type != null && type.SpecialType == SpecialType.System_Char && rawValue is int charValue)
-                return (char)charValue;
-
-            return rawValue;
+            // A constant keeps the type it was written with ('public float speed = 5' yields an int),
+            // but the heap slot needs a value of the declared type.
+            return IsNumeric(type) ? ConvertConstant(rawValue, type.SpecialType) ?? rawValue : rawValue;
         }
 
         /// <summary>
@@ -851,14 +850,8 @@ namespace BetterUdon.Editor
             if (UdonTypeSystem.IsUserStruct(targetType) && sourceType != null && UdonTypeSystem.IsUserStruct(sourceType))
                 return cloneStructs ? MaybeCloneStruct(value) : value;
 
-            if (IsIntegerLike(sourceType) && targetType.TypeKind == TypeKind.Enum)
-                return Rebox(value, targetType);
-
-            if (sourceType != null && sourceType.TypeKind == TypeKind.Enum && IsIntegerLike(targetType))
-                return Rebox(value, targetType);
-
-            if (sourceType != null && sourceType.TypeKind == TypeKind.Enum && targetType.TypeKind == TypeKind.Enum)
-                return Rebox(value, targetType);
+            if (IsNumeric(sourceType) && IsNumeric(targetType))
+                return EmitNumericConversion(value, sourceType, targetType);
 
             if (IsReferenceType(sourceType) && IsReferenceType(targetType))
                 return value;
@@ -866,24 +859,6 @@ namespace BetterUdon.Editor
             if (sourceType != null &&
                 (sourceType.SpecialType == SpecialType.System_Object || targetType.SpecialType == SpecialType.System_Object))
                 return value;
-
-            if (IsIntegral(sourceType) && IsIntegral(targetType))
-                return EmitConversion(value, sourceType, targetType);
-
-            if (IsIntegral(sourceType) && IsFloating(targetType))
-                return EmitConversion(value, sourceType, targetType);
-
-            if (IsFloating(sourceType) && IsFloating(targetType))
-                return EmitConversion(value, sourceType, targetType);
-
-            if (IsFloating(sourceType) && IsIntegral(targetType))
-                return EmitTruncatingConversion(value, sourceType, targetType);
-
-            if (sourceType != null && sourceType.SpecialType == SpecialType.System_Char && IsIntegral(targetType))
-                return EmitConversion(value, sourceType, targetType);
-
-            if (IsIntegral(sourceType) && targetType.SpecialType == SpecialType.System_Char)
-                return EmitConversion(value, sourceType, targetType);
 
             if (targetType.SpecialType == SpecialType.System_String && sourceType != null &&
                 sourceType.SpecialType != SpecialType.System_String)
@@ -918,18 +893,21 @@ namespace BetterUdon.Editor
         /// </summary>
         private Slot EmitTruncatingConversion(Slot value, ITypeSymbol sourceType, ITypeSymbol targetType)
         {
-            ITypeSymbol doubleType = _model.Compilation.GetSpecialType(SpecialType.System_Double);
+            ITypeSymbol wideType = sourceType.SpecialType == SpecialType.System_Decimal
+                ? sourceType
+                : Special(SpecialType.System_Double);
 
-            Slot wide = sourceType.SpecialType == SpecialType.System_Double
+            Slot wide = sourceType.SpecialType == wideType.SpecialType
                 ? value
-                : EmitConversion(value, sourceType, doubleType);
+                : EmitConversion(value, sourceType, wideType);
 
-            Slot truncated = NewSlot(doubleType, "trunc");
+            string wideName = UdonTypeSystem.GetUdonTypeName(wideType);
+            Slot truncated = NewSlot(wideType, "trunc");
             _asm.Push(wide);
             _asm.Push(truncated);
-            Extern("SystemMath.__Truncate__SystemDouble__SystemDouble", "numeric truncation");
+            Extern($"SystemMath.__Truncate__{wideName}__{wideName}", "numeric truncation");
 
-            return EmitConversion(truncated, doubleType, targetType);
+            return EmitConversion(truncated, wideType, targetType);
         }
 
         private Slot EmitToString(Slot value, ITypeSymbol sourceType, ITypeSymbol targetType)
@@ -956,6 +934,7 @@ namespace BetterUdon.Editor
                 case SpecialType.System_UInt64: return "UInt64";
                 case SpecialType.System_Single: return "Single";
                 case SpecialType.System_Double: return "Double";
+                case SpecialType.System_Decimal: return "Decimal";
                 case SpecialType.System_Char: return "Char";
                 case SpecialType.System_String: return "String";
                 case SpecialType.System_Object: return "Object";
@@ -983,8 +962,6 @@ namespace BetterUdon.Editor
 
             return type.TypeKind == TypeKind.Enum;
         }
-
-        private static bool IsIntegerLike(ITypeSymbol type) => IsIntegral(type);
 
         private static bool IsFloating(ITypeSymbol type)
         {

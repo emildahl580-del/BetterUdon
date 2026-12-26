@@ -117,7 +117,7 @@ namespace BetterUdon.Tests
             foreach (MethodInfo method in type.GetMethods(flags))
             {
                 ParameterInfo[] parameters = method.GetParameters();
-                if (method.IsGenericMethod || _notExposed.Contains(typeName + ".__" + method.Name) || method.Name.StartsWith("op_Implicit") || method.Name.StartsWith("op_Explicit") ||
+                if (method.IsGenericMethod || _notExposed.Contains(typeName + ".__" + method.Name) || method.Name.StartsWith("op_Explicit") ||
                     parameters.Any(p => !IsUsable(p.ParameterType)) || !IsUsable(method.ReturnType))
                     continue;
 

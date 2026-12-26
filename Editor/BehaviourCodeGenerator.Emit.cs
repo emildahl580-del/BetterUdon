@@ -419,7 +419,7 @@ namespace BetterUdon.Editor
             {
                 // User enums are stored as their underlying integer; extern enums keep their real value.
                 if (UdonTypeSystem.IsUserEnum(type))
-                    return 0;
+                    return ConvertConstant(0, NumericStorageType(type).SpecialType);
 
                 Type enumType = UdonTypeSystem.ToSystemType(type);
                 return enumType != null ? Enum.ToObject(enumType, 0) : 0;
@@ -571,6 +571,13 @@ namespace BetterUdon.Editor
             {
                 body = constructorDeclaration.Body;
                 expressionBody = constructorDeclaration.ExpressionBody?.Expression;
+                EmitConstructorInitializer(constructorDeclaration);
+            }
+            else if (node is OperatorDeclarationSyntax || node is ConversionOperatorDeclarationSyntax)
+            {
+                BaseMethodDeclarationSyntax operatorDeclaration = (BaseMethodDeclarationSyntax)node;
+                body = operatorDeclaration.Body;
+                expressionBody = operatorDeclaration.ExpressionBody?.Expression;
             }
             else if (node is LocalFunctionStatementSyntax localFunction)
             {
@@ -889,7 +896,8 @@ namespace BetterUdon.Editor
                 return;
             }
 
-            Slot collection = EmitExpression(forEachStatement.Expression);
+            // The loop keeps iterating the original array when its body reassigns the variable.
+            Slot collection = Hold(EmitExpression(forEachStatement.Expression));
             ILocalSymbol elementSymbol = GetDeclaredSymbol(forEachStatement) as ILocalSymbol;
 
             using (PushScope())
@@ -931,7 +939,7 @@ namespace BetterUdon.Editor
         /// </summary>
         private void EmitForEachList(ForEachStatementSyntax forEachStatement, ITypeSymbol elementType)
         {
-            Slot list = EmitExpression(forEachStatement.Expression);
+            Slot list = Hold(EmitExpression(forEachStatement.Expression));
             ILocalSymbol elementSymbol = GetDeclaredSymbol(forEachStatement) as ILocalSymbol;
 
             if (elementSymbol == null)

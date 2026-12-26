@@ -116,6 +116,8 @@ namespace UnityEngine
     {
         public float x, y;
         public Vector2(float x, float y) { this.x = x; this.y = y; }
+        public static implicit operator Vector2(Vector3 v) => new Vector2(v.x, v.y);
+        public static implicit operator Vector3(Vector2 v) => new Vector3(v.x, v.y, 0);
         public override string ToString() => $"({x:F2}, {y:F2})";
     }
 

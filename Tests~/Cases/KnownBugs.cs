@@ -176,7 +176,6 @@ public class CastToInt : BetterUdonBehaviour
     public void TestDouble() => Debug.Log((int)half + " " + (long)half);
 }
 
-[KnownBug("integer casts throw instead of wrapping", "OverflowException")]
 public class CastWraps : BetterUdonBehaviour
 {
     public int big = 300;
@@ -189,21 +188,18 @@ public class EvaluationOrder : BetterUdonBehaviour
     private int Next() { i++; return i; }
     private int Join(int a, int b) { return a * 100 + b; }
 
-    [KnownBug("operands are read too late", "Udon: 12")]
     public void TestBinary()
     {
         i = 5;
         Debug.Log(i + Next());
     }
 
-    [KnownBug("operands are read too late", "Udon: 202")]
     public void TestArguments()
     {
         int n = 1;
         Debug.Log(Join(n, ++n));
     }
 
-    [KnownBug("operands are read too late", "Udon: 0 2")]
     public void TestIndex()
     {
         int[] values = new int[4];
@@ -212,7 +208,6 @@ public class EvaluationOrder : BetterUdonBehaviour
         Debug.Log(values[0] + " " + values[2]);
     }
 
-    [KnownBug("operands are read too late", "Udon: 12")]
     public void TestCompound()
     {
         i = 5;
@@ -260,7 +255,6 @@ public class IncrementChar : BetterUdonBehaviour
 }
 
 // Unity logs a warning for this and the field keeps its default value.
-[KnownBug("a field initialiser is not converted to the type of the field", "initial value of 'speed' is Int32")]
 public class IntLiteralInFloatField : BetterUdonBehaviour
 {
     public float speed = 3;
@@ -275,7 +269,6 @@ public struct Money
     public static Money operator -(Money a) => new Money(-a.amount);
 }
 
-[KnownBug("operators declared on a user struct get the wrong operands", "NullReferenceException")]
 public class StructOperators : BetterUdonBehaviour
 {
     public void TestBinary()
@@ -299,7 +292,6 @@ public class VectorScaling : BetterUdonBehaviour
     public void TestVectorTimesFloat() => Debug.Log(v * two);
 }
 
-[KnownBug("shifting anything but an int", "__op_LeftShift__SystemInt64_SystemInt64")]
 public class ShiftLong : BetterUdonBehaviour
 {
     public long one = 1;
