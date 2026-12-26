@@ -564,14 +564,21 @@ namespace BetterUdon.Editor
         {
             List<ExpressionSyntax> values = new List<ExpressionSyntax>();
 
+            // With 'Log(values: 1, prefix: "a")' the other arguments that follow belong to other parameters.
             for (int i = startArgument; i < (argumentList?.Arguments.Count ?? 0); i++)
+            {
                 values.Add(argumentList.Arguments[i].Expression);
 
-            // A single argument that is already the array type is passed through unchanged.
-            if (values.Count == 1 &&
-                SymbolEqualityComparer.Default.Equals(GetType(values[0]), arrayType))
+                if (argumentList.Arguments[i].NameColon != null)
+                    break;
+            }
+
+            // A single argument that can be the array itself is passed through unchanged. That includes an array of a
+            // derived type, such as a string[] for 'params object[]'.
+            if (values.Count == 1 && GetType(values[0]) is ITypeSymbol given &&
+                ((CSharpCompilation)_model.Compilation).ClassifyConversion(given, arrayType).IsImplicit)
             {
-                return EmitExpression(values[0]);
+                return ConvertTo(EmitExpression(values[0]), arrayType);
             }
 
             Slot arraySlot = NewSlot(arrayType, "params");
@@ -1039,6 +1046,9 @@ namespace BetterUdon.Editor
         /// </summary>
         private Slot EmitReferenceArgument(ArgumentSyntax argument, IParameterSymbol parameter, out LValue target)
         {
+            // Nothing reads the old value of an out argument, and a struct variable without a value has no array to copy.
+            bool isUnassigned = parameter.RefKind == RefKind.Out && UdonTypeSystem.IsUserStruct(Substitute(parameter.Type));
+
             if (argument.Expression is DeclarationExpressionSyntax { Designation: SingleVariableDesignationSyntax _ } declaration)
             {
                 // out var x
@@ -1046,13 +1056,13 @@ namespace BetterUdon.Editor
                 Slot local = DeclareLocal(variable, Substitute(variable.Type), variable.Name);
                 BoxIfCaptured(variable);
                 target = LocalLValue(FindLocal(variable));
-                return local;
+                return isUnassigned ? EmitDefaultValueSlot(local.Type) : local;
             }
 
             target = EmitHeldLValue(argument.Expression, true);
 
             if (target != null)
-                return target.Get(false);
+                return isUnassigned ? EmitDefaultValueSlot(target.Type) : target.Get(false);
 
             AddError($"The argument for '{parameter.Name}' must be a variable because it is passed by reference.", argument);
             return EmitExpression(argument.Expression);

@@ -346,7 +346,8 @@ namespace BetterUdon.Editor
         /// <summary>True for types that Udon does not know, whose values cannot be asked for their type.</summary>
         private bool IsOnlyInCompiler(ITypeSymbol type)
         {
-            return IsAlwaysObject(type) || UdonTypeSystem.IsUserStruct(type) || UdonTypeSystem.IsUserEnum(type) || MayHoldObject(type);
+            return IsAlwaysObject(type) || UdonTypeSystem.IsUserStruct(type) || UdonTypeSystem.IsUserEnum(type) || MayHoldObject(type) ||
+                   DerivesFromBetterUdon(type);
         }
 
         /// <summary>The full name of <c>typeof(X)</c> or <c>value.GetType()</c>.</summary>
@@ -356,11 +357,19 @@ namespace BetterUdon.Editor
             expression = Unwrap(expression);
 
             if (expression is TypeOfExpressionSyntax)
-                return ConstantSlot(_stringType, GetRuntimeName(type));
+                return ConstantSlot(_stringType, DerivesFromBetterUdon(type) ? type.ToDisplayString() : GetRuntimeName(type));
 
             Slot value = ((InvocationExpressionSyntax)expression).Expression is MemberAccessExpressionSyntax access
                 ? EmitExpression(access.Expression)
                 : _thisSlot;
+
+            // To Udon, every behaviour is an UdonBehaviour.
+            if (DerivesFromBetterUdon(type))
+            {
+                Slot name = NewSlot(_stringType, "typeName");
+                Copy(EmitGetProgramVariable(value, TypeMarkerSymbol, "type of a behaviour"), name);
+                return name;
+            }
 
             if (_structsInObjects.TryGetValue(value, out ITypeSymbol structType))
                 return ConstantSlot(_stringType, GetRuntimeName(structType));

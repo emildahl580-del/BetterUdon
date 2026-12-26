@@ -69,6 +69,14 @@
   type, are now errors. A number of another type is converted, such as an `int` for a `float` variable.
 - A method with `yield` that loops over itself used the parameters of the inner call inside that loop.
 - Local functions with `yield` that loop over themselves, or that use `yield` inside `try`, can use the variables around them.
+- A method with an `out` parameter of your own struct type could stop the program when the variable had no value yet, as in
+  `Get(out var item)`.
+- Calling a delegate with `params`, optional or named arguments works. A single value for `params` was passed as the array.
+- An array of a derived type for `params`, such as a `string[]` for `params object[]`, was put into another array.
+- A named `params` argument also took the arguments after it.
+- `GetType()` of a behaviour was always `UdonBehaviour`. Its name and comparisons with `typeof` now use your class.
+- When code with an error makes the compiler itself fail, the error is reported instead of only "Compiler crashed". The
+  other behaviours in the file are still compiled.
 - Coroutines that a trigger, `FixedUpdate` or anything else before `Update` started no longer wait forever.
 - `OnChange` with the name of a coroutine is an error now. It compiled, but the coroutine never ran.
 
