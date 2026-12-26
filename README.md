@@ -382,6 +382,9 @@ mirrors automatically. Interpolation modes, `[BetterUdonBehaviourSyncMode]` and
 `[BetterUdonSynced(OnChange = nameof(...))]` match UdonSharp's sync model. `SendCustomNetworkEvent`
 supports parameterised `[NetworkCallable]` entry points.
 
+`OnChange` runs after all values have arrived, for each variable that received another value. A property setter still
+finds the old value in the variable.
+
 Sync mode belongs to the GameObject, not the behaviour: several BetterUdon behaviours on one object
 share one sync mode.
 

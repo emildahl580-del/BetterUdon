@@ -9,20 +9,58 @@ namespace VRC.SDKBase
     public class VRCPlayerApi
     {
         public string displayName { get; set; } = "Local player";
+        public int playerId { get; set; } = 1;
+        public bool isLocal { get; set; } = true;
+        public bool isMaster => Networking.Master == this;
+        public bool IsOwner(GameObject obj) => Networking.IsOwner(this, obj);
+    }
+
+    public class VRCUrl
+    {
+        private readonly string _url;
+        public static VRCUrl Empty { get; } = new VRCUrl("");
+        public VRCUrl(string url) { _url = url; }
+        public string Get() => _url;
+        public override string ToString() => _url;
+    }
+
+    /// <summary>Several players in one instance. Without one, network calls are only logged.</summary>
+    public interface INetworkSimulation
+    {
+        VRCPlayerApi LocalPlayer { get; }
+        VRCPlayerApi Master { get; }
+        VRCPlayerApi GetOwner(GameObject obj);
+        void SetOwner(VRCPlayerApi player, GameObject obj);
+        void RequestSerialization(VRC.Udon.UdonBehaviour behaviour);
+        void SendEvent(VRC.Udon.UdonBehaviour behaviour, VRC.Udon.Common.Interfaces.NetworkEventTarget target, string eventName, object[] parameters);
     }
 
     public static class Networking
     {
+        public enum SyncType { Unknown, None, Continuous, Manual }
+
+        internal static INetworkSimulation Simulation;
         private static readonly VRCPlayerApi _local = new VRCPlayerApi();
-        public static VRCPlayerApi LocalPlayer => _local;
-        public static void SetOwner(VRCPlayerApi player, GameObject obj) =>
-            Debug.Log("[SetOwner] " + obj.name + " -> " + player.displayName);
+        public static VRCPlayerApi LocalPlayer => Simulation?.LocalPlayer ?? _local;
+        public static VRCPlayerApi Master => Simulation?.Master ?? _local;
+        public static bool IsMaster => LocalPlayer == Master;
+        public static VRCPlayerApi GetOwner(GameObject obj) => Simulation?.GetOwner(obj) ?? _local;
+        public static bool IsOwner(GameObject obj) => GetOwner(obj) == LocalPlayer;
+        public static bool IsOwner(VRCPlayerApi player, GameObject obj) => GetOwner(obj) == player;
+
+        public static void SetOwner(VRCPlayerApi player, GameObject obj)
+        {
+            if (Simulation != null)
+                Simulation.SetOwner(player, obj);
+            else
+                Debug.Log("[SetOwner] " + obj.name + " -> " + player.displayName);
+        }
     }
 }
 
 namespace VRC.Udon.Common
 {
-    public struct DeserializationResult { public float sendTime; public bool isFromStorage; }
+    public struct DeserializationResult { public float sendTime, receiveTime; public bool isFromStorage; }
     public struct SerializationResult { public bool success; public int byteCount; }
 }
 
@@ -35,7 +73,7 @@ namespace VRC.Udon.Common.Interfaces
 {
     using VRC.Udon.Common.Enums;
 
-    public enum NetworkEventTarget { All, Owner }
+    public enum NetworkEventTarget { All, Owner, Others, Self }
 
     public interface IUdonEventReceiver
     {
@@ -50,11 +88,16 @@ namespace VRC.Udon.Common.Interfaces
         void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1);
         void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2);
         void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3);
+        void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4);
+        void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5);
+        void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5, object parameter6);
+        void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5, object parameter6, object parameter7);
     }
 }
 
 namespace VRC.Udon
 {
+    using VRC.SDKBase;
     using VRC.Udon.Common.Enums;
     using VRC.Udon.Common.Interfaces;
 
@@ -91,36 +134,52 @@ namespace VRC.Udon
                 Debug.Log("[Udon] no variable '" + symbolName + "'");
         }
 
-        // There are no frames and no network here, so these calls are recorded and not carried out.
+        // There are no frames here, so delayed events are recorded and not carried out.
         public void SendCustomEventDelayedSeconds(string eventName, float delaySeconds, EventTiming eventTiming = EventTiming.Update) =>
             Debug.Log("[Delayed] " + eventName + " in " + delaySeconds + " s");
         public void SendCustomEventDelayedFrames(string eventName, int delayFrames, EventTiming eventTiming = EventTiming.Update) =>
             Debug.Log("[Delayed] " + eventName + " in " + delayFrames + " frames");
-        public void RequestSerialization() => Debug.Log("[RequestSerialization]");
+        public void RequestSerialization()
+        {
+            if (Networking.Simulation != null)
+                Networking.Simulation.RequestSerialization(this);
+            else
+                Debug.Log("[RequestSerialization]");
+        }
 
         public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName) => Send(target, eventName);
         public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0) => Send(target, eventName, parameter0);
         public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1) => Send(target, eventName, parameter0, parameter1);
         public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2) => Send(target, eventName, parameter0, parameter1, parameter2);
         public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3) => Send(target, eventName, parameter0, parameter1, parameter2, parameter3);
+        public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4) => Send(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4);
+        public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5) => Send(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4, parameter5);
+        public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5, object parameter6) => Send(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4, parameter5, parameter6);
+        public void SendCustomNetworkEvent(NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5, object parameter6, object parameter7) => Send(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4, parameter5, parameter6, parameter7);
 
-        private static void Send(NetworkEventTarget target, string eventName, params object[] parameters) =>
-            Debug.Log("[NetworkEvent] " + target + " " + eventName + "(" +
-                      string.Join(", ", parameters.Select(p => p + ":" + p?.GetType().Name)) + ")");
+        private void Send(NetworkEventTarget target, string eventName, params object[] parameters)
+        {
+            if (Networking.Simulation != null)
+                Networking.Simulation.SendEvent(this, target, eventName, parameters);
+            else
+                Debug.Log("[NetworkEvent] " + target + " " + eventName + "(" +
+                          string.Join(", ", parameters.Select(p => p + ":" + p?.GetType().Name)) + ")");
+        }
     }
 
-    /// <summary>Which types Udon can sync. Written from VRChat's documentation, not read from the SDK.</summary>
+    /// <summary>Which types Udon can sync and interpolate, as in SDK 3.10.6.</summary>
     public static class UdonNetworkTypes
     {
-        private static readonly HashSet<Type> _numeric = new HashSet<Type>
+        private static readonly HashSet<Type> _smooth = new HashSet<Type>
         {
             typeof(byte), typeof(sbyte), typeof(short), typeof(ushort), typeof(int), typeof(uint),
             typeof(long), typeof(ulong), typeof(float), typeof(double),
+            typeof(Vector2), typeof(Vector3), typeof(Quaternion),
         };
 
-        private static readonly HashSet<Type> _vectors = new HashSet<Type>
+        private static readonly HashSet<Type> _others = new HashSet<Type>
         {
-            typeof(Vector2), typeof(Vector3), typeof(Vector4), typeof(Quaternion), typeof(Color), typeof(Color32),
+            typeof(bool), typeof(char), typeof(string), typeof(Vector4), typeof(Color), typeof(Color32), typeof(VRCUrl),
         };
 
         public static bool CanSync(Type type)
@@ -128,11 +187,11 @@ namespace VRC.Udon
             if (type.IsArray)
                 type = type.GetElementType();
 
-            return type == typeof(bool) || type == typeof(char) || type == typeof(string) || CanSyncLinear(type);
+            return _smooth.Contains(type) || _others.Contains(type);
         }
 
-        public static bool CanSyncLinear(Type type) => _numeric.Contains(type) || _vectors.Contains(type);
-        public static bool CanSyncSmooth(Type type) => CanSyncLinear(type);
+        public static bool CanSyncLinear(Type type) => _smooth.Contains(type) || type == typeof(Color) || type == typeof(Color32);
+        public static bool CanSyncSmooth(Type type) => _smooth.Contains(type);
     }
 }
 
@@ -142,7 +201,7 @@ namespace VRC.SDK3.UdonNetworkCalling
     public sealed class NetworkCallableAttribute : Attribute
     {
         public int MaxEventsPerSecond { get; }
-        public NetworkCallableAttribute(int maxEventsPerSecond = 0) { MaxEventsPerSecond = maxEventsPerSecond; }
+        public NetworkCallableAttribute(int maxEventsPerSecond = 5) { MaxEventsPerSecond = maxEventsPerSecond; }
     }
 
     public sealed class NetworkCallingParameterMetadata

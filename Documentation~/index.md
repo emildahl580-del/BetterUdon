@@ -841,8 +841,9 @@ not write serialization callbacks unless you want to observe or adjust values.
 
 Rules:
 
-- synced fields must be exported public variables; `List<T>`, auto properties and
-  `[BetterUdonNoExport]` fields cannot be synced;
+- synced fields can be public, private or hidden; `List<T>`, auto properties, tuples and nullable values cannot be synced;
+- a synced `string`, `VRCUrl` or array without a starting value starts empty, because VRChat does not send a behaviour while
+  one of its synced variables is null. Do not assign null to them either;
 - the field type must be syncable (`UdonNetworkTypes.CanSync`);
 - synced fields are stored with their precise Udon type, not `SystemObject`;
 - interpolation is requested per field with `BetterUdonSyncMode.Linear` or `Smooth`.
@@ -861,7 +862,8 @@ with the same validation UdonSharp applies.
 | `NoVariableSync` | network events only |
 
 Sync mode belongs to the **GameObject**, not the behaviour. Udon's `SyncMethod` setter applies to every
-`UdonBehaviour` on the object, so several behaviours on one object share one mode.
+`UdonBehaviour` on the object, so several behaviours on one object share one mode. A behaviour without synced variables
+follows the others. When one needs `Manual` and another `Continuous`, the editor logs a warning: put them on two objects.
 
 ### 13.3 Network events and callables
 
@@ -876,13 +878,15 @@ public void Send() => SendCustomNetworkEvent(NetworkEventTarget.All, nameof(Appl
 ```
 
 The compiler validates public, non-static, void, at most eight parameters, no `ref`/`out`/`params`/
-defaults, and no overloads. Parameter symbols are named `<Method>_<parameter>__param` and the client
+defaults, no overloads, and a rate from 1 to 100 events per second (5 if you leave it out). Enums of your own are sent as
+numbers. When the name is known while compiling, as with `nameof`, the number and types of the arguments are checked too:
+VRChat does not convert them, so an `int` for a `float` parameter needs a cast. Parameter symbols are named `<Method>_<parameter>__param` and the client
 metadata uses the same names.
 
 ### 13.4 Change callbacks
 
 `[BetterUdonSynced(OnChange = nameof(Handler))]` runs a parameterless method or property setter after
-synced values arrive:
+another value of that variable arrives:
 
 ```csharp
 [BetterUdonSynced(OnChange = nameof(OnHealthChanged))] public int health;
@@ -893,8 +897,15 @@ private void OnHealthChanged()
 }
 ```
 
-The callback runs on `OnDeserialization`, after struct mirrors are unpacked and before the user's
-`OnDeserialization` body.
+The callbacks run on `OnDeserialization`, when all variables have their new values and struct mirrors are unpacked, and
+before the user's `OnDeserialization` body. `_onVarChange_<name>` notes which variables changed.
+
+- They do not run for the player who changes the variable, and not when the same value arrives again. Someone who joins
+  late gets a callback for each variable that differs from its starting value.
+- While a property setter runs, the variable still has its old value. The setter stores the new one; if it does not, the
+  new value is stored after it.
+- Structs and arrays are compared by their contents. Variables with interpolation are not compared: their callback runs
+  each time values arrive.
 
 ### 13.5 Structs and struct arrays
 

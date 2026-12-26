@@ -101,9 +101,25 @@ Recompile afterwards with **Tools > BetterUdon > Compile All Programs**.
   long for a program of twice the size. The generated programs are the same.
 - `[RecursiveMethod]` is no longer needed for recursion. It still compiles a method once instead of at every call.
 - A struct in a variable of an interface type is a compile error.
+- `OnChange` runs only when that variable received another value, like `FieldChangeCallback` in UdonSharp. It used to run
+  for every synced variable each time anything arrived. A property setter still sees the old value in the variable. Use
+  `OnDeserialization` for code that has to run every time. Variables with interpolation are not compared.
+- A synced `string` or array without a starting value starts empty instead of as `null`.
+- Network events that VRChat would refuse are compile errors: a wrong number or type of arguments, a method that needs
+  `[NetworkCallable]`, an overloaded or built-in one, and a rate that is not between 1 and 100 per second.
 
 ### Fixed
 
+- `other.TakeOwnership()` takes the object of the other behaviour. It took the object of the behaviour that called it.
+- A behaviour with a synced string, `VRCUrl`, array or struct that had not been set yet did not sync, because VRChat sends
+  nothing while one of the variables is null.
+- `SendCustomNetworkEvent` accepts five to eight arguments, and your own enums can be arguments.
+- A `[NetworkCallable]` method keeps its parameters when it sends an event to the local player, and lambdas can use them.
+- `OnChange` finds methods and properties of a base class.
+- Synced variables can be private or have `[HideInInspector]`.
+- A behaviour without synced variables no longer changes the sync mode of the others on its GameObject. With
+  `NoVariableSync` it switched them to continuous sync, which stopped arrays and structs. A warning says when two
+  behaviours on one GameObject need different modes.
 - `list.Add(value)` and other members of generic .NET types inside a generic method. They stopped the program.
 - `new T()` runs the constructor and starting values of your own class.
 - `Equals` of your own structs is used by collections, `Contains`, `IndexOf` and `object.Equals`. They compared every field.
