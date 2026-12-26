@@ -33,3 +33,7 @@ desktop.ini
 
 # Package archives (attach them to releases instead)
 *.zip
+
+# The test projects are hand written, unlike the ones Unity generates
+!Tests~/**/*.csproj
+Tests~/**/bin/

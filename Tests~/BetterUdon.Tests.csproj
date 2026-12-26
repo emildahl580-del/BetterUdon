@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>BetterUdon.Tests</AssemblyName>
+    <RootNamespace>BetterUdon.Tests</RootNamespace>
+    <LangVersion>9</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Roslyn's analyzers have opinions about the compiler sources that are not for this project to settle. -->
+    <RunAnalyzers>false</RunAnalyzers>
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <!-- Lets the tests find their sources whatever directory they are started from. -->
+    <TestRoot>$(MSBuildProjectDirectory)</TestRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The real compiler, straight from the package. Only the inspector and asset code is left out. -->
+    <Compile Include="../Editor/BehaviourCodeGenerator*.cs" LinkBase="Compiler" />
+    <Compile Include="../Editor/AssemblyBuilder.cs" LinkBase="Compiler" />
+    <Compile Include="../Editor/BetterUdonCompiler.cs" LinkBase="Compiler" />
+    <Compile Include="../Editor/BetterUdonComplexity.cs" LinkBase="Compiler" />
+    <Compile Include="../Editor/Udon*.cs" LinkBase="Compiler" />
+    <Compile Include="Harness/**/*.cs" />
+    <Compile Include="HostTests/**/*.cs" />
+    <!-- Cases are compiled by the tests themselves, twice: by Roslyn and by BetterUdon. -->
+    <None Include="Cases/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>TestRoot</_Parameter1>
+      <_Parameter2>$(TestRoot)</_Parameter2>
+    </AssemblyAttribute>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="3.11.0" />
+    <ProjectReference Include="StandIns/StandIns.csproj" />
+    <ProjectReference Include="Runtime/Runtime.csproj" />
+  </ItemGroup>
+</Project>
