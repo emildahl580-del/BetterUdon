@@ -150,3 +150,24 @@ public class AsyncStream : BetterUdonBehaviour { private async IAsyncEnumerable<
 public class AsyncValueTask : BetterUdonBehaviour { private async ValueTask<int> One() { await Task.Yield(); return 1; } public void TestIt() { One(); } }
 [ExpectCompileError("Udon has no threads, so a Task cannot be created")]
 public class AsyncNewTask : BetterUdonBehaviour { public void TestIt() { Task t = new Task(() => Debug.Log(1)); t.Start(); } }
+
+public class AsyncMixed : BetterUdonBehaviour
+{
+    private System.Collections.IEnumerator Polls(Task task) { while (!task.IsCompleted) yield return null; Debug.Log("polled"); }
+    private async Task Work(int depth, int kept) { int mine = depth * 10; if (depth > 0) await Work(depth - 1, kept + 1); await Task.Delay(20); Debug.Log(Time.frameCount + " " + depth + " " + mine + " " + kept); }
+    public void TestCoroutineWaitsForTask() { StartCoroutine(Polls(Work(3, 5))); }
+    private async Task Ends(System.Collections.IEnumerator code, TaskCompletionSource<bool> done) { while (code.MoveNext()) await Task.Yield(); done.SetResult(true); }
+    private System.Collections.IEnumerator Steps() { for (int i = 0; i < 3; i++) { Debug.Log("step " + i); yield return null; } }
+    private async void Drives() { TaskCompletionSource<bool> done = new TaskCompletionSource<bool>(); Ends(Steps(), done); Debug.Log(await done.Task); }
+    public void TestDrivesEnumerator() { Drives(); }
+    private readonly Dictionary<string, Task<int>> _cache = new Dictionary<string, Task<int>>();
+    private async Task<int> Load(string key) { Debug.Log("load " + key); await Task.Delay(30); return key.Length; }
+    private Task<int> Get(string key) { if (!_cache.TryGetValue(key, out Task<int> task)) _cache[key] = task = Load(key); return task; }
+    private async void Cached() { Debug.Log(await Get("abc") + await Get("abc") + await Get("de")); Task none = null; Debug.Log(none == null); }
+    public void TestCache() { Cached(); }
+    private async Task<int> Early(int n) { switch (n) { case 0: return 1; case 1: await Task.Yield(); return 2; default: for (int i = 0; ; i++) { await Task.Yield(); if (i == n) return i * 2; } } }
+    private async void Returns() { for (int i = 0; i < 4; i++) Debug.Log(await Early(i)); }
+    public void TestReturns() { Returns(); }
+    private void OnEnable() { Later(); }
+    private async void Later() { await Task.Delay(900); Debug.Log("later " + _cache.Count); }
+}

@@ -503,13 +503,18 @@ work for BetterUdon behaviours and normal Unity component types.
 
 ### 6.5 Exceptions and unsupported syntax
 
-There is no `catch`: an exception in the Udon VM halts the behaviour and cannot be caught.
+There is no `catch`, and there cannot be one. When an extern fails, for example at a null object or an index past the end,
+the VM ends the event, and `UdonBehaviour` marks the behaviour as failed. From then on it runs no event of that behaviour,
+so no compiled code can react. A `catch` that only worked for your own `throw` would look like protection without
+giving it, so the compiler rejects every `catch`. Check first: `!= null`, `Utilities.IsValid`, `index < array.Length`,
+`TryGetValue`, `int.TryParse`.
+
 `throw new SomeException("text")` logs `SomeException: text` as an error and ends the event. The behaviour keeps
 working. A behaviour that called this one continues after the call, because Udon cannot unwind it, and the
 `finally` and `using` blocks of calling methods do not run. Within a method, `using` and `finally` run on every
 other way out: at the end, and on `return`, `break`, `continue`, `goto case` and `throw`.
 
-`checked`, `unsafe` and `async` / `await` are also outside the compiler's model.
+`checked` and `unsafe` are also outside the compiler's model.
 
 ---
 
@@ -733,6 +738,39 @@ What is different from Unity:
 - a `throw` in a coroutine ends the event that runs it. In the part before the first `yield`, that includes the method
   that called `StartCoroutine`;
 - coroutines only run for the local player, like all code. Sync the state that the others have to see.
+
+### 10.4 `async` and `await`
+
+An `async` method can return `void`, `Task` or `Task<T>`, and can be a lambda or a local function:
+
+```csharp
+private async Task<int> Countdown(int seconds)
+{
+    for (; seconds > 0; seconds--)
+        await Task.Delay(1000);
+
+    return Networking.LocalPlayer.playerId;
+}
+
+public override async void Interact() => Debug.Log(await Countdown(3));
+```
+
+| Supported | |
+| --- | --- |
+| Waiting | `Task.Delay(milliseconds)`, `Task.Yield()`, any `Task` or `Task<T>` |
+| Together | `Task.WhenAll`, `Task.WhenAny`, with tasks, an array or a list |
+| Your own | `TaskCompletionSource<T>` with `Task`, `SetResult` and `TrySetResult` |
+| Ready ones | `Task.CompletedTask`, `Task.FromResult`, `IsCompleted`, `Result` |
+
+`await` works everywhere in an expression and inside `try`/`finally`. A method goes on at once when the task has already
+ended. Everything runs on the main thread, so `Task.Run`, `Wait` and `ContinueWith` are errors while compiling, and so are
+`ValueTask`, `await foreach` and cancellation tokens. `Result` of a task that has not ended would wait for ever; it logs an
+error and ends the event.
+
+Different from .NET: a `throw` ends the event that is running, as everywhere in Udon. The task then never ends, and what waits
+for it does not go on. When a `Task.Delay`, a `Task.Yield` and a coroutine are due in the same frame, the order between them
+can differ from Unity. An `async` method does not stop when its GameObject becomes inactive. That is the same in Unity, and
+different from a coroutine.
 
 ---
 
@@ -1047,7 +1085,7 @@ BetterUdon cannot add capabilities the runtime lacks.
 
 | Limit | Reason |
 | --- | --- |
-| No `catch` | The VM halts on an exception and has no unwinding |
+| No `catch` | After an exception, `UdonBehaviour` never runs the behaviour again. See 6.5 |
 | No `checked` | Udon does not detect overflow |
 | A query or iterator cannot be stored in a field or returned from a longer method | It only exists while compiling; use `ToList()` |
 | No recursive or virtual methods that return `IEnumerable<T>` with `yield` | The loop is placed where it is used. `IEnumerator<T>` has no such limit |
@@ -1060,7 +1098,6 @@ BetterUdon cannot add capabilities the runtime lacks.
 | An index past the end of a row in `int[,]` is not detected | Only the array that holds all elements checks its bounds |
 | No `is` test on an `object` for own structs, own enums and collections | They are arrays and numbers in Udon |
 | `list[i]` between `Count` and the capacity is not detected | A check would slow down every loop |
-| No `async` / `await` | Not implemented; use a coroutine |
 | No runtime generic construction | Udon cannot instantiate a generic type at runtime |
 | No generic behaviour components | Unity component types cannot be generic |
 | No `unsafe`, threads or native code | Not exposed by Udon. `lock` runs its body, because nothing else runs at the same time |
@@ -1085,7 +1122,8 @@ The compiler reports these with the line in your code and the same advice.
 
 | Not supported | Use |
 | --- | --- |
-| `async`, `Task`, `Thread` | A coroutine, or `SendCustomEventDelayedSeconds` |
+| `Task.Run`, `Thread` | An `async` method or a coroutine, which run on the main thread |
+| `ValueTask` | `Task` |
 | `WaitForFixedUpdate`, `WaitForEndOfFrame` | `yield return null` |
 | `CustomYieldInstruction` | `new WaitUntil(() => ...)`, or a class that implements `IEnumerator` |
 | `LinkedList<T>` | `List<T>`, `Queue<T>` or `Stack<T>` |

@@ -107,7 +107,7 @@ Implement the collection library in lowered code, not as a runtime service.
 - [x] `foreach` over compiler-generated iterators.
 - [x] Iterator methods with arguments and locals.
 - [~] `try`/`finally` cleanup around `yield`: in `IEnumerator` methods, not in `IEnumerable` ones.
-- [—] `async` / `await` lowered to state machines driven by `Update` or delayed events.
+- [x] `async` / `await` with `Task`, resumed by delayed events.
 - [—] Optional scheduler helper for time-slicing long operations.
 - [x] Tests: iterator sequence, nested loops, argument-passing, struct elements, `yield break`.
 
@@ -115,7 +115,7 @@ Implement the collection library in lowered code, not as a runtime service.
 
 Reassess what pure AOT can still cover once the above land:
 
-- [—] `try`/`catch`/`finally` over VM errors. The VM halts and does not unwind; a software error model
+- [—] `try`/`catch`/`finally` over VM errors. The VM halts, and `UdonBehaviour` never runs the behaviour again; a software error model
       would be a separate runtime contract.
 - [x] `using` and `try`/`finally`, run on every way out of the block except an exception. `throw new` logs and ends the event.
 - [x] Tuples (as `object[]` structs), deconstruction, and nullables (null or a boxed value in an object slot).

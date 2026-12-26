@@ -43,6 +43,8 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
   classes and extension methods.
 - **Coroutines**: `StartCoroutine`, `StopCoroutine`, `WaitForSeconds`, `WaitUntil`, nested coroutines, `IEnumerator Start()`,
   and `IEnumerator` objects that you can store and pass on.
+- **async and await**: `Task`, `Task<T>`, `Task.Delay`, `Task.Yield`, `Task.WhenAll`, `Task.WhenAny` and
+  `TaskCompletionSource<T>`, also in lambdas.
 - **LINQ**: `Where`, `Select`, `OrderBy`, `GroupBy`, `Join`, `First`, `Sum`, `ToList` and most other methods, and
   `from ... where ... select`. A chain of them compiles to one loop.
 - **Anonymous types**: `new { item.Name, item.Price }`.
@@ -232,6 +234,7 @@ This is the practical difference, not a marketing table:
 | No delegates or events | Method groups, lambdas, capturing closures, multicast events |
 | No iterators | `yield return` / `yield break` for `foreach` and LINQ |
 | No coroutines | `StartCoroutine`, `WaitForSeconds`, `WaitUntil` and the rest |
+| No `async` | `async` / `await` on the main thread |
 | No LINQ | LINQ, compiled to loops |
 | No interface or virtual dispatch | Closed-world dispatch for methods, properties and indexers |
 | No cross-behaviour methods | Synchronous inlined calls with arguments and return values |
@@ -427,10 +430,10 @@ Everything UdonSharp can express is covered:
 
 BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM does not have.
 
-- No `catch`: Udon halts a behaviour on an exception and does not unwind. `throw new ...` logs the message as an error
+- No `catch`: after an exception Udon never runs that behaviour again, so nothing could catch it. `throw new ...` logs the message as an error
   and ends the event. The behaviour keeps working, but a behaviour that called this one continues after the call, and
   `finally` and `using` blocks of calling methods do not run.
-- No `async` / `await`. Use a coroutine. In coroutines, `WaitForFixedUpdate`, `WaitForEndOfFrame` and
+- No threads: `async` and `await` run on the main thread, without `Task.Run`. In coroutines, `WaitForFixedUpdate`, `WaitForEndOfFrame` and
   `CustomYieldInstruction` are not supported.
 - No runtime generics or generic behaviour components.
 - No `unsafe`, threads or native code.

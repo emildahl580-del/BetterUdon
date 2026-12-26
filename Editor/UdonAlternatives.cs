@@ -35,7 +35,7 @@ namespace BetterUdon.Editor
             Entry("SystemCollectionsIEnumerator.", _enumerators),
             Entry("SystemCollectionsGenericIEnumerator", _enumerators),
             Entry("SystemMulticastDelegate.", "The list of handlers of a delegate cannot be read. Keep them in a List<Action> instead."),
-            Entry("SystemThreading", "Threads and tasks are not supported. Use a coroutine to go on later."),
+            Entry("SystemThreading", "Threads are not supported. Use an async method or a coroutine to go on later."),
             Entry("SystemIO", "Files and streams are not supported in VRChat."),
             Entry("SystemNet", "Network access is not supported. Use VRCStringDownloader or VRCImageDownloader."),
             Entry("SystemUri", "Uri is not supported. Use VRCUrl."),

@@ -9,6 +9,8 @@
   for. `IEnumerator Start()` works too.
 - `IEnumerator` and `IEnumerator<T>` objects from methods with `yield`: `MoveNext`, `Current` and `Dispose`, in variables,
   fields, arrays and lists. These methods can be virtual or call themselves, and can use `yield` inside `try`/`finally`.
+- `async` and `await` with `Task` and `Task<T>`, in methods, events, lambdas and local functions: `Task.Delay`, `Task.Yield`,
+  `Task.WhenAll`, `Task.WhenAny`, `Task.FromResult`, `Task.CompletedTask` and `TaskCompletionSource<T>`.
 
 ### Changed
 
