@@ -791,7 +791,8 @@ namespace BetterUdon.Editor
 
             if (method.IsGenericMethod)
             {
-                IMethodSymbol definition = method.ConstructedFrom ?? method;
+                // The body names the type parameters of the definition. 'Box<int>.Map<T>' has a 'T' of its own.
+                IMethodSymbol definition = method.OriginalDefinition;
 
                 for (int i = 0; i < definition.TypeParameters.Length && i < method.TypeArguments.Length; i++)
                     map[definition.TypeParameters[i]] = Substitute(method.TypeArguments[i]);
