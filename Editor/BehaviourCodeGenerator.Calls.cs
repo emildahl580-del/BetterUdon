@@ -111,6 +111,9 @@ namespace BetterUdon.Editor
             if (IsDelegateInvoke(method))
                 return EmitDelegateInvocation(method, invocation, forcedReceiver);
 
+            if (TryEmitEnumMethod(method, invocation, out Slot enumResult))
+                return enumResult;
+
             if (TryEmitNullableMethod(method, invocation, out Slot nullableResult))
                 return nullableResult;
 
@@ -331,13 +334,17 @@ namespace BetterUdon.Editor
                 return result;
             }
 
+            if (method.Name == "Clamp" && GetFullName(method.ContainingType) == "System.Math")
+                return EmitClamp(method, arguments, invocation);
+
             if (instance != null && ChangesUnityStruct(method))
             {
                 EmitUnityStructChange(method, structReceiver ?? instance, changedContainer, arguments, invocation);
                 return null;
             }
 
-            if (TryEmitJoin(method, arguments, invocation, out Slot joined))
+            if (TryEmitJoin(method, arguments, invocation, out Slot joined) ||
+                TryEmitAppendJoin(method, instance, arguments, invocation, out joined))
                 return joined;
 
             if (TryEmitStoredArrayMethod(method, instance, arguments, invocation, out Slot storedArrayResult))
@@ -1131,11 +1138,14 @@ namespace BetterUdon.Editor
             // Dictionary<K,V> is lowered to [ keys, values, count ].
             if (TryGetDictionaryTypes(type, out ITypeSymbol dictionaryKeyType, out ITypeSymbol dictionaryValueType))
             {
-                if (arguments.Count > 0 && constructor?.Parameters[0].Type.SpecialType != SpecialType.System_Int32)
-                    AddError("A dictionary cannot be created from another collection. Add the entries in a loop.", creationExpression);
-
+                bool isCopy = arguments.Count > 0 && constructor?.Parameters[0].Type.SpecialType != SpecialType.System_Int32;
                 Slot dictionary = CreateDictionary(dictionaryKeyType, dictionaryValueType,
-                    arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+                    arguments.Count > 0 && !isCopy ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+
+                if (isCopy)
+                    EmitDictionaryCopy(dictionary, dictionaryKeyType, dictionaryValueType, arguments[0],
+                        GetType(argumentList.Arguments[0].Expression), creationExpression);
+
                 ApplyDictionaryInitializer(dictionary, dictionaryKeyType, dictionaryValueType, initializer);
                 return dictionary;
             }
@@ -1368,7 +1378,12 @@ namespace BetterUdon.Editor
 
                 Slot key = ConvertTo(EmitCollectionArgument(keySyntax, keyType), keyType);
                 Slot value = ConvertTo(EmitCollectionArgument(valueSyntax, valueType), valueType);
-                EmitDictionarySet(dictionary, keyType, valueType, key, value, expression);
+
+                // { key, value } calls Add, and [key] = value replaces.
+                if (expression is InitializerExpressionSyntax)
+                    EmitDictionaryAdd(dictionary, keyType, valueType, key, value, expression);
+                else
+                    EmitDictionarySet(dictionary, keyType, valueType, key, value, expression);
             }
         }
 

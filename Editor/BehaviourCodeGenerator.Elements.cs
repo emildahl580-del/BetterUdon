@@ -173,6 +173,20 @@ namespace BetterUdon.Editor
                    !(type is INamedTypeSymbol { IsGenericType: true });
         }
 
+        private Slot EmitCast(CastExpressionSyntax cast)
+        {
+            ITypeSymbol type = GetType(cast);
+            Slot value = EmitExpression(cast.Expression);
+
+            if (GetSymbolInfo(cast).Symbol is IMethodSymbol { MethodKind: MethodKind.Conversion } conversion)
+                value = EmitUserConversion(conversion, value, cast);
+
+            value = ConvertTo(value, type);
+
+            // An own enum in an object is a number, and only its type tells the name.
+            return UdonTypeSystem.IsUserEnum(type) && value.Type?.SpecialType == SpecialType.System_Object ? Rebox(value, type) : value;
+        }
+
         #endregion
 
         #region Enum names

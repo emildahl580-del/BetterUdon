@@ -915,16 +915,8 @@ namespace BetterUdon.Editor
         /// <summary>Calls a .NET or Unity method that is used as a delegate, such as <c>Mathf.Abs</c>.</summary>
         private Slot EmitStaticExtern(IMethodSymbol method, List<Slot> arguments)
         {
-            for (int i = 0; i < arguments.Count; i++)
-                _asm.Push(ConvertTo(PrintsArguments(method) ? EmitPrintable(arguments[i], null) : arguments[i], method.Parameters[i].Type));
-
-            Slot result = method.ReturnsVoid ? null : NewSlot(method.ReturnType, "called");
-
-            if (result != null)
-                _asm.Push(result);
-
-            Extern(UdonExternSignatures.Method(method), $"call to '{method.Name}'");
-            return result;
+            return CallExtern(method, arguments.Select((argument, i) =>
+                ConvertTo(PrintsArguments(method) ? EmitPrintable(argument, null) : argument, method.Parameters[i].Type)).ToArray());
         }
 
         private void FinishDelegateDispatchers()

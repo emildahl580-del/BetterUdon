@@ -1,10 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text;
+using System.Text.RegularExpressions;
 using UnityEngine;
 using VRC.Udon.Common.Interfaces;
+using Debug = UnityEngine.Debug;
+using Object = UnityEngine.Object;
+using Random = System.Random;
 
 namespace BetterUdon.Tests
 {
@@ -40,8 +47,11 @@ namespace BetterUdon.Tests
         private static readonly Type[] _exposed = _numeric.Concat(new[]
         {
             typeof(object), typeof(bool), typeof(char), typeof(string), typeof(Type), typeof(Array),
-            typeof(Convert), typeof(Math),
-            typeof(UnityEngine.Object), typeof(Component), typeof(Behaviour), typeof(GameObject), typeof(Transform),
+            typeof(Convert), typeof(Math), typeof(decimal), typeof(StringSplitOptions), typeof(StringComparison), typeof(MidpointRounding),
+            typeof(StringBuilder), typeof(Random), typeof(DateTime), typeof(DateTimeKind), typeof(DayOfWeek), typeof(TimeSpan), typeof(Guid),
+            typeof(Stopwatch), typeof(BitConverter), typeof(CultureInfo), typeof(NumberStyles),
+            typeof(Regex), typeof(RegexOptions), typeof(Match), typeof(MatchCollection), typeof(Group), typeof(GroupCollection), typeof(Capture),
+            typeof(Object), typeof(Component), typeof(Behaviour), typeof(GameObject), typeof(Transform),
             typeof(Mesh), typeof(Debug), typeof(Mathf), typeof(Vector2), typeof(Vector3), typeof(Vector4),
             typeof(Quaternion), typeof(Bounds), typeof(Plane), typeof(Color), typeof(Color32), typeof(IUdonEventReceiver), typeof(NetworkEventTarget),
             typeof(VRC.Udon.Common.Enums.EventTiming),
@@ -50,7 +60,7 @@ namespace BetterUdon.Tests
         }).ToArray();
 
         /// <summary>Members that the stand-ins have but Udon does not, for tests of the resulting error.</summary>
-        private static readonly HashSet<string> _notExposed = new HashSet<string> { "UnityEngineMesh.__GetVertices", "UnityEngineGameObject.__ctor" };
+        private static readonly HashSet<string> _notExposed = new HashSet<string> { "UnityEngineMesh.__GetVertices", "SystemMath.__Clamp", "UnityEngineGameObject.__ctor" };
 
         private static readonly Dictionary<string, Extern> _externs = new Dictionary<string, Extern>();
         private static readonly Dictionary<string, Type> _types = new Dictionary<string, Type>();
@@ -130,11 +140,11 @@ namespace BetterUdon.Tests
             foreach (ConstructorInfo constructor in type.GetConstructors())
             {
                 ParameterInfo[] parameters = constructor.GetParameters();
-                if (type.IsAbstract || type == typeof(string) || _notExposed.Contains(typeName + ".__ctor") || parameters.Any(p => !IsUsable(p.ParameterType)))
+                if (type.IsAbstract || _notExposed.Contains(typeName + ".__ctor") || parameters.Any(p => !IsUsable(p.ParameterType)))
                     continue;
 
                 string names = parameters.Length == 0 ? "__" : ParameterNames(parameters);
-                Add(typeName + ".__ctor" + names + "__" + typeName, null, parameters, true, (_, a) => constructor.Invoke(a));
+                Add(typeName + ".__ctor" + names + "__" + typeName, null, parameters, true, (_, a) => Activator.CreateInstance(type, a));
             }
 
             foreach (FieldInfo field in type.GetFields(flags))
@@ -175,11 +185,6 @@ namespace BetterUdon.Tests
 
         private static void AddNumericOperators(Type type)
         {
-            AddOperator(type, "op_Addition", 2, type, a => Narrow((dynamic)a[0] + (dynamic)a[1], type));
-            AddOperator(type, "op_Subtraction", 2, type, a => Narrow((dynamic)a[0] - (dynamic)a[1], type));
-            AddOperator(type, "op_Multiplication", 2, type, a => Narrow((dynamic)a[0] * (dynamic)a[1], type));
-            AddOperator(type, "op_Division", 2, type, a => Narrow((dynamic)a[0] / (dynamic)a[1], type));
-            AddOperator(type, "op_Remainder", 2, type, a => Narrow((dynamic)a[0] % (dynamic)a[1], type));
             AddOperator(type, "op_Equality", 2, typeof(bool), a => (dynamic)a[0] == (dynamic)a[1]);
             AddOperator(type, "op_Inequality", 2, typeof(bool), a => (dynamic)a[0] != (dynamic)a[1]);
             AddOperator(type, "op_LessThan", 2, typeof(bool), a => (dynamic)a[0] < (dynamic)a[1]);
@@ -187,7 +192,19 @@ namespace BetterUdon.Tests
             AddOperator(type, "op_GreaterThan", 2, typeof(bool), a => (dynamic)a[0] > (dynamic)a[1]);
             AddOperator(type, "op_GreaterThanOrEqual", 2, typeof(bool), a => (dynamic)a[0] >= (dynamic)a[1]);
 
-            if (type != typeof(byte) && type != typeof(ushort) && type != typeof(uint) && type != typeof(ulong))
+            // C# calculates with small numbers as int, and Udon has no operators that return them.
+            if (type == typeof(byte) || type == typeof(sbyte) || type == typeof(short) || type == typeof(ushort) || type == typeof(char))
+                return;
+
+            AddOperator(type, "op_Addition", 2, type, a => Narrow((dynamic)a[0] + (dynamic)a[1], type));
+            AddOperator(type, "op_Subtraction", 2, type, a => Narrow((dynamic)a[0] - (dynamic)a[1], type));
+            AddOperator(type, "op_Multiplication", 2, type, a => Narrow((dynamic)a[0] * (dynamic)a[1], type));
+            AddOperator(type, "op_Division", 2, type, a => Narrow((dynamic)a[0] / (dynamic)a[1], type));
+
+            if (type == typeof(int) || type == typeof(float) || type == typeof(double))
+                AddOperator(type, "op_Remainder", 2, type, a => Narrow((dynamic)a[0] % (dynamic)a[1], type));
+
+            if (type != typeof(uint) && type != typeof(ulong))
                 AddOperator(type, "op_UnaryMinus", 1, type, a => Narrow(-(dynamic)a[0], type));
 
             if (type == typeof(float) || type == typeof(double))

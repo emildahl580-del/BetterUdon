@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace BetterUdon.Editor
@@ -234,24 +235,15 @@ namespace BetterUdon.Editor
         private Slot EmitDictionaryGet(Slot dictionary, ITypeSymbol keyType, ITypeSymbol valueType, Slot key, SyntaxNode node)
         {
             Slot index = EmitDictionaryFindIndex(dictionary, keyType, key, node);
-            Slot result = NewSlot(valueType, "dictValue");
-            EmitDefaultValue(result, valueType);
+            EmitWhen(IsLess(index, IntConstant(0), node), () =>
+                EmitFailure(Concatenate(Concatenate(ConstantSlot(_stringType, "KeyNotFoundException: The given key '"),
+                    EmitText(key, node), node), ConstantSlot(_stringType, "' was not present in the dictionary."), node)));
 
-            string missingLabel = NewLabel("dictMissing");
-            string endLabel = NewLabel("dictGetEnd");
-
-            Slot found = EmitBinaryOperator(index, IntConstant(0), _intType, "op_GreaterThanOrEqual", _boolType, node);
-            _asm.JumpIfFalse(found, missingLabel);
-
-            Slot values = DictionaryValues(dictionary);
-            ArrayElementLValue value = new ArrayElementLValue(this, values, index, MakeArrayType(valueType), valueType);
-            Copy(value.Get(true), result);
-            _asm.Jump(endLabel);
-
-            _asm.MarkLabel(missingLabel);
-            _asm.MarkLabel(endLabel);
-            return result;
+            return CopyToTemporary(DictionaryValueAt(dictionary, valueType, index).Get(true));
         }
+
+        private LValue DictionaryValueAt(Slot dictionary, ITypeSymbol valueType, Slot index) =>
+            ItemAt(new Sequence { Items = DictionaryValues(dictionary), ElementType = valueType }, index);
 
         private void EmitDictionarySet(Slot dictionary, ITypeSymbol keyType, ITypeSymbol valueType, Slot key, Slot value, SyntaxNode node)
         {
@@ -259,17 +251,26 @@ namespace BetterUdon.Editor
 
             string addLabel = NewLabel("dictAdd");
             string endLabel = NewLabel("dictSetEnd");
-
-            Slot found = EmitBinaryOperator(index, IntConstant(0), _intType, "op_GreaterThanOrEqual", _boolType, node);
-            _asm.JumpIfFalse(found, addLabel);
-
-            Slot values = DictionaryValues(dictionary);
-            ArrayElementLValue existing = new ArrayElementLValue(this, values, index, MakeArrayType(valueType), valueType);
-            existing.Set(value);
+            _asm.JumpIfFalse(IsLess(IntConstant(-1), index, node), addLabel);
+            DictionaryValueAt(dictionary, valueType, index).Set(value);
             _asm.Jump(endLabel);
-
             _asm.MarkLabel(addLabel);
+            EmitDictionaryAppend(dictionary, keyType, valueType, key, value, node);
+            _asm.MarkLabel(endLabel);
+        }
 
+        /// <summary><c>Add</c>, which is an error when the key is already there.</summary>
+        private void EmitDictionaryAdd(Slot dictionary, ITypeSymbol keyType, ITypeSymbol valueType, Slot key, Slot value, SyntaxNode node)
+        {
+            EmitWhen(IsLess(IntConstant(-1), EmitDictionaryFindIndex(dictionary, keyType, key, node), node), () =>
+                EmitFailure(Concatenate(ConstantSlot(_stringType,
+                    "ArgumentException: An item with the same key has already been added. Key: "), EmitText(key, node), node)));
+            EmitDictionaryAppend(dictionary, keyType, valueType, key, value, node);
+        }
+
+        /// <summary>Adds a key that is known to be new.</summary>
+        private void EmitDictionaryAppend(Slot dictionary, ITypeSymbol keyType, ITypeSymbol valueType, Slot key, Slot value, SyntaxNode node)
+        {
             Slot count = DictionaryCount(dictionary);
             Slot required = EmitBinaryOperator(count, IntConstant(1), _intType, "op_Addition", _intType, node);
             EmitEnsureDictionaryCapacity(dictionary, keyType, valueType, required);
@@ -283,8 +284,24 @@ namespace BetterUdon.Editor
             newValue.Set(value);
 
             SetDictionaryCount(dictionary, required);
+        }
 
-            _asm.MarkLabel(endLabel);
+        /// <summary><c>new Dictionary&lt;K, V&gt;(entries)</c>.</summary>
+        private void EmitDictionaryCopy(Slot dictionary, ITypeSymbol keyType, ITypeSymbol valueType, Slot source, ITypeSymbol sourceType,
+            SyntaxNode node)
+        {
+            if (TryGetDictionaryTypes(sourceType, out _, out _))
+            {
+                // Setting the capacity copies the entries to arrays of its own.
+                SetDictionaryKeys(dictionary, DictionaryKeys(source));
+                SetDictionaryValues(dictionary, DictionaryValues(source));
+                SetDictionaryCount(dictionary, DictionaryCount(source));
+                EmitDictionarySetCapacity(dictionary, keyType, valueType, DictionaryCount(source));
+                return;
+            }
+
+            QueryOf(source, sourceType, node).Each(entry =>
+                EmitDictionaryAdd(dictionary, keyType, valueType, ReadPairPart(entry, "Key"), ReadPairPart(entry, "Value"), node));
         }
 
         private LValue EmitOutArgument(ExpressionSyntax expression)
@@ -537,46 +554,41 @@ namespace BetterUdon.Editor
         {
             result = null;
 
-            if (method.IsStatic ||
-                !TryGetDictionaryTypes(OwnerOf(method, invocation), out ITypeSymbol keyType, out ITypeSymbol valueType))
+            // d.GetValueOrDefault(key) is an extension method.
+            ITypeSymbol ownerType = !method.IsStatic
+                ? OwnerOf(method, invocation)
+                : GetFullName(method.ContainingType) == "System.Collections.Generic.CollectionExtensions" &&
+                  invocation.ArgumentList.Arguments.Count < method.Parameters.Length
+                    ? (invocation.Expression as MemberAccessExpressionSyntax)?.Expression is ExpressionSyntax receiver ? GetType(receiver) : _conditionalReceiver?.Type
+                    : null;
+
+            if (!TryGetDictionaryTypes(ownerType, out ITypeSymbol keyType, out ITypeSymbol valueType))
                 return false;
 
             Slot dictionary = EmitCallReceiver(invocation);
             if (dictionary == null)
                 return false;
 
-            if (method.Name == "TryGetValue" && invocation.ArgumentList.Arguments.Count == 2)
+            SeparatedSyntaxList<ArgumentSyntax> syntax = invocation.ArgumentList.Arguments;
+
+            if (syntax.Count == 2 && !syntax[1].RefKindKeyword.IsKind(SyntaxKind.None))
             {
-                Slot key = ConvertTo(EmitCollectionArgument(invocation.ArgumentList.Arguments[0].Expression, keyType), keyType);
-                LValue valueTarget = EmitOutArgument(invocation.ArgumentList.Arguments[1].Expression);
-
-                if (valueTarget == null)
-                {
-                    AddError("Dictionary.TryGetValue needs a variable for its out parameter.", invocation);
-                    result = NewSlot(_boolType, "bad");
-                    return true;
-                }
-
+                Slot key = Hold(ConvertTo(EmitCollectionArgument(syntax[0].Expression, keyType), keyType));
+                LValue target = EmitOutArgument(syntax[1].Expression);
                 Slot index = EmitDictionaryFindIndex(dictionary, keyType, key, invocation);
-                result = NewSlot(_boolType, "tryGet");
-                Copy(ConstantSlot(_boolType, false), result);
+                Slot isFound = result = CopyToTemporary(IsLess(IntConstant(-1), index, invocation));
+                Slot value = NewSlot(valueType, "found");
+                EmitDefaultValue(value, valueType);
 
-                string missingLabel = NewLabel("dictTryMissing");
-                string endLabel = NewLabel("dictTryEnd");
-                Slot found = EmitBinaryOperator(index, IntConstant(0), _intType, "op_GreaterThanOrEqual",
-                    _boolType, invocation);
-                _asm.JumpIfFalse(found, missingLabel);
+                EmitWhen(isFound, () =>
+                {
+                    Copy(DictionaryValueAt(dictionary, valueType, index).Get(true), value);
 
-                Slot values = DictionaryValues(dictionary);
-                ArrayElementLValue value = new ArrayElementLValue(this, values, index,
-                    MakeArrayType(valueType), valueType);
-                valueTarget.Set(value.Get(true));
-                Copy(ConstantSlot(_boolType, true), result);
-                _asm.Jump(endLabel);
+                    if (method.Name == "Remove")
+                        EmitDictionaryRemoveAt(dictionary, keyType, valueType, index, invocation);
+                });
 
-                _asm.MarkLabel(missingLabel);
-                valueTarget.Set(EmitDefaultValueSlot(valueType));
-                _asm.MarkLabel(endLabel);
+                target?.Set(value);
                 return true;
             }
 
@@ -585,9 +597,58 @@ namespace BetterUdon.Editor
             switch (method.Name)
             {
                 case "Add":
+                    EmitDictionaryAdd(dictionary, keyType, valueType,
+                        ConvertTo(arguments[0], keyType), ConvertTo(arguments[1], valueType), invocation);
+                    return true;
+
                 case "set_Item":
                     EmitDictionarySet(dictionary, keyType, valueType,
                         ConvertTo(arguments[0], keyType), ConvertTo(arguments[1], valueType), invocation);
+                    return true;
+
+                case "TryAdd":
+                {
+                    Slot key = ConvertTo(arguments[0], keyType);
+                    Slot isNew = result = CopyToTemporary(IsLess(EmitDictionaryFindIndex(dictionary, keyType, key, invocation), IntConstant(0), invocation));
+                    EmitWhen(isNew, () =>
+                        EmitDictionaryAppend(dictionary, keyType, valueType, key, ConvertTo(arguments[1], valueType), invocation));
+                    return true;
+                }
+
+                case "GetValueOrDefault":
+                {
+                    Slot index = EmitDictionaryFindIndex(dictionary, keyType, ConvertTo(arguments[0], keyType), invocation);
+                    Slot value = result = NewSlot(valueType, "valueOrDefault");
+
+                    if (arguments.Count > 1)
+                        Copy(ConvertTo(arguments[1], valueType), value);
+                    else
+                        EmitDefaultValue(value, valueType);
+
+                    EmitWhen(IsLess(IntConstant(-1), index, invocation), () =>
+                        Copy(DictionaryValueAt(dictionary, valueType, index).Get(true), value));
+                    return true;
+                }
+
+                case "ContainsValue":
+                {
+                    Slot wanted = ConvertTo(arguments[0], valueType);
+                    Sequence values = new Sequence { Items = DictionaryValues(dictionary), ElementType = valueType };
+                    result = EmitContainsAny(new Query
+                    {
+                        ElementType = valueType,
+                        Each = body => EmitCountedLoop(DictionaryCount(dictionary), invocation, index =>
+                        {
+                            Slot value = ItemAt(values, index).Get(false);
+                            EmitWhen(EmitValueEquality(value, wanted, valueType, invocation), () => body(value));
+                        }),
+                    });
+                    return true;
+                }
+
+                case "EnsureCapacity":
+                    EmitEnsureDictionaryCapacity(dictionary, keyType, valueType, ConvertTo(arguments[0], _intType));
+                    result = ArrayLength(DictionaryKeys(dictionary));
                     return true;
 
                 case "get_Item":
@@ -607,45 +668,8 @@ namespace BetterUdon.Editor
                 case "Remove":
                 {
                     Slot index = EmitDictionaryFindIndex(dictionary, keyType, ConvertTo(arguments[0], keyType), invocation);
-                    result = NewSlot(_boolType, "removedKey");
-                    Copy(ConstantSlot(_boolType, false), result);
-
-                    string missingLabel = NewLabel("dictRemoveMissing");
-                    string endLabel = NewLabel("dictRemoveEnd");
-                    Slot found = EmitBinaryOperator(index, IntConstant(0), _intType, "op_GreaterThanOrEqual",
-                        _boolType, invocation);
-                    _asm.JumpIfFalse(found, missingLabel);
-
-                    Slot keys = DictionaryKeys(dictionary);
-                    Slot values = DictionaryValues(dictionary);
-                    Slot count = DictionaryCount(dictionary);
-                    Slot last = EmitBinaryOperator(count, IntConstant(1), _intType, "op_Subtraction", _intType, invocation);
-
-                    Slot shift = NewSlot(_intType, "i");
-                    Copy(index, shift);
-
-                    string loopLabel = NewLabel("dictRemoveLoop");
-                    string loopEnd = NewLabel("dictRemoveLoopEnd");
-                    _asm.MarkLabel(loopLabel);
-                    Slot shifting = EmitBinaryOperator(shift, last, _intType, "op_LessThan", _boolType, invocation);
-                    _asm.JumpIfFalse(shifting, loopEnd);
-
-                    Slot next = EmitBinaryOperator(shift, IntConstant(1), _intType, "op_Addition", _intType, invocation);
-                    ArrayElementLValue keyTarget = new ArrayElementLValue(this, keys, shift, MakeArrayType(keyType), keyType);
-                    keyTarget.Set(new ArrayElementLValue(this, keys, next, MakeArrayType(keyType), keyType).Get(true));
-                    ArrayElementLValue valueTarget = new ArrayElementLValue(this, values, shift, MakeArrayType(valueType), valueType);
-                    valueTarget.Set(new ArrayElementLValue(this, values, next, MakeArrayType(valueType), valueType).Get(true));
-
-                    Copy(next, shift);
-                    _asm.Jump(loopLabel);
-                    _asm.MarkLabel(loopEnd);
-
-                    SetDictionaryCount(dictionary, last);
-                    Copy(ConstantSlot(_boolType, true), result);
-                    _asm.Jump(endLabel);
-
-                    _asm.MarkLabel(missingLabel);
-                    _asm.MarkLabel(endLabel);
+                    Slot isFound = result = CopyToTemporary(IsLess(IntConstant(-1), index, invocation));
+                    EmitWhen(isFound, () => EmitDictionaryRemoveAt(dictionary, keyType, valueType, index, invocation));
                     return true;
                 }
 
@@ -660,6 +684,25 @@ namespace BetterUdon.Editor
                 default:
                     return false;
             }
+        }
+
+        private void EmitDictionaryRemoveAt(Slot dictionary, ITypeSymbol keyType, ITypeSymbol valueType, Slot index, SyntaxNode node)
+        {
+            Slot count = DictionaryCount(dictionary);
+            Slot next = Calculate(index, "op_Addition", IntConstant(1), node);
+            Slot moved = Calculate(count, "op_Subtraction", next, node);
+            Sequence keys = new Sequence { Items = DictionaryKeys(dictionary), ElementType = keyType };
+            Sequence values = new Sequence { Items = DictionaryValues(dictionary), ElementType = valueType };
+
+            EmitCountedLoop(moved, node, offset =>
+            {
+                Slot from = Calculate(next, "op_Addition", offset, node);
+                Slot to = Calculate(index, "op_Addition", offset, node);
+                ItemAt(keys, to).Set(ItemAt(keys, from).Get(true));
+                ItemAt(values, to).Set(ItemAt(values, from).Get(true));
+            });
+
+            SetDictionaryCount(dictionary, Calculate(count, "op_Subtraction", IntConstant(1), node));
         }
 
         private Slot EmitDictionaryCollectionProperty(SyntaxNode access, IPropertySymbol property, Slot collection)

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using BetterUdon.Editor;
 using BetterUdon.Testing;
 
@@ -33,6 +34,9 @@ namespace BetterUdon.Tests
                 Console.WriteLine("dotnet run --project Tests~ [-- [--list] [--asm] [text in the test name]...]");
                 return 0;
             }
+
+            // The compiler knows the assemblies that are loaded, like in Unity, and this loads those of the .NET types.
+            RuntimeHelpers.RunClassConstructor(typeof(ExternRegistry).TypeHandle);
 
             string root = typeof(Program).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(a => a.Key == "TestRoot").Value;
             string[] filters = args.Where(a => !a.StartsWith("--")).ToArray();

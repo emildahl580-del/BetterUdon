@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -69,70 +70,15 @@ namespace BetterUdon.Editor
             switch (method.Name)
             {
                 case "Add":
-                {
-                    Slot index = EmitListIndexOf(set, elementType, arguments[0], invocation);
-                    result = NewSlot(_boolType, "added");
-                    Copy(ConstantSlot(_boolType, false), result);
-
-                    string addLabel = NewLabel("hashAdd");
-                    string endLabel = NewLabel("hashAddEnd");
-                    Slot exists = EmitBinaryOperator(index, IntConstant(0), _intType, "op_GreaterThanOrEqual",
-                        _boolType, invocation);
-                    _asm.JumpIfFalse(exists, addLabel);
-
-                    _asm.Jump(endLabel);
-                    _asm.MarkLabel(addLabel);
-
-                    // Add the new element at the current count.
-                    Slot count = ListCount(set);
-                    Slot required = EmitBinaryOperator(count, IntConstant(1), _intType, "op_Addition",
-                        _intType, invocation);
-                    EmitEnsureCapacity(set, elementType, required);
-                    ListElementSet(set, elementType, count, arguments[0]);
-                    SetListCount(set, required);
-                    Copy(ConstantSlot(_boolType, true), result);
-
-                    _asm.MarkLabel(endLabel);
+                    result = CopyToTemporary(ConstantSlot(_boolType, false));
+                    AddNew(ConvertTo(arguments[0], elementType), result);
                     return true;
-                }
 
                 case "Remove":
                 {
                     Slot index = EmitListIndexOf(set, elementType, arguments[0], invocation);
-                    result = NewSlot(_boolType, "removedSet");
-                    Copy(ConstantSlot(_boolType, false), result);
-
-                    string missingLabel = NewLabel("hashMissing");
-                    string endLabel = NewLabel("hashRemoveEnd");
-                    Slot found = EmitBinaryOperator(index, IntConstant(0), _intType, "op_GreaterThanOrEqual",
-                        _boolType, invocation);
-                    _asm.JumpIfFalse(found, missingLabel);
-
-                    Slot count = ListCount(set);
-                    Slot last = EmitBinaryOperator(count, IntConstant(1), _intType, "op_Subtraction",
-                        _intType, invocation);
-                    Slot shift = NewSlot(_intType, "i");
-                    Copy(index, shift);
-
-                    string loopLabel = NewLabel("hashShift");
-                    string loopEnd = NewLabel("hashShiftEnd");
-                    _asm.MarkLabel(loopLabel);
-                    Slot shifting = EmitBinaryOperator(shift, last, _intType, "op_LessThan", _boolType, invocation);
-                    _asm.JumpIfFalse(shifting, loopEnd);
-
-                    Slot next = EmitBinaryOperator(shift, IntConstant(1), _intType, "op_Addition",
-                        _intType, invocation);
-                    ListElementSet(set, elementType, shift, ListElementGet(set, elementType, next));
-                    Copy(next, shift);
-                    _asm.Jump(loopLabel);
-                    _asm.MarkLabel(loopEnd);
-
-                    SetListCount(set, last);
-                    Copy(ConstantSlot(_boolType, true), result);
-                    _asm.Jump(endLabel);
-
-                    _asm.MarkLabel(missingLabel);
-                    _asm.MarkLabel(endLabel);
+                    Slot isRemoved = result = CopyToTemporary(IsLess(IntConstant(-1), index, invocation));
+                    EmitWhen(isRemoved, () => EmitShiftDown(set, elementType, index, invocation));
                     return true;
                 }
 
@@ -152,12 +98,161 @@ namespace BetterUdon.Editor
                     EmitSequenceTrimExcess(set, elementType);
                     return true;
 
+                case "EnsureCapacity":
+                    EmitEnsureCapacity(set, elementType, ConvertTo(arguments[0], _intType));
+                    result = ArrayLength(ListItems(set));
+                    return true;
+
                 case "CopyTo":
-                    return false;
+                    EmitCopyTo(QueryOf(set, method.ContainingType, invocation), arguments, invocation);
+                    return true;
+
+                case "RemoveWhere":
+                    result = EmitRemoveAll(set, elementType, item => CallDelegate(method, 0, arguments[0], item), invocation);
+                    return true;
+            }
+
+            if (arguments.Count != 1)
+                return false;
+
+            // The other values are read first, because they may come from this set.
+            Query others = QueryOf(arguments[0], GetType(invocation.ArgumentList.Arguments[0].Expression), invocation);
+            Slot other = EmitToSet(others, elementType, invocation);
+
+            Slot HasAll(Slot container, Slot values) => EmitLogicalNot(EmitContainsAny(new Query
+            {
+                ElementType = elementType,
+                Each = body => EachOf(values, value =>
+                    EmitWhen(EmitLogicalNot(EmitSequenceContains(container, elementType, value, invocation)), () => body(value))),
+            }));
+
+            void EachOf(Slot values, Action<Slot> body) => QueryOf(values, method.ContainingType, invocation).Each(body);
+
+            void AddNew(Slot value, Slot isAdded = null) => EmitWhenNew(set, value, elementType, invocation, () =>
+            {
+                if (isAdded != null)
+                    Copy(ConstantSlot(_boolType, true), isAdded);
+            });
+
+            switch (method.Name)
+            {
+                case "UnionWith":
+                    EachOf(other, value => AddNew(value));
+                    return true;
+
+                case "ExceptWith":
+                    EmitRemoveAll(set, elementType, item => EmitSequenceContains(other, elementType, item, invocation), invocation);
+                    return true;
+
+                case "IntersectWith":
+                    EmitRemoveAll(set, elementType, item => EmitLogicalNot(EmitSequenceContains(other, elementType, item, invocation)), invocation);
+                    return true;
+
+                case "SymmetricExceptWith":
+                {
+                    Slot added = EmitToSet(new Query
+                    {
+                        ElementType = elementType,
+                        Each = body => EachOf(other, value =>
+                            EmitWhen(EmitLogicalNot(EmitSequenceContains(set, elementType, value, invocation)), () => body(value))),
+                    }, elementType, invocation);
+                    EmitRemoveAll(set, elementType, item => EmitSequenceContains(other, elementType, item, invocation), invocation);
+                    EachOf(added, value => EmitSequencePush(set, elementType, value, invocation));
+                    return true;
+                }
+
+                case "Overlaps":
+                    result = EmitContainsAny(new Query
+                    {
+                        ElementType = elementType,
+                        Each = body => EachOf(other, value =>
+                            EmitWhen(EmitSequenceContains(set, elementType, value, invocation), () => body(value))),
+                    });
+                    return true;
+
+                case "SetEquals":
+                    result = Both(EmitBinaryOperator(ListCount(set), ListCount(other), _intType, "op_Equality", _boolType, invocation),
+                        () => HasAll(set, other));
+                    return true;
+
+                case "IsSubsetOf":
+                    result = HasAll(other, set);
+                    return true;
+
+                case "IsProperSubsetOf":
+                    result = Both(IsLess(ListCount(set), ListCount(other), invocation), () => HasAll(other, set));
+                    return true;
+
+                case "IsSupersetOf":
+                    result = HasAll(set, other);
+                    return true;
+
+                case "IsProperSupersetOf":
+                    result = Both(IsLess(ListCount(other), ListCount(set), invocation), () => HasAll(set, other));
+                    return true;
 
                 default:
-                    return false;
+                    AddError($"HashSet<T>.{method.Name} is not supported by the BetterUdon compiler.", invocation);
+                    return true;
             }
+
+            Slot Both(Slot first, Func<Slot> second)
+            {
+                Slot both = CopyToTemporary(ConstantSlot(_boolType, false));
+                EmitWhen(first, () => Copy(second(), both));
+                return both;
+            }
+        }
+
+        /// <summary>Copies values into the array of a <c>CopyTo(array, index)</c>.</summary>
+        private void EmitCopyTo(Query source, List<Slot> arguments, SyntaxNode node)
+        {
+            Slot array = arguments[0];
+            Sequence target = new Sequence { Items = array, ElementType = ((IArrayTypeSymbol)array.Type).ElementType };
+            Slot position = CopyToTemporary(arguments.Count > 1 ? ConvertTo(arguments[1], _intType) : IntConstant(0));
+            Slot end = arguments.Count > 2 ? Calculate(position, "op_Addition", arguments[2], node) : null;
+            string endLabel = NewLabel("copyToEnd");
+
+            source.Each(item =>
+            {
+                if (end != null)
+                    _asm.JumpIfFalse(IsLess(position, end, node), endLabel);
+
+                ItemAt(target, position).Set(item);
+                Copy(Calculate(position, "op_Addition", IntConstant(1), node), position);
+            });
+
+            _asm.MarkLabel(endLabel);
+        }
+
+        /// <summary>Removes one item and moves the later ones down.</summary>
+        private void EmitShiftDown(Slot collection, ITypeSymbol elementType, Slot position, SyntaxNode node)
+        {
+            Sequence items = new Sequence { Items = ListItems(collection), Count = ListCount(collection), ElementType = elementType };
+            Slot next = Calculate(position, "op_Addition", IntConstant(1), node);
+            EmitCopyItems(items, next, items, position, Calculate(items.Count, "op_Subtraction", next, node), node);
+            SetListCount(collection, Calculate(items.Count, "op_Subtraction", IntConstant(1), node));
+        }
+
+        /// <summary>Removes the items for which the condition holds, and returns how many there were.</summary>
+        private Slot EmitRemoveAll(Slot collection, ITypeSymbol elementType, Func<Slot, Slot> isRemoved, SyntaxNode node)
+        {
+            Sequence items = new Sequence { Items = ListItems(collection), Count = ListCount(collection), ElementType = elementType };
+            Slot kept = CopyToTemporary(IntConstant(0));
+
+            EmitCountedLoop(items.Count, node, index =>
+            {
+                Slot item = CopyToTemporary(ItemAt(items, index).Get(false));
+
+                EmitWhen(EmitLogicalNot(isRemoved(item)), () =>
+                {
+                    ItemAt(items, kept).Set(item);
+                    Copy(Calculate(kept, "op_Addition", IntConstant(1), node), kept);
+                });
+            });
+
+            SetListCount(collection, kept);
+            return Calculate(items.Count, "op_Subtraction", kept, node);
         }
 
         private bool TryEmitSequenceMethod(IMethodSymbol method, InvocationExpressionSyntax invocation, bool queue, out Slot result)
@@ -175,39 +270,42 @@ namespace BetterUdon.Editor
             if (collection == null)
                 return false;
 
-            List<Slot> arguments = EmitCollectionArguments(invocation, method);
+            // The variable of an 'out' argument has no value to read.
+            List<Slot> arguments = method.Name.StartsWith("Try", StringComparison.Ordinal)
+                ? new List<Slot>()
+                : EmitCollectionArguments(invocation, method);
 
             switch (method.Name)
             {
                 case "Enqueue":
-                    if (!isQueue)
-                        return false;
-                    EmitSequencePush(collection, elementType, arguments[0], invocation);
-                    return true;
-
                 case "Push":
-                    if (!isStack)
-                        return false;
                     EmitSequencePush(collection, elementType, arguments[0], invocation);
                     return true;
 
                 case "Dequeue":
-                    if (!isQueue)
-                        return false;
-                    result = EmitSequenceRemoveFirst(collection, elementType, invocation);
-                    return true;
-
                 case "Pop":
-                    if (!isStack)
-                        return false;
-                    result = EmitSequencePop(collection, elementType, invocation);
+                case "Peek":
+                    EmitWhen(EmitLogicalNot(IsLess(IntConstant(0), ListCount(collection), invocation)), () =>
+                        EmitInvalidOperation(isQueue ? "Queue empty." : "Stack empty."));
+                    result = EmitTakeNext(collection, elementType, isQueue, method.Name != "Peek", invocation);
                     return true;
 
-                case "Peek":
-                    result = NewSlot(elementType, "peek");
-                    EmitDefaultValue(result, elementType);
+                case "TryDequeue":
+                case "TryPop":
+                case "TryPeek":
+                {
+                    LValue target = EmitOutArgument(invocation.ArgumentList.Arguments[0].Expression);
+                    Slot isFound = result = CopyToTemporary(IsLess(IntConstant(0), ListCount(collection), invocation));
+                    Slot next = NewSlot(elementType, "next");
+                    EmitDefaultValue(next, elementType);
+                    EmitWhen(isFound, () =>
+                        Copy(EmitTakeNext(collection, elementType, isQueue, method.Name != "TryPeek", invocation), next));
+                    target?.Set(next);
+                    return true;
+                }
 
-                    CopySequencePeek(collection, elementType, result, isQueue, invocation);
+                case "CopyTo":
+                    EmitCopyTo(QueryOf(collection, method.ContainingType, invocation), arguments, invocation);
                     return true;
 
                 case "Clear":
@@ -219,7 +317,9 @@ namespace BetterUdon.Editor
                     return true;
 
                 case "ToArray":
-                    result = EmitSequenceToArray(collection, elementType, invocation);
+                    result = isQueue
+                        ? EmitSequenceToArray(collection, elementType, invocation)
+                        : EmitListToArray(EmitToList(QueryOf(collection, method.ContainingType, invocation), elementType, invocation), elementType, invocation);
                     return true;
 
                 case "TrimExcess":
@@ -263,86 +363,18 @@ namespace BetterUdon.Editor
             SetListCount(collection, required);
         }
 
-        private Slot EmitSequenceRemoveFirst(Slot collection, ITypeSymbol elementType, SyntaxNode node)
+        /// <summary>The first item of a queue or the last item of a stack, which must not be empty.</summary>
+        private Slot EmitTakeNext(Slot collection, ITypeSymbol elementType, bool isQueue, bool removes, SyntaxNode node)
         {
-            Slot count = ListCount(collection);
-            Slot result = NewSlot(elementType, "dequeue");
-            EmitDefaultValue(result, elementType);
+            Slot last = Calculate(ListCount(collection), "op_Subtraction", IntConstant(1), node);
+            Slot next = CopyToTemporary(ListElementGet(collection, elementType, isQueue ? IntConstant(0) : last));
 
-            string emptyLabel = NewLabel("dequeueEmpty");
-            string endLabel = NewLabel("dequeueEnd");
+            if (removes && isQueue)
+                EmitShiftDown(collection, elementType, IntConstant(0), node);
+            else if (removes)
+                SetListCount(collection, last);
 
-            Slot hasValue = EmitBinaryOperator(count, IntConstant(0), _intType, "op_GreaterThan", _boolType, node);
-            _asm.JumpIfFalse(hasValue, emptyLabel);
-
-            Copy(ListElementGet(collection, elementType, IntConstant(0)), result);
-
-            Slot index = NewSlot(_intType, "i");
-            Copy(IntConstant(0), index);
-            Slot last = EmitBinaryOperator(count, IntConstant(1), _intType, "op_Subtraction", _intType, node);
-
-            string loopLabel = NewLabel("queueShift");
-            string loopEnd = NewLabel("queueShiftEnd");
-            _asm.MarkLabel(loopLabel);
-
-            Slot shifting = EmitBinaryOperator(index, last, _intType, "op_LessThan", _boolType, node);
-            _asm.JumpIfFalse(shifting, loopEnd);
-
-            Slot next = EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, node);
-            ListElementSet(collection, elementType, index,
-                ListElementGet(collection, elementType, next));
-
-            Copy(next, index);
-            _asm.Jump(loopLabel);
-            _asm.MarkLabel(loopEnd);
-
-            SetListCount(collection, last);
-            _asm.Jump(endLabel);
-
-            _asm.MarkLabel(emptyLabel);
-            _asm.MarkLabel(endLabel);
-            return result;
-        }
-
-        private Slot EmitSequencePop(Slot collection, ITypeSymbol elementType, SyntaxNode node)
-        {
-            Slot count = ListCount(collection);
-            Slot result = NewSlot(elementType, "pop");
-            EmitDefaultValue(result, elementType);
-
-            string emptyLabel = NewLabel("popEmpty");
-            string endLabel = NewLabel("popEnd");
-
-            Slot hasValue = EmitBinaryOperator(count, IntConstant(0), _intType, "op_GreaterThan", _boolType, node);
-            _asm.JumpIfFalse(hasValue, emptyLabel);
-
-            Slot last = EmitBinaryOperator(count, IntConstant(1), _intType, "op_Subtraction", _intType, node);
-            Copy(ListElementGet(collection, elementType, last), result);
-            SetListCount(collection, last);
-            _asm.Jump(endLabel);
-
-            _asm.MarkLabel(emptyLabel);
-            _asm.MarkLabel(endLabel);
-            return result;
-        }
-
-        private void CopySequencePeek(Slot collection, ITypeSymbol elementType, Slot result, bool queue, SyntaxNode node)
-        {
-            Slot count = ListCount(collection);
-            string emptyLabel = NewLabel("peekEmpty");
-            string endLabel = NewLabel("peekEnd");
-
-            Slot hasValue = EmitBinaryOperator(count, IntConstant(0), _intType, "op_GreaterThan", _boolType, node);
-            _asm.JumpIfFalse(hasValue, emptyLabel);
-
-            Slot index = queue
-                ? IntConstant(0)
-                : EmitBinaryOperator(count, IntConstant(1), _intType, "op_Subtraction", _intType, node);
-
-            Copy(ListElementGet(collection, elementType, index), result);
-            _asm.Jump(endLabel);
-            _asm.MarkLabel(emptyLabel);
-            _asm.MarkLabel(endLabel);
+            return next;
         }
 
         private Slot EmitSequenceContains(Slot collection, ITypeSymbol elementType, Slot value, SyntaxNode node)

@@ -181,11 +181,7 @@ namespace BetterUdon.Editor
                 Slot key = Call(getKey, call.Node, item);
                 Slot value = getValue == null ? ConvertTo(item, valueType) : Call(getValue, call.Node, item);
 
-                EmitWhen(IsLess(IntConstant(-1), EmitDictionaryFindIndex(dictionary, keyType, key, call.Node), call.Node), () =>
-                    EmitFailure(Concatenate(ConstantSlot(_stringType,
-                        "ArgumentException: An item with the same key has already been added. Key: "), EmitText(key, call.Node), call.Node)));
-
-                EmitDictionarySet(dictionary, keyType, valueType, key, value, call.Node);
+                EmitDictionaryAdd(dictionary, keyType, valueType, key, value, call.Node);
             });
 
             return dictionary;

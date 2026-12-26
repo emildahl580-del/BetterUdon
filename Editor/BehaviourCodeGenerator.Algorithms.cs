@@ -103,23 +103,17 @@ namespace BetterUdon.Editor
                 }
 
                 case "RemoveAll":
-                {
-                    Slot kept = CopyToTemporary(IntConstant(0));
-
-                    EmitCountedLoop(sequence.Count, node, index =>
-                    {
-                        Slot item = CopyToTemporary(ItemAt(sequence, index).Get(false));
-                        string removedLabel = NewLabel("removed");
-                        _asm.JumpIfFalse(EmitLogicalNot(CallDelegate(method, 0, arguments[0], item)), removedLabel);
-                        ItemAt(sequence, kept).Set(item);
-                        Copy(Calculate(kept, "op_Addition", IntConstant(1), node), kept);
-                        _asm.MarkLabel(removedLabel);
-                    });
-
-                    SetListCount(list, kept);
-                    result = Calculate(sequence.Count, "op_Subtraction", kept, node);
+                    result = EmitRemoveAll(list, elementType, item => CallDelegate(method, 0, arguments[0], item), node);
                     return true;
-                }
+
+                case "CopyTo" when arguments.Count < 3:
+                    EmitCopyTo(QueryOf(list, method.ContainingType, node), arguments, node);
+                    return true;
+
+                case "CopyTo":
+                    EmitCopyItems(sequence, arguments[0], new Sequence { Items = arguments[1], ElementType = elementType },
+                        arguments[2], arguments[3], node);
+                    return true;
 
                 case "FindAll":
                 {
@@ -147,11 +141,7 @@ namespace BetterUdon.Editor
         {
             if (!TryGetSequence(source, sourceType, out Sequence added) ||
                 !SymbolEqualityComparer.Default.Equals(added.ElementType, elementType))
-            {
-                AddError("Only an array, List<T>, Queue<T>, HashSet<T>, or the keys or values of a dictionary with the same element " +
-                         "type can be added to a list.", node);
-                return;
-            }
+                TryGetSequence(EmitToList(QueryOf(source, sourceType, node), elementType, node), MakeListType(elementType), out added);
 
             Slot count = ListCount(list);
             Slot required = Calculate(count, "op_Addition", added.Count, node);
@@ -183,23 +173,14 @@ namespace BetterUdon.Editor
         /// <summary><c>new List&lt;int&gt;(numbers)</c>, and the same for a queue, stack and set.</summary>
         private void EmitCopyConstructor(Slot collection, ITypeSymbol elementType, Slot source, ITypeSymbol sourceType, bool unique, SyntaxNode node)
         {
-            if (!TryGetSequence(source, sourceType, out Sequence items) ||
-                !SymbolEqualityComparer.Default.Equals(items.ElementType, elementType))
+            QueryOf(source, sourceType, node).Each(item =>
             {
-                AddError("A collection can only be created from an array, List<T>, Queue<T>, HashSet<T>, or the keys or values of a " +
-                         "dictionary with the same element type.", node);
-                return;
-            }
-
-            EmitCountedLoop(items.Count, node, index =>
-            {
-                Slot item = ItemAt(items, index).Get(true);
+                Slot value = CastItem(item, elementType);
 
                 if (unique)
-                    _asm.JumpIfFalse(EmitBinaryOperator(EmitListIndexOf(collection, elementType, item, node), IntConstant(0), _intType,
-                        "op_LessThan", _boolType, node), _loops.Peek().ContinueLabel);
-
-                EmitSequencePush(collection, elementType, item, node);
+                    EmitWhenNew(collection, value, elementType, node, () => { });
+                else
+                    EmitSequencePush(collection, elementType, value, node);
             });
         }
 
@@ -586,6 +567,10 @@ namespace BetterUdon.Editor
                                     SymbolEqualityComparer.Default.Equals(candidate.TypeArguments[0], type))
                 .Select(candidate => type.FindImplementationForInterfaceMember(candidate.GetMembers("CompareTo")[0]) as IMethodSymbol)
                 .FirstOrDefault();
+
+            // DateTime and TimeSpan, for example.
+            if (implementation != null && !UdonTypeSystem.HasLayout(type) && type.DeclaringSyntaxReferences.Length == 0)
+                return CallExtern(implementation, left, right);
 
             if (implementation == null || !UdonTypeSystem.HasLayout(type))
             {
