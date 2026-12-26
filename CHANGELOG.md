@@ -8,6 +8,16 @@
 - `++` and `--` on `uint`, `byte`, `sbyte`, `short`, `ushort` and `char` use correctly typed operands.
 - Collection initializers on `List<T>`, `HashSet<T>` and `Dictionary<K,V>` add their elements instead of
   silently producing an empty collection.
+- `||` evaluates its right side when the left side is false. It used to jump over it unconditionally, so
+  guards such as `if (cell < 0 || occupancy[cell] != 0) return;` ignored the second condition (#3).
+- Inside a method inlined from another behaviour, members of other objects are read from those objects:
+  `transform.GetChild(i).gameObject` is the child's GameObject, not the receiver's (#4). Reading an auto
+  property of another instance of the same class also no longer returns this behaviour's own value.
+- Expression-bodied properties (`public int X => x;`) compile, both on the behaviour itself and across
+  behaviours (#1).
+- `List<T>` arguments to Unity setters such as `Mesh.SetVertices`, `SetTriangles` and `SetUVs` are passed to
+  the matching array overload. Methods without one, such as `Mesh.GetVertices(List<Vector3>)`, report a clear
+  error (#6).
 
 ## 2.3.0
 

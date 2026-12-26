@@ -6,7 +6,6 @@ using BetterUdon.Testing;
 using UnityEngine;
 
 // #1
-[KnownBug("#1", "does not expose the extern 'ArrowPropertyOnThis.__get_Doubled")]
 public class ArrowPropertyOnThis : BetterUdonBehaviour
 {
     private int value = 4;
@@ -20,7 +19,6 @@ public class ArrowPropertyOwner : BetterUdonBehaviour
     public int Doubled => value * 2;
 }
 
-[KnownBug("#1", "has no body to inline")]
 public class ArrowPropertyOnOther : BetterUdonBehaviour
 {
     [SerializeField] private ArrowPropertyOwner owner;
@@ -28,7 +26,6 @@ public class ArrowPropertyOnOther : BetterUdonBehaviour
 }
 
 // #3
-[KnownBug("#3", "value(s) on the stack")]
 public class LogicalOr : BetterUdonBehaviour
 {
     public bool no, yes = true;
@@ -59,7 +56,6 @@ public class LogicalOr : BetterUdonBehaviour
     public void TestMixedWithAnd() => Debug.Log((no || yes) && (five > 9 || five < 6));
 }
 
-[KnownBug("#3", "JUMP_INDIRECT")]
 public class LogicalOrInRecursion : BetterUdonBehaviour
 {
     [RecursiveMethod]
@@ -74,7 +70,6 @@ public class LogicalOrInRecursion : BetterUdonBehaviour
 
 public struct GridTile { public int x, z, id; }
 
-[KnownBug("#3", "value(s) on the stack")]
 public class OccupancyGrid : BetterUdonBehaviour
 {
     public void TestTilesNeverShareACell()
@@ -125,10 +120,8 @@ public class ChildOwner : BetterUdonBehaviour
 public class InlinedCallWithOtherReceiver : BetterUdonBehaviour
 {
     [SerializeField] private ChildOwner target;
-    [KnownBug("#4", "Udon: [Destroy] Host.target | [Destroy] Host.target | [Destroy] Host.target")]
     public void TestDestroyChildren() => target.ClearChildren();
 
-    [KnownBug("#4", "Udon: 1")]
     public void TestFieldOfAnotherInstance()
     {
         target.next.value = 2;
@@ -137,7 +130,6 @@ public class InlinedCallWithOtherReceiver : BetterUdonBehaviour
 }
 
 // #6
-[KnownBug("#6", "SystemCollectionsGenericList<T>")]
 public class ListPassedToUnity : BetterUdonBehaviour
 {
     public void TestSetVertices()
