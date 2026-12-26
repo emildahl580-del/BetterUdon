@@ -266,7 +266,7 @@ namespace BetterUdon.Editor
 
             if (GetSymbolInfo(subpattern.NameColon.Name).Symbol is IFieldSymbol field)
             {
-                if (UdonTypeSystem.IsUserStruct(type))
+                if (UdonTypeSystem.HasLayout(type))
                     return ReadStructField(receiver, type, field);
 
                 if (DerivesFromBetterUdon(field.ContainingType))

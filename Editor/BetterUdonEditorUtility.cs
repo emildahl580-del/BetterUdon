@@ -397,6 +397,10 @@ namespace BetterUdon.Editor
                 return result;
             }
 
+            // Unity can serialize an object inside a struct, but programs create their own.
+            if (UdonTypeSystem.IsUserClass(type))
+                return null;
+
             if (type.IsArray && type.GetArrayRank() == 1)
             {
                 Type elementType = type.GetElementType();
@@ -412,7 +416,7 @@ namespace BetterUdon.Editor
                 bool elementIsUnityObject = typeof(UnityEngine.Object).IsAssignableFrom(elementType);
 
                 // Struct elements and Unity object references both use the object[] storage form.
-                if (!elementIsStruct && !elementIsUnityObject)
+                if (!elementIsStruct && !elementIsUnityObject && !UdonTypeSystem.IsUserClass(elementType))
                     return value;
 
                 object[] arrayResult = new object[source.Length];

@@ -128,6 +128,8 @@ namespace UnityEngine
         public static Vector3 zero => default;
         public static Vector3 one => new Vector3(1, 1, 1);
         public float magnitude => (float)Math.Sqrt(x * x + y * y + z * z);
+        public void Set(float newX, float newY, float newZ) { x = newX; y = newY; z = newZ; }
+        public void Normalize() { float length = magnitude; Set(x / length, y / length, z / length); }
         public static float Dot(Vector3 lhs, Vector3 rhs) => lhs.x * rhs.x + lhs.y * rhs.y + lhs.z * rhs.z;
         public static Vector3 operator +(Vector3 a, Vector3 b) => new Vector3(a.x + b.x, a.y + b.y, a.z + b.z);
         public static Vector3 operator -(Vector3 a, Vector3 b) => new Vector3(a.x - b.x, a.y - b.y, a.z - b.z);

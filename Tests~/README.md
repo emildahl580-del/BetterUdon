@@ -38,7 +38,7 @@ the four alone, and all four.
   from its own file.
 - Use variables, not literals. C# folds `(int)2.7f` before BetterUdon sees it.
 - One unsupported construct stops its whole class from compiling, so give known bugs a class of their own.
-- `Start` runs first if there is one.
+- `OnEnable` and then `Start` run first if they exist.
 - Public and `[SerializeField]` fields of a behaviour type, `GameObject` or `Transform` are filled in with new
   objects, each with three children. Use `[Use(typeof(Circle))]` to pick the type for a field of a base type, and
   `[Use(typeof(A), typeof(B))]` to fill an array.

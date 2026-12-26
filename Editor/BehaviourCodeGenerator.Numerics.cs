@@ -288,6 +288,12 @@ namespace BetterUdon.Editor
 
             string signature = UdonExternSignatures.Operator(operatorMethod);
 
+            if (operatorMethod.ReturnType.SpecialType == SpecialType.System_String)
+            {
+                left = UdonTypeSystem.IsUserClass(left?.Type) ? EmitObjectToString(left, node) : left;
+                right = UdonTypeSystem.IsUserClass(right?.Type) ? EmitObjectToString(right, node) : right;
+            }
+
             Slot result = NewSlot(operatorMethod.ReturnType, "binop");
             _asm.Push(ConvertTo(left, leftType));
             _asm.Push(ConvertTo(right, rightType));

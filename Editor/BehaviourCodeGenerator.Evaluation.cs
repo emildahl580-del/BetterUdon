@@ -114,9 +114,13 @@ namespace BetterUdon.Editor
         }
 
         /// <summary>Evaluates a call's receiver, keeping its value while the arguments are evaluated.</summary>
-        private Slot EmitCallReceiver(ExpressionSyntax receiver, InvocationExpressionSyntax invocation)
+        private Slot EmitCallReceiver(InvocationExpressionSyntax invocation)
         {
-            return Hold(EmitExpression(receiver), LastSideEffect(invocation.ArgumentList) >= 0);
+            Slot receiver = invocation.Expression is MemberAccessExpressionSyntax memberAccess
+                ? EmitExpression(memberAccess.Expression)
+                : invocation.Expression is MemberBindingExpressionSyntax ? _conditionalReceiver : null;
+
+            return Hold(receiver, LastSideEffect(invocation.ArgumentList) >= 0);
         }
 
         /// <summary>

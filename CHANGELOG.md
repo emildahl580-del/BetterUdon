@@ -4,6 +4,12 @@
 
 ### Added
 
+- Objects of your own classes: `new Enemy("Bob")` with constructors, initializers, methods, properties, events,
+  operators, generics, `ToString`, `Equals` and `[RecursiveMethod]`. They are shared by reference and can be stored in
+  variables, arrays, collections and other behaviours. Inheritance and interfaces between them are not supported yet.
+- Variables of a behaviour can be initialized with any expression, such as `new List<int>()`, unless they are synced
+  or shown in the inspector.
+- `a?.b.c`, `a?.b?.c` and `list?.Count`, and method names as return values: `return OnHit;`.
 - Static helper classes: methods, `[RecursiveMethod]`, extension methods, properties, fields and events. Static
   variables of behaviours and structs work too. Each behaviour has its own copy of a static variable.
 - Tuples: literals, named elements, returns, parameters, fields, equality, collections, deconstruction and swaps.
@@ -24,6 +30,13 @@
 
 ### Fixed
 
+- `List<string>`, `HashSet<string>` and `Dictionary<string, V>` find text that was built at runtime. They compared
+  references, so `counts["a" + number]` was not found and could be added twice. The same goes for `List<object>`.
+- `points[i].y = 5` and `points[i].Normalize()` change the array element. They changed a copy. The same goes for a
+  `Vector3` inside a struct.
+- A struct method that calls another method of the struct keeps its changes.
+- `a?.b.Method()` calls the method on `b` instead of `a`.
+- `other.Method` as a delegate targets `other` when it has the same type as this behaviour.
 - Delegate calls reach targets that are assigned further down in the program. They used to be skipped silently.
 - A delegate can call another one with the same signature, or itself. Lambdas work inside generic methods.
 - Locals keep their value when a method starts another event of its behaviour, for example with

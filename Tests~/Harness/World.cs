@@ -69,6 +69,10 @@ namespace BetterUdon.Tests
                     udon.SetProgramVariable(field.Name, value);
             }
 
+            string enabled = _programFor == null ? "OnEnable" : "_onEnable";
+            if (udon.Backend.HasEvent(enabled))
+                udon.Backend.RunEvent(enabled);
+
             return result;
         }
 

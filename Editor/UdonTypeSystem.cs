@@ -102,6 +102,31 @@ namespace BetterUdon.Editor
         }
 
         /// <summary>
+        /// A class declared by the user that is neither a behaviour nor derived from a Unity or .NET class.
+        /// Its objects are an <c>object[]</c> too, but are shared by reference instead of copied.
+        /// </summary>
+        public static bool IsUserClass(ITypeSymbol type)
+        {
+            if (!(type is INamedTypeSymbol { TypeKind: TypeKind.Class, IsStatic: false, IsAnonymousType: false } named) ||
+                type.SpecialType == SpecialType.System_Object || IsBehaviour(type))
+                return false;
+
+            for (; named != null && named.SpecialType != SpecialType.System_Object; named = named.BaseType)
+            {
+                if (named.DeclaringSyntaxReferences.Length == 0 || IsExternAssembly(named.ContainingAssembly))
+                    return false;
+            }
+
+            return named != null;
+        }
+
+        /// <summary>A user struct or class: its fields are the elements of an <c>object[]</c>.</summary>
+        public static bool HasLayout(ITypeSymbol type)
+        {
+            return IsUserStruct(type) || IsUserClass(type);
+        }
+
+        /// <summary>
         /// <c>T?</c> for a value type. Stored in an object slot that holds null or the boxed value.
         /// </summary>
         public static bool IsNullable(ITypeSymbol type, out ITypeSymbol underlying)
@@ -161,6 +186,26 @@ namespace BetterUdon.Editor
             return true;
         }
 
+        /// <summary>Runtime equivalent of <see cref="IsUserClass(ITypeSymbol)"/>.</summary>
+        public static bool IsUserClass(Type type)
+        {
+            if (type == null || type == typeof(object) || !type.IsClass || type.IsArray || typeof(Delegate).IsAssignableFrom(type))
+                return false;
+
+            for (; type != null && type != typeof(object); type = type.BaseType)
+            {
+                string assemblyName = type.Assembly.GetName().Name;
+
+                foreach (string prefix in _externAssemblyPrefixes)
+                {
+                    if (assemblyName == prefix || assemblyName.StartsWith(prefix, StringComparison.Ordinal))
+                        return false;
+                }
+            }
+
+            return true;
+        }
+
         public static bool IsUserEnum(ITypeSymbol type)
         {
             if (type is INamedTypeSymbol named && type.TypeKind == TypeKind.Enum)
@@ -205,7 +250,7 @@ namespace BetterUdon.Editor
             if (type is IArrayTypeSymbol arrayType)
             {
                 if (arrayType.ElementType is IArrayTypeSymbol ||
-                    IsUserStruct(arrayType.ElementType) ||
+                    HasLayout(arrayType.ElementType) ||
                     arrayType.ElementType.TypeKind == TypeKind.Delegate)
                     return "SystemObjectArray";
 
@@ -217,7 +262,7 @@ namespace BetterUdon.Editor
                 return GetUdonTypeName(arrayType.ElementType) + "Array";
             }
 
-            if (type.TypeKind == TypeKind.Delegate)
+            if (type.TypeKind == TypeKind.Delegate || IsUserClass(type))
                 return "SystemObject";
 
             if (type.TypeKind == TypeKind.Enum && type is INamedTypeSymbol enumType)
@@ -282,7 +327,7 @@ namespace BetterUdon.Editor
             if (type is IArrayTypeSymbol array)
             {
                 if (array.ElementType is IArrayTypeSymbol ||
-                    IsUserStruct(array.ElementType) ||
+                    HasLayout(array.ElementType) ||
                     array.ElementType.TypeKind == TypeKind.Delegate)
                     return "SystemObjectArray";
             }
@@ -452,17 +497,22 @@ namespace BetterUdon.Editor
     }
 
     /// <summary>
-    /// Describes how a user defined struct is laid out in its <c>object[]</c> heap representation.
+    /// Describes how a user defined struct or class is laid out in its <c>object[]</c> heap representation.
+    /// An object of a class starts with the name of its class, which identifies it when it is stored as
+    /// <c>object</c>, and ends with its events.
     /// </summary>
     internal sealed class StructLayout
     {
         public readonly INamedTypeSymbol Symbol;
         public readonly List<IFieldSymbol> Fields = new List<IFieldSymbol>();
+        private readonly List<IEventSymbol> _events = new List<IEventSymbol>();
+        private readonly int _firstField;
         private readonly Dictionary<IFieldSymbol, int> _indices = new Dictionary<IFieldSymbol, int>(SymbolEqualityComparer.Default);
 
         public StructLayout(INamedTypeSymbol symbol)
         {
             Symbol = symbol;
+            _firstField = UdonTypeSystem.IsUserClass(symbol) ? 1 : 0;
 
             // The member list of a tuple holds each element twice, by position and by name.
             IEnumerable<IFieldSymbol> fields = symbol.IsTupleType
@@ -474,9 +524,24 @@ namespace BetterUdon.Editor
                 if (field.IsStatic || field.IsConst)
                     continue;
 
-                _indices[field] = Fields.Count;
+                _indices[field] = _firstField + Fields.Count;
                 Fields.Add(field);
             }
+
+            // Roslyn does not list the variable behind an event. One with its own accessors has none.
+            if (_firstField > 0)
+            {
+                _events.AddRange(symbol.GetMembers().OfType<IEventSymbol>()
+                    .Where(e => !e.IsStatic && e.AddMethod?.IsImplicitlyDeclared != false));
+            }
+        }
+
+        public int Size => _firstField + Fields.Count + _events.Count;
+
+        public int GetIndex(IEventSymbol eventSymbol)
+        {
+            int index = _events.FindIndex(e => e.Name == eventSymbol.Name);
+            return index < 0 ? -1 : _firstField + Fields.Count + index;
         }
 
         public int GetIndex(IFieldSymbol field)

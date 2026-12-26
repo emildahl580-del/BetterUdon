@@ -120,6 +120,42 @@ namespace BetterUdon.Editor
         }
 
         /// <summary>
+        /// A member of a Unity struct that is itself stored in an array or an object, such as
+        /// <c>points[i].y</c>. Reading the struct gives a copy, which has to be stored again.
+        /// </summary>
+        private sealed class NestedMemberLValue : LValue
+        {
+            private readonly BehaviourCodeGenerator _owner;
+            private readonly LValue _container;
+            private readonly Slot _copy;
+            private readonly LValue _member;
+            private readonly bool _mayBeOutdated;
+
+            public NestedMemberLValue(BehaviourCodeGenerator owner, LValue container, Slot copy, LValue member, bool mayBeOutdated)
+            {
+                _owner = owner;
+                _mayBeOutdated = mayBeOutdated;
+                _container = container;
+                _copy = copy;
+                _member = member;
+            }
+
+            public override ITypeSymbol Type => _member.Type;
+
+            public override Slot Get(bool clone) => _member.Get(clone);
+
+            public override void Set(Slot value)
+            {
+                // The assigned value may have changed another member of the struct.
+                if (_mayBeOutdated)
+                    _owner.Copy(_container.Get(false), _copy);
+
+                _member.Set(value);
+                _container.Set(_copy);
+            }
+        }
+
+        /// <summary>
         /// An lvalue backed by user code, used for properties that declare their own accessor bodies.
         /// </summary>
         private sealed class CallbackLValue : LValue

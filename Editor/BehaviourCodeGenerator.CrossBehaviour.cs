@@ -42,7 +42,11 @@ namespace BetterUdon.Editor
             if (InRemoteBody && IsRemoteMemberOf(field))
                 return true;
 
-            if (!IsExported(field))
+            // Objects are not inspector variables, but another behaviour can still hold on to them.
+            bool holdsObjects = HoldsObjects(field.Type) && field.DeclaredAccessibility == Accessibility.Public &&
+                                !HasAttribute(field, "BetterUdon.BetterUdonNoExport");
+
+            if (!IsExported(field) && !holdsObjects)
             {
                 AddError($"'{field.Name}' is not a public variable on '{field.ContainingType.Name}', so another behaviour cannot read it. " +
                          "Mark the field public (and not [BetterUdonNoExport], a property or a List<T>).", node);
