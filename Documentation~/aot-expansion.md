@@ -102,10 +102,11 @@ Implement the collection library in lowered code, not as a runtime service.
       `GetEnumerator` of your own collections.
 - [x] `IEnumerable<T>`, `IReadOnlyList<T>`, `IList<T>`, `IDictionary<K,V>` and `ISet<T>` as types of variables.
 - [x] LINQ as fused loops, query syntax and anonymous types.
-- [—] `IEnumerator<T>` objects.
+- [x] `IEnumerator` and `IEnumerator<T>` objects.
+- [x] Coroutines, resumed by delayed events.
 - [x] `foreach` over compiler-generated iterators.
 - [x] Iterator methods with arguments and locals.
-- [—] `try`/`finally` cleanup around `yield` (out of scope with async/coroutines).
+- [~] `try`/`finally` cleanup around `yield`: in `IEnumerator` methods, not in `IEnumerable` ones.
 - [—] `async` / `await` lowered to state machines driven by `Update` or delayed events.
 - [—] Optional scheduler helper for time-slicing long operations.
 - [x] Tests: iterator sequence, nested loops, argument-passing, struct elements, `yield break`.
@@ -131,7 +132,6 @@ Reassess what pure AOT can still cover once the above land:
 - [x] Multidimensional arrays, stored as one flat array with the lengths.
 - [x] Text of tuples, structs, collections and `KeyValuePair`, and `string.Join` with collections.
 - [~] More BCL helpers that map to existing externs or lowered code.
-- [—] Async/coroutine scheduling and manual enumerators, excluded by project direction.
 
 ## 7. Output optimization
 

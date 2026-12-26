@@ -612,7 +612,7 @@ namespace BetterUdon.Editor
             SyntaxNode node = method.DeclaringSyntaxReferences[0].GetSyntax();
 
             if (method.IsAsync)
-                AddError($"'{method.Name}' is async, which Udon does not support. Use SendCustomEventDelayedSeconds to go on later.", node);
+                AddError($"'{method.Name}' is async, which Udon does not support. Use a coroutine, or SendCustomEventDelayedSeconds, to go on later.", node);
 
             BlockSyntax body = null;
             ExpressionSyntax expressionBody = null;

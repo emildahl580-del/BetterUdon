@@ -80,8 +80,9 @@ the same as the C#, as long as Udon works the way the stand-ins do.
   effect, as measured in SDK 3.10.6. It is stricter where being strict finds bugs: it stops
   when an initial value has the wrong type, where the package in Unity catches the error and logs a warning, and it
   reports values left on the stack.
-- **Unity itself.** Only a few members exist, and their results come from the stand-ins. There are no frames, physics,
-  rendering or prefabs. `Destroy`, delayed events and `RequestSerialization` are only logged. `Instantiate` is missing.
+- **Unity itself.** Only a few members exist, and their results come from the stand-ins. There are no physics,
+  rendering or prefabs. Frames only exist for coroutines and always take 1/64 s. `Destroy`, the delayed events of a
+  case and `RequestSerialization` are only logged. `Instantiate` is missing.
 - **The network.** Sync is a copy of every synced variable from one program to another. There is no ownership,
   timing, interpolation, size limit or late joiner, and network events are not delivered.
 - **The editor side.** Program assets, the inspector, saving programs with Udon's serializer, and play mode, where the

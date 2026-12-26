@@ -46,7 +46,7 @@ much larger language onto the same VM. The result is still stock Udon; the gain 
 | Recursion | Direct self-recursion | Direct and mutual recursion |
 | Calls | Inlining only | Closed-world virtual/interface dispatch, properties and indexers |
 | Callbacks | None | Delegates, events, lambdas, closures, cross-behaviour targets |
-| Iteration | `foreach` over built-ins | `yield` state machines |
+| Iteration | `foreach` over built-ins | `yield` state machines, coroutines |
 | Patterns | Basic switch | Type/declaration/property patterns and switch expressions |
 | Tooling | Assembly view | Complexity budget bar and code-size guards |
 
@@ -508,8 +508,7 @@ working. A behaviour that called this one continues after the call, because Udon
 `finally` and `using` blocks of calling methods do not run. Within a method, `using` and `finally` run on every
 other way out: at the end, and on `return`, `break`, `continue`, `goto case` and `throw`.
 
-`checked`, `unsafe`, `async` / `await`, coroutine scheduling and manual `IEnumerator` objects are
-also outside the compiler's model.
+`checked`, `unsafe` and `async` / `await` are also outside the compiler's model.
 
 ---
 
@@ -572,7 +571,7 @@ call, which makes a program smaller when a long method is called from many place
 
 Restrictions:
 
-- a method with `yield` cannot call itself. Collect the values in a list that you pass along;
+- a method with `yield` that returns `IEnumerable<T>` cannot call itself. One that returns `IEnumerator` can;
 - a method that never stops calling itself logs an error and ends the event when the stack holds a million values.
 
 The frame stack grows to twice the size the current frame needs when it fills up.
@@ -665,8 +664,69 @@ the list since then. Because a query is only known while compiling, the variable
 and a query cannot be stored in a field. `ToList()` makes a normal list of it. `Distinct`, `Union`, `Intersect`, `Except`,
 `GroupBy` and `ToDictionary` compare each value with all earlier ones, so they are slow for more than about a hundred.
 
-This is a synchronous lowering. Manual `IEnumerator` objects, coroutine
-scheduling, `yield` inside `try`/`finally`, and `async`/`await` are not supported.
+An iterator that returns `IEnumerable<T>` cannot have a `yield` inside `try`/`finally`.
+
+### 10.2 Enumerator objects
+
+A method with `yield` that returns `IEnumerator` or `IEnumerator<T>` gives a real object. It can be stored in a field, an
+array or a list, passed to other methods and behaviours, and used with `MoveNext`, `Current` and `Dispose`. Each call
+gives an object of its own, so any number of them can be busy at once, and the method can be virtual or call itself.
+
+```csharp
+private IEnumerator<int> Numbers(int count)
+{
+    for (int i = 0; i < count; i++)
+        yield return i;
+}
+
+IEnumerator<int> numbers = Numbers(4);
+while (numbers.MoveNext())
+    total += numbers.Current;
+```
+
+The object is an `object[]` with the address where the method goes on and the variables that it still needs there.
+`yield` inside `try`/`finally` and `using` works, and `Dispose` runs the `finally` blocks. Your own classes can implement
+`IEnumerator` as well.
+
+### 10.3 Coroutines
+
+`StartCoroutine`, `StopCoroutine` and `StopAllCoroutines` work as in Unity:
+
+```csharp
+private IEnumerator Fade(float seconds)
+{
+    for (float t = 0; t < seconds; t += Time.deltaTime)
+    {
+        _light.intensity = 1f - t / seconds;
+        yield return null;
+    }
+}
+
+public override void Interact() => StartCoroutine(Fade(2f));
+```
+
+| `yield return` | Goes on |
+| --- | --- |
+| `null`, or another value | in the next frame |
+| `new WaitForSeconds(2f)`, `new WaitForSecondsRealtime(2f)` | in the first frame after that time |
+| `new WaitUntil(() => ...)`, `new WaitWhile(() => ...)` | when the condition is true or false. It is asked once per frame |
+| `Other()`, `StartCoroutine(Other())`, or a `Coroutine` | when that coroutine has ended |
+
+`IEnumerator Start()` works, and so do `OnTrigger...`, `OnCollision...` and `OnMouse...` events that return `IEnumerator`.
+`other.StartCoroutine(...)` runs a coroutine on another behaviour. Coroutines stop when their GameObject becomes inactive,
+and go on when only the component is disabled.
+
+Every coroutine that waits uses one delayed event of VRChat per wait. A coroutine that waits for seconds therefore costs
+nothing in the meantime, and one that waits for a frame or a condition costs a little every frame.
+
+What is different from Unity:
+
+- `WaitForFixedUpdate`, `WaitForEndOfFrame` and classes that derive from `CustomYieldInstruction` are errors while compiling.
+  A class that implements `IEnumerator` can take the place of the last one;
+- the name in `StartCoroutine("Fade")` and `StopCoroutine("Fade")` has to be known while compiling;
+- a `throw` in a coroutine ends the event that runs it. In the part before the first `yield`, that includes the method
+  that called `StartCoroutine`;
+- coroutines only run for the local player, like all code. Sync the state that the others have to see.
 
 ---
 
@@ -974,8 +1034,9 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `catch` | The VM halts on an exception and has no unwinding |
 | No `checked` | Udon does not detect overflow |
 | A query or iterator cannot be stored in a field or returned from a longer method | It only exists while compiling; use `ToList()` |
-| No recursive or virtual methods with `yield` | The loop is placed where it is used |
-| No `IEnumerator` variables, `ToLookup` or comparers | Not implemented; reported as a compile error |
+| No recursive or virtual methods that return `IEnumerable<T>` with `yield` | The loop is placed where it is used. `IEnumerator<T>` has no such limit |
+| No `GetEnumerator()` of a collection, `ToLookup` or comparers | Not implemented; reported as a compile error |
+| No `WaitForFixedUpdate`, `WaitForEndOfFrame` or `CustomYieldInstruction` | Not implemented; reported as a compile error |
 | A `Stack<T>` or dictionary cannot be stored as `IEnumerable<T>` | Udon cannot tell at runtime which collection a variable holds |
 | An `object` that holds a struct, tuple or collection prints as `System.Object[]` | The array does not contain its C# type |
 | No record `GetHashCode`, own `PrintMembers` or own copy constructor | Not implemented; reported as a compile error |
@@ -983,7 +1044,7 @@ BetterUdon cannot add capabilities the runtime lacks.
 | An index past the end of a row in `int[,]` is not detected | Only the array that holds all elements checks its bounds |
 | No `is` test on an `object` for own structs, own enums and collections | They are arrays and numbers in Udon |
 | `list[i]` between `Count` and the capacity is not detected | A check would slow down every loop |
-| No `async` / `await` / coroutines / manual `IEnumerator` | No scheduler or coroutine runtime is provided |
+| No `async` / `await` | Not implemented; use a coroutine |
 | No runtime generic construction | Udon cannot instantiate a generic type at runtime |
 | No generic behaviour components | Unity component types cannot be generic |
 | No `unsafe`, threads or native code | Not exposed by Udon. `lock` runs its body, because nothing else runs at the same time |
@@ -1006,7 +1067,9 @@ The compiler reports these with the line in your code and the same advice.
 
 | Not supported | Use |
 | --- | --- |
-| `StartCoroutine`, `WaitForSeconds`, `async`, `Task`, `Thread` | `SendCustomEventDelayedSeconds` or `SendCustomEventDelayedFrames` |
+| `async`, `Task`, `Thread` | A coroutine, or `SendCustomEventDelayedSeconds` |
+| `WaitForFixedUpdate`, `WaitForEndOfFrame` | `yield return null` |
+| `CustomYieldInstruction` | `new WaitUntil(() => ...)`, or a class that implements `IEnumerator` |
 | `LinkedList<T>` | `List<T>`, `Queue<T>` or `Stack<T>` |
 | `SortedDictionary`, `SortedList`, `SortedSet`, `PriorityQueue` | `List<T>` with `Sort`, or `OrderBy` |
 | `ArrayList`, `Hashtable` | `List<object>`, `Dictionary<object, object>` |
@@ -1017,7 +1080,7 @@ The compiler reports these with the line in your code and the same advice.
 | `HashCode.Combine(a, b)` | `a * 31 + b` |
 | `Console`, `Environment` | `Debug.Log`, `Time.time`, `"\n"` |
 | `IComparer<T>`, `StringComparer` | A lambda in `Sort`, or changed keys such as `ToLowerInvariant()` |
-| `GetEnumerator` and `MoveNext` | `foreach` |
+| `list.GetEnumerator()` | `foreach` |
 | `GetInvocationList` | A `List<Action>` |
 | `HttpClient`, `Uri` | `VRCStringDownloader`, `VRCImageDownloader`, `VRCUrl` |
 | `PlayerPrefs`, `Resources` | `PlayerData`, a public field |

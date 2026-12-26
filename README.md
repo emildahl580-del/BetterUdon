@@ -41,6 +41,8 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
   method arguments as well as assignments.
 - **Iterators**: `yield return` and `yield break`, lowered to a resumable state machine, on behaviours, your own
   classes and extension methods.
+- **Coroutines**: `StartCoroutine`, `StopCoroutine`, `WaitForSeconds`, `WaitUntil`, nested coroutines, `IEnumerator Start()`,
+  and `IEnumerator` objects that you can store and pass on.
 - **LINQ**: `Where`, `Select`, `OrderBy`, `GroupBy`, `Join`, `First`, `Sum`, `ToList` and most other methods, and
   `from ... where ... select`. A chain of them compiles to one loop.
 - **Anonymous types**: `new { item.Name, item.Price }`.
@@ -216,6 +218,7 @@ This is the practical difference, not a marketing table:
 | No local functions | Local functions with captures |
 | No delegates or events | Method groups, lambdas, capturing closures, multicast events |
 | No iterators | `yield return` / `yield break` for `foreach` and LINQ |
+| No coroutines | `StartCoroutine`, `WaitForSeconds`, `WaitUntil` and the rest |
 | No LINQ | LINQ, compiled to loops |
 | No interface or virtual dispatch | Closed-world dispatch for methods, properties and indexers |
 | No cross-behaviour methods | Synchronous inlined calls with arguments and return values |
@@ -316,7 +319,7 @@ is no runtime generic construction — every instantiation must be visible at bu
 A method that calls itself, directly or through others, is found by the compiler and compiled once as a labelled
 block. Calls store a return address and jump; re-entry saves the caller's live slots on a growable heap stack. This
 also works for generic methods, `ref` and `out` parameters, other behaviours and `[NetworkCallable]` methods. A method
-with `yield` cannot call itself. `[RecursiveMethod]` is optional and compiles any method once instead of at every call.
+with `yield` can only call itself when it returns `IEnumerator`. `[RecursiveMethod]` is optional and compiles any method once instead of at every call.
 
 ### Delegates and events
 
@@ -330,7 +333,11 @@ shared between the method and its lambdas, as in C#: it moves into a small heap 
 
 An iterator is compiled into the method that loops over it as a resumable block. A heap state
 slot records the last `yield`; locals live on the heap. Nested loops, arguments and `yield break` are
-supported. Manual `IEnumerator` objects and async/coroutine scheduling are not.
+supported.
+
+A method with `yield` that returns `IEnumerator` gives an object with a resume address and the variables it still needs.
+Coroutines are these objects, and a small scheduler goes on with them through delayed events. Only behaviours that use
+coroutines contain it. See section 10 of the [technical documentation](Documentation~/index.md).
 
 ### Interfaces, inheritance and dispatch
 
@@ -407,7 +414,8 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 - No `catch`: Udon halts a behaviour on an exception and does not unwind. `throw new ...` logs the message as an error
   and ends the event. The behaviour keeps working, but a behaviour that called this one continues after the call, and
   `finally` and `using` blocks of calling methods do not run.
-- No `async` / `await`, coroutine scheduling or manual `IEnumerator` objects.
+- No `async` / `await`. Use a coroutine. In coroutines, `WaitForFixedUpdate`, `WaitForEndOfFrame` and
+  `CustomYieldInstruction` are not supported.
 - No runtime generics or generic behaviour components.
 - No `unsafe`, threads or native code.
 - `record struct` needs C# 10 and list patterns need C# 11; the project compiles as C# 9, so those
@@ -434,8 +442,8 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 - A LINQ query and the values of a method with `yield` can be used by `foreach`, by LINQ, as the argument of a .NET
   method, and as the value of a new variable. To store them in a field, pass them to your own method or return them from
   a longer method, add `.ToList()`. A method that only returns a query works. A method with `yield` cannot call itself
-  or be virtual.
-- `ToLookup`, comparers and `IEnumerator` variables are not supported. `Sum` does not notice overflow, and `Zip` reads
+  or be virtual, unless it returns `IEnumerator`.
+- `ToLookup`, comparers and the `GetEnumerator()` of a collection are not supported. `Sum` does not notice overflow, and `Zip` reads
   the second collection completely before it starts.
 - A `Stack<T>`, a dictionary, and its `Keys` and `Values` cannot be stored as `IEnumerable<T>`. Use `.ToList()`.
 - Finalizers are not supported on your own classes. A struct cannot be stored as an interface that a class

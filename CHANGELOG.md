@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- Coroutines: `StartCoroutine`, `StopCoroutine` and `StopAllCoroutines`, on this and on other behaviours, with
+  `yield return null`, `WaitForSeconds`, `WaitForSecondsRealtime`, `WaitUntil`, `WaitWhile`, and other coroutines to wait
+  for. `IEnumerator Start()` works too.
+- `IEnumerator` and `IEnumerator<T>` objects from methods with `yield`: `MoveNext`, `Current` and `Dispose`, in variables,
+  fields, arrays and lists. These methods can be virtual or call themselves, and can use `yield` inside `try`/`finally`.
+
+## Unreleased
+
 ### Fixed
 
 - Assigning a part of a Unity struct, such as `point.x = 5f`, could change every later `default(Vector3)` and the
