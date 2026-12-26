@@ -96,6 +96,9 @@ namespace BetterUdon.Editor
             if (isExtensionCall)
                 method = UnreduceExtension(method);
 
+            if (IsLinq(method))
+                return EmitLinqResult(method, invocation);
+
             if (IsCompilerIntrinsic(method))
                 return EmitIntrinsic(method, invocation, forcedReceiver);
 
@@ -1369,6 +1372,29 @@ namespace BetterUdon.Editor
             }
         }
 
+        /// <summary><c>new Bag { "a", "b" }</c> calls <c>Add</c> for each value.</summary>
+        private void EmitInitializerAdd(Slot target, IMethodSymbol add, ExpressionSyntax expression)
+        {
+            List<ExpressionSyntax> values = expression is InitializerExpressionSyntax several
+                ? several.Expressions.ToList()
+                : new List<ExpressionSyntax> { expression };
+            List<Slot> arguments = new List<Slot>();
+
+            for (int i = 0; i < add.Parameters.Length; i++)
+            {
+                IParameterSymbol parameter = add.Parameters[i];
+                ITypeSymbol parameterType = Substitute(parameter.Type);
+                arguments.Add(i < values.Count
+                    ? CopyToTemporary(ConvertTo(EmitCollectionArgument(values[i], parameterType), parameterType))
+                    : EmitDefaultArgument(parameter, parameterType));
+            }
+
+            if (UdonTypeSystem.IsUserClass(target.Type))
+                EmitObjectCall(add, target, arguments, expression);
+            else
+                InlineMethod(add, target, arguments, expression);
+        }
+
         private void ApplyInitializer(Slot target, ITypeSymbol type, InitializerExpressionSyntax initializer)
         {
             StructLayout layout = GetStructLayout(type);
@@ -1377,6 +1403,12 @@ namespace BetterUdon.Editor
 
             foreach (ExpressionSyntax expression in initializer.Expressions)
             {
+                if (ModelFor(expression).GetCollectionInitializerSymbolInfo(expression).Symbol is IMethodSymbol { ReducedFrom: null } add)
+                {
+                    EmitInitializerAdd(target, add, expression);
+                    continue;
+                }
+
                 if (!(expression is AssignmentExpressionSyntax assignment) || assignment.Left is ImplicitElementAccessSyntax)
                 {
                     AddError("This initializer entry is not supported. Assign it after creating the object.", expression);

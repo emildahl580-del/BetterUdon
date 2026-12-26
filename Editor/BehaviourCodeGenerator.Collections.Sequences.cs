@@ -25,7 +25,8 @@ namespace BetterUdon.Editor
 
         private static bool TryGetHashSetElementType(ITypeSymbol type, out ITypeSymbol elementType)
         {
-            return TryGetSingleTypeArgument(type, "System.Collections.Generic.HashSet<T>", out elementType);
+            return TryGetSingleTypeArgument(type, "System.Collections.Generic.HashSet<T>", out elementType) ||
+                   TryGetSingleTypeArgument(type, "System.Collections.Generic.ISet<T>", out elementType);
         }
 
         private static bool TryGetSingleTypeArgument(ITypeSymbol type, string definition, out ITypeSymbol elementType)
@@ -56,7 +57,7 @@ namespace BetterUdon.Editor
         {
             result = null;
 
-            if (method.IsStatic || !TryGetHashSetElementType(method.ContainingType, out ITypeSymbol elementType))
+            if (method.IsStatic || !TryGetHashSetElementType(OwnerOf(method, invocation), out ITypeSymbol elementType))
                 return false;
 
             Slot set = EmitCallReceiver(invocation);

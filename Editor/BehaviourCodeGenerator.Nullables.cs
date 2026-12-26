@@ -136,6 +136,17 @@ namespace BetterUdon.Editor
                     result = EmitToString(printed, underlying, _stringType);
                     return true;
 
+                case "ToString" when arguments.Count == 0:
+                    result = Concatenate(ConstantSlot(_stringType, string.Empty), EmitText(EmitExpression(memberAccess.Expression), invocation), invocation);
+                    return true;
+
+                case "Equals" when arguments.Count == 1 && SymbolEqualityComparer.Default.Equals(StripNullable(GetType(arguments[0].Expression)), underlying):
+                {
+                    Slot left = CopyToTemporary(EmitExpression(memberAccess.Expression));
+                    result = EmitNullableEquality(left, CopyToTemporary(EmitExpression(arguments[0].Expression)), underlying, invocation);
+                    return true;
+                }
+
                 default:
                     AddError($"'{method.Name}' is not supported on a nullable value. Use '.Value' after checking '.HasValue'.", invocation);
                     result = NewSlot(method.ReturnType, "bad");

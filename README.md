@@ -38,7 +38,13 @@ iterators, and no synchronous cross-behaviour calls. BetterUdon compiles a much 
   `ref`/`out` parameters, method groups, capturing
   lambdas, `+=`/`-=`, multicast events and cross-behaviour targets. Lambdas work as constructor and
   method arguments as well as assignments.
-- **Iterators**: `yield return` and `yield break`, lowered to a resumable state machine.
+- **Iterators**: `yield return` and `yield break`, lowered to a resumable state machine, on behaviours, your own
+  classes and extension methods.
+- **LINQ**: `Where`, `Select`, `OrderBy`, `GroupBy`, `Join`, `First`, `Sum`, `ToList` and most other methods, and
+  `from ... where ... select`. A chain of them compiles to one loop.
+- **Anonymous types**: `new { item.Name, item.Price }`.
+- **Interfaces of collections**: variables and parameters of type `IEnumerable<T>`, `IReadOnlyList<T>`, `IList<T>`,
+  `IDictionary<K,V>` and similar.
 - **Interfaces and inheritance**: virtual, override, abstract and interface calls for methods,
   properties and indexers, resolved against the behaviours and classes in the project.
 - **Pattern matching**: type, declaration, property, tuple, relational, `and`/`or`/`not` and `var`
@@ -214,7 +220,8 @@ This is the practical difference, not a marketing table:
 | No `ref` / `out` | `ref`, `out`, `in`, `out var`, copy-in/copy-back |
 | No local functions | Local functions with captures |
 | No delegates or events | Method groups, lambdas, capturing closures, multicast events |
-| No iterators | `yield return` / `yield break` for direct `foreach` |
+| No iterators | `yield return` / `yield break` for `foreach` and LINQ |
+| No LINQ | LINQ, compiled to loops |
 | No interface or virtual dispatch | Closed-world dispatch for methods, properties and indexers |
 | No cross-behaviour methods | Synchronous inlined calls with arguments and return values |
 | No multiple behaviours per object | Several behaviours, including duplicates of the same type |
@@ -326,7 +333,7 @@ shared between the method and its lambdas, as in C#: it moves into a small heap 
 
 ### Iterators
 
-An iterator used directly by `foreach` is compiled into the caller as a resumable block. A heap state
+An iterator is compiled into the method that loops over it as a resumable block. A heap state
 slot records the last `yield`; locals live on the heap. Nested loops, arguments and `yield break` are
 supported. Manual `IEnumerator` objects and async/coroutine scheduling are not.
 
@@ -427,6 +434,13 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
   its row reads the next row; Udon only stops when the index is outside the whole grid.
 - A struct, tuple or collection prints as in C# when the compiler knows its type. In a variable of type `object` it
   prints as `System.Object[]`.
+- A LINQ query and the values of a method with `yield` can be used by `foreach`, by LINQ, as the argument of a .NET
+  method, and as the value of a new variable. To store them in a field, pass them to your own method or return them from
+  a longer method, add `.ToList()`. A method that only returns a query works. A method with `yield` cannot call itself
+  or be virtual.
+- `ToLookup`, comparers and `IEnumerator` variables are not supported. `Sum` does not notice overflow, and `Zip` reads
+  the second collection completely before it starts.
+- A `Stack<T>`, a dictionary, and its `Keys` and `Values` cannot be stored as `IEnumerable<T>`. Use `.ToList()`.
 - Finalizers are not supported on your own classes. A struct cannot be stored as an interface that a class
   implements too. A method that calls itself, on this or another object, needs `[RecursiveMethod]`, unless the call is
   virtual or goes through an interface.

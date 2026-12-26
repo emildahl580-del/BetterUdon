@@ -8,7 +8,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace BetterUdon.Editor
 {
     /// <summary>
-    /// Synchronous iterator support for <c>foreach</c> over a direct call to a local iterator method.
+    /// Methods with <c>yield</c>, for <c>foreach</c> and LINQ.
     ///
     /// The iterator body is compiled into the caller as a resumable block. A state slot records which
     /// <c>yield return</c> was reached, and the method's locals live on the heap, so a later
@@ -24,9 +24,8 @@ namespace BetterUdon.Editor
             public ITypeSymbol ElementType;
             public string ValueLabel;
             public string EndLabel;
-            public Dictionary<YieldStatementSyntax, int> States;
-            public Dictionary<YieldStatementSyntax, string> ResumeLabels;
-            public HashSet<YieldStatementSyntax> BreakStatements;
+            public readonly Dictionary<YieldStatementSyntax, int> States = new Dictionary<YieldStatementSyntax, int>();
+            public readonly Dictionary<YieldStatementSyntax, string> ResumeLabels = new Dictionary<YieldStatementSyntax, string>();
         }
 
         private readonly Stack<IteratorContext> _iteratorContexts = new Stack<IteratorContext>();
@@ -34,33 +33,23 @@ namespace BetterUdon.Editor
         private IteratorContext CurrentIterator =>
             _iteratorContexts.Count > 0 ? _iteratorContexts.Peek() : null;
 
-        private bool TryEmitForEachIterator(CommonForEachStatementSyntax forEachStatement)
+        /// <summary>
+        /// The values that a method with <c>yield</c> produces. Its parameters are in scope already.
+        /// </summary>
+        private Query BuildIterator(IMethodSymbol method, SyntaxNode node)
         {
-            if (!(forEachStatement.Expression is InvocationExpressionSyntax invocation))
-                return false;
+            ITypeSymbol elementType = method.ReturnType is INamedTypeSymbol { IsGenericType: true } type
+                ? Substitute(type.TypeArguments[0])
+                : _objectType;
 
-            IMethodSymbol method = GetSymbolInfo(invocation).Symbol as IMethodSymbol;
-            if (method == null || method.DeclaringSyntaxReferences.Length == 0)
-                return false;
+            return new Query { ElementType = elementType, Each = body => EmitIterator(method, elementType, body) };
+        }
 
-            if (!TryGetIteratorElementType(method.ReturnType, out ITypeSymbol elementType))
-                return false;
-
-            MethodDeclarationSyntax declaration = method.DeclaringSyntaxReferences
-                .Select(reference => reference.GetSyntax())
-                .OfType<MethodDeclarationSyntax>()
-                .FirstOrDefault();
-
-            if (declaration?.Body == null)
-                return false;
-
-            List<YieldStatementSyntax> yields = declaration.Body.DescendantNodes()
-                .OfType<YieldStatementSyntax>()
+        private void EmitIterator(IMethodSymbol method, ITypeSymbol elementType, Action<Slot> emitBody)
+        {
+            List<YieldStatementSyntax> yields = FindYields(method)
                 .Where(yield => yield.ReturnOrBreakKeyword.IsKind(SyntaxKind.ReturnKeyword))
                 .ToList();
-
-            if (yields.Count == 0)
-                return false;
 
             IteratorContext context = new IteratorContext
             {
@@ -69,11 +58,6 @@ namespace BetterUdon.Editor
                 ElementType = elementType,
                 ValueLabel = NewLabel("iterValue"),
                 EndLabel = NewLabel("iterEnd"),
-                States = new Dictionary<YieldStatementSyntax, int>(),
-                ResumeLabels = new Dictionary<YieldStatementSyntax, string>(),
-                BreakStatements = new HashSet<YieldStatementSyntax>(
-                    declaration.Body.DescendantNodes().OfType<YieldStatementSyntax>()
-                        .Where(yield => yield.ReturnOrBreakKeyword.IsKind(SyntaxKind.BreakKeyword)))
             };
 
             for (int i = 0; i < yields.Count; i++)
@@ -85,102 +69,28 @@ namespace BetterUdon.Editor
             Copy(IntConstant(0), context.State);
             EmitDefaultValue(context.Current, elementType);
 
-            if (!TryEmitIteratorArguments(method, invocation, out Slot[] parameterSlots))
-                return true;
+            string loopLabel = NewLabel("iterLoop");
+            _asm.MarkLabel(loopLabel);
+
+            foreach (YieldStatementSyntax yield in yields)
+            {
+                string next = NewLabel("iterNextState");
+                _asm.JumpIfFalse(EmitBinaryOperator(context.State, IntConstant(context.States[yield]), _intType, "op_Equality",
+                    _boolType, yield), next);
+                _asm.Jump(context.ResumeLabels[yield]);
+                _asm.MarkLabel(next);
+            }
 
             _iteratorContexts.Push(context);
+            EmitMethodBody(method, new ReturnContext { EndLabel = context.EndLabel });
+            _iteratorContexts.Pop();
+            _asm.Jump(context.EndLabel);
 
-            try
-            {
-                using (PushScope())
-                {
-                    for (int i = 0; i < method.Parameters.Length && i < parameterSlots.Length; i++)
-                    {
-                        IParameterSymbol parameter = method.OriginalDefinition.Parameters[i];
-                        Slot slot = DeclareLocal(parameter, Substitute(method.Parameters[i].Type), parameter.Name);
-                        Copy(ConvertTo(parameterSlots[i], slot.Type), slot);
-                        BoxIfCaptured(parameter);
-                    }
-
-                    Action<Slot> bindElement = DeclareLoopVariable(forEachStatement);
-
-                    string loopLabel = NewLabel("iterLoop");
-                    _asm.MarkLabel(loopLabel);
-
-                    foreach (YieldStatementSyntax yield in yields)
-                    {
-                        Slot isState = EmitBinaryOperator(context.State, IntConstant(context.States[yield]),
-                            _intType, "op_Equality", _boolType, yield);
-                        string next = NewLabel("iterNextState");
-                        _asm.JumpIfFalse(isState, next);
-                        _asm.Jump(context.ResumeLabels[yield]);
-                        _asm.MarkLabel(next);
-                    }
-
-                    ReturnContext returnContext = new ReturnContext { EndLabel = context.EndLabel };
-                    EmitMethodBody(method, returnContext);
-                    _asm.Jump(context.EndLabel);
-
-                    _asm.MarkLabel(context.ValueLabel);
-                    bindElement(context.Current);
-
-                    PushLoop(context.EndLabel, loopLabel);
-                    EmitStatement(forEachStatement.Statement);
-                    _loops.Pop();
-
-                    _asm.Jump(loopLabel);
-                    _asm.MarkLabel(context.EndLabel);
-                }
-            }
-            finally
-            {
-                _iteratorContexts.Pop();
-            }
-
-            return true;
-        }
-
-        private bool TryEmitIteratorArguments(IMethodSymbol method, InvocationExpressionSyntax invocation, out Slot[] arguments)
-        {
-            arguments = new Slot[method.Parameters.Length];
-            int lastSideEffect = LastSideEffect(invocation.ArgumentList);
-
-            for (int i = 0; i < invocation.ArgumentList.Arguments.Count && i < arguments.Length; i++)
-                arguments[i] = Hold(EmitExpression(invocation.ArgumentList.Arguments[i].Expression), i < lastSideEffect);
-
-            for (int i = 0; i < arguments.Length; i++)
-            {
-                if (arguments[i] != null)
-                    continue;
-
-                if (method.Parameters[i].HasExplicitDefaultValue)
-                {
-                    arguments[i] = EmitConstant(null, method.Parameters[i].ExplicitDefaultValue,
-                        Substitute(method.Parameters[i].Type));
-                    continue;
-                }
-
-                AddError($"Missing argument for iterator parameter '{method.Parameters[i].Name}'.", invocation);
-                return false;
-            }
-
-            return true;
-        }
-
-        private static bool TryGetIteratorElementType(ITypeSymbol type, out ITypeSymbol elementType)
-        {
-            elementType = null;
-
-            if (!(type is INamedTypeSymbol named) || !named.IsGenericType || named.TypeArguments.Length != 1)
-                return false;
-
-            string definition = named.ConstructedFrom?.ToDisplayString();
-            if (definition != "System.Collections.Generic.IEnumerable<T>" &&
-                definition != "System.Collections.Generic.IEnumerator<T>")
-                return false;
-
-            elementType = named.TypeArguments[0];
-            return true;
+            // A 'yield' in here belongs to the method that contains the loop.
+            _asm.MarkLabel(context.ValueLabel);
+            emitBody(context.Current);
+            _asm.Jump(loopLabel);
+            _asm.MarkLabel(context.EndLabel);
         }
 
         private void EmitYield(YieldStatementSyntax yield)
@@ -189,7 +99,8 @@ namespace BetterUdon.Editor
 
             if (context == null)
             {
-                AddError("'yield' is only supported inside an iterator method used directly by foreach.", yield);
+                AddError("The values of a method with 'yield' can only be used by a 'foreach' or by LINQ, such as .ToList(). " +
+                         "The method cannot be virtual or part of an interface.", yield);
                 return;
             }
 

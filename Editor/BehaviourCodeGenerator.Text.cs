@@ -29,6 +29,9 @@ namespace BetterUdon.Editor
 
         private Slot EmitCompiledText(Slot value, SyntaxNode node)
         {
+            if (IsListInterface(value.Type, out _) || IsDictionaryInterface(value.Type) || IsSetInterface(value.Type))
+                AddError($"A '{value.Type.Name}' cannot be printed, because Udon does not know which collection it is.", node);
+
             if (value.Type.IsValueType && !UdonTypeSystem.IsNullable(value.Type, out _))
                 return EmitStructText(value, node);
 
@@ -48,6 +51,9 @@ namespace BetterUdon.Editor
         private Slot EmitStructText(Slot value, SyntaxNode node)
         {
             INamedTypeSymbol type = (INamedTypeSymbol)value.Type;
+
+            if (IsAnonymousTuple(type))
+                return EmitAnonymousText(value, type, node);
 
             if (type.IsTupleType)
             {

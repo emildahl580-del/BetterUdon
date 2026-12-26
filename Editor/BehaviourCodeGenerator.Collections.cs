@@ -44,7 +44,7 @@ namespace BetterUdon.Editor
 
         private bool TryGetListElementType(ITypeSymbol type, out ITypeSymbol elementType)
         {
-            return IsListType(type, out elementType);
+            return IsListType(type, out elementType) || IsListInterface(type, out elementType);
         }
 
         /// <summary>
@@ -289,6 +289,9 @@ namespace BetterUdon.Editor
             if (UdonTypeSystem.IsUserStruct(type))
                 return EmitStructEquality(left, right, type, false, node);
 
+            if (UdonTypeSystem.IsNullable(type, out ITypeSymbol underlying))
+                return EmitNullableEquality(left, right, underlying, node);
+
             if (IsAlwaysObject(type))
                 return EmitObjectEquality(left, right, type, node);
 
@@ -303,6 +306,18 @@ namespace BetterUdon.Editor
                 return EmitBinaryOperator(left, right, _objectType, "op_Equality", _boolType, node);
 
             return EmitBinaryOperator(left, right, type, "op_Equality", _boolType, node);
+        }
+
+        private Slot EmitNullableEquality(Slot left, Slot right, ITypeSymbol underlying, SyntaxNode node)
+        {
+            Slot hasLeft = EmitIsNotNull(left, node);
+            Slot hasRight = EmitIsNotNull(right, node);
+            Slot result = CopyToTemporary(EmitBinaryOperator(hasLeft, hasRight, _boolType, "op_Equality", _boolType, node));
+
+            EmitWhen(hasLeft, () => EmitWhen(hasRight, () =>
+                Copy(EmitValueEquality(Rebox(left, underlying), Rebox(right, underlying), underlying, node), result)));
+
+            return result;
         }
 
         /// <summary>
@@ -352,7 +367,7 @@ namespace BetterUdon.Editor
         {
             result = null;
 
-            if (method.IsStatic || !TryGetListElementType(method.ContainingType, out ITypeSymbol elementType))
+            if (method.IsStatic || !TryGetListElementType(OwnerOf(method, invocation), out ITypeSymbol elementType))
                 return false;
 
             Slot list = EmitCallReceiver(invocation);
@@ -512,6 +527,12 @@ namespace BetterUdon.Editor
 
                 case "Capacity":
                     return ArrayLength(ListItems(list));
+
+                case "Key":
+                    return ReadGroupKey(list, Substitute(property.Type));
+
+                case "IsReadOnly" when IsListType(list.Type, out _):
+                    return ConstantSlot(_boolType, false);
 
                 default:
                     AddError($"List<T>.{property.Name} is not supported by the BetterUdon compiler.", access);

@@ -809,6 +809,10 @@ namespace BetterUdon.Editor
                 ITypeSymbol type = Substitute(localSymbol?.Type ?? declaredType);
 
                 if (localSymbol == null) continue;
+
+                if (TryDeclareQuery(localSymbol, declarator.Initializer?.Value, declarator))
+                    continue;
+
                 Slot slot = DeclareLocal(localSymbol, type, declarator.Identifier.ValueText);
 
                 // The Udon heap is shared between invocations of the same program, so locals have to be

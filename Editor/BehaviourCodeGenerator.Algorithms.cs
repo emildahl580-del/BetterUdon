@@ -46,6 +46,24 @@ namespace BetterUdon.Editor
             return sequence != null;
         }
 
+        private bool TryGetItemType(ITypeSymbol type, out ITypeSymbol elementType)
+        {
+            if (type is IArrayTypeSymbol { Rank: 1 } array)
+            {
+                elementType = array.ElementType;
+                return true;
+            }
+
+            if (TryGetDictionaryCollectionTypes(type, out ITypeSymbol keyType, out ITypeSymbol valueType, out bool keys))
+            {
+                elementType = keys ? keyType : valueType;
+                return true;
+            }
+
+            return TryGetListElementType(type, out elementType) || TryGetQueueElementType(type, out elementType) ||
+                   TryGetHashSetElementType(type, out elementType);
+        }
+
         private LValue ItemAt(Sequence sequence, Slot index) =>
             new ArrayElementLValue(this, sequence.Items, index, MakeArrayType(sequence.ElementType), sequence.ElementType);
 
@@ -554,6 +572,15 @@ namespace BetterUdon.Editor
             if (IsNumericType(type))
                 return EmitNumericCompare(left, right, type, node);
 
+            if (type.SpecialType == SpecialType.System_Boolean || type.TypeKind == TypeKind.Enum)
+                return EmitNumericCompare(ToNumber(left, node), ToNumber(right, node), _intType, node);
+
+            if (UdonTypeSystem.IsNullable(type, out ITypeSymbol underlying))
+                return EmitNullableCompare(left, right, underlying, node);
+
+            if (type is INamedTypeSymbol { IsTupleType: true } tuple)
+                return EmitTupleCompare(left, right, tuple, node);
+
             IMethodSymbol implementation = type.AllInterfaces
                 .Where(candidate => candidate.ConstructedFrom?.ToDisplayString() == "System.IComparable<T>" &&
                                     SymbolEqualityComparer.Default.Equals(candidate.TypeArguments[0], type))
@@ -562,13 +589,57 @@ namespace BetterUdon.Editor
 
             if (implementation == null || !UdonTypeSystem.HasLayout(type))
             {
-                AddError($"'{type.Name}' has no order for Sort(). Pass a comparison: Sort((a, b) => ...).", node);
+                AddError($"'{type.Name}' has no order. Sort by a number or a text of it, or pass a comparison: Sort((a, b) => ...).", node);
                 return IntConstant(0);
             }
 
             return UdonTypeSystem.IsUserClass(type)
                 ? EmitObjectCall(implementation, left, new List<Slot> { right }, node)
                 : InlineMethod(implementation, left, new List<Slot> { right }, node);
+        }
+
+        /// <summary>A bool or an enum as an <c>int</c>.</summary>
+        private Slot ToNumber(Slot value, SyntaxNode node)
+        {
+            if (value.Type.SpecialType != SpecialType.System_Boolean)
+                return ConvertTo(value, _intType);
+
+            Slot number = CopyToTemporary(IntConstant(0));
+            string falseLabel = NewLabel("isFalse");
+            _asm.JumpIfFalse(value, falseLabel);
+            Copy(IntConstant(1), number);
+            _asm.MarkLabel(falseLabel);
+            return number;
+        }
+
+        /// <summary>Null comes before all values.</summary>
+        private Slot EmitNullableCompare(Slot left, Slot right, ITypeSymbol underlying, SyntaxNode node)
+        {
+            Slot hasLeft = EmitIsNotNull(left, node);
+            Slot hasRight = EmitIsNotNull(right, node);
+            Slot order = CopyToTemporary(EmitNumericCompare(ToNumber(hasLeft, node), ToNumber(hasRight, node), _intType, node));
+            string endLabel = NewLabel("compareNull");
+            _asm.JumpIfFalse(hasLeft, endLabel);
+            _asm.JumpIfFalse(hasRight, endLabel);
+            Copy(EmitCompare(Rebox(left, underlying), Rebox(right, underlying), underlying, node), order);
+            _asm.MarkLabel(endLabel);
+            return order;
+        }
+
+        /// <summary>The first element that differs decides.</summary>
+        private Slot EmitTupleCompare(Slot left, Slot right, INamedTypeSymbol type, SyntaxNode node)
+        {
+            Slot order = NewSlot(_intType, "compare");
+            string endLabel = NewLabel("compareTuple");
+
+            foreach (IFieldSymbol element in type.TupleElements)
+            {
+                Copy(EmitCompare(ReadStructField(left, type, element), ReadStructField(right, type, element), Substitute(element.Type), node), order);
+                _asm.JumpIfFalse(EmitBinaryOperator(order, IntConstant(0), _intType, "op_Equality", _boolType, node), endLabel);
+            }
+
+            _asm.MarkLabel(endLabel);
+            return order;
         }
 
         #endregion

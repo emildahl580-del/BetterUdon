@@ -30,7 +30,7 @@ namespace BetterUdon.Editor
             if (!(type is INamedTypeSymbol named) || !named.IsGenericType || named.TypeArguments.Length != 2)
                 return false;
 
-            if (named.ConstructedFrom?.ToDisplayString() != "System.Collections.Generic.Dictionary<TKey, TValue>")
+            if (named.ConstructedFrom?.ToDisplayString() != "System.Collections.Generic.Dictionary<TKey, TValue>" && !IsDictionaryInterface(type))
                 return false;
 
             keyType = named.TypeArguments[0];
@@ -538,7 +538,7 @@ namespace BetterUdon.Editor
             result = null;
 
             if (method.IsStatic ||
-                !TryGetDictionaryTypes(method.ContainingType, out ITypeSymbol keyType, out ITypeSymbol valueType))
+                !TryGetDictionaryTypes(OwnerOf(method, invocation), out ITypeSymbol keyType, out ITypeSymbol valueType))
                 return false;
 
             Slot dictionary = EmitCallReceiver(invocation);
@@ -681,6 +681,9 @@ namespace BetterUdon.Editor
 
             if (property.Name == "Capacity")
                 return ArrayLength(DictionaryKeys(dictionary));
+
+            if (IsDictionaryInterface(dictionary.Type) && (property.Name == "Keys" || property.Name == "Values"))
+                return EmitDictionaryPart(dictionary, property, access);
 
             if (property.Name == "Keys")
                 return CreateDictionaryCollection(dictionary, property.Type, true);

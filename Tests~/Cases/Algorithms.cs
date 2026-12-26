@@ -159,7 +159,7 @@ public class SearchingLists : BetterUdonBehaviour
     }
 }
 
-[ExpectCompileError("has no order for Sort()")]
+[ExpectCompileError("has no order")]
 public class SortWithoutOrderIsRejected : BetterUdonBehaviour
 {
     public void Run() { new List<Vector3>().Sort(); }

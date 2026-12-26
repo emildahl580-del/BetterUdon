@@ -169,6 +169,10 @@ namespace BetterUdon.Editor
             if (method.IsGenericMethod)
                 method = method.ConstructedFrom.Construct(method.TypeArguments.Select(Substitute).ToArray());
 
+            // The caller finds the array itself, because nothing converts the result of a delegate.
+            if (IsListInterface(Substitute(invoke.ReturnType), out _) && !TryGetListElementType(Substitute(method.ReturnType), out _))
+                AddError($"'{value}' returns another type than the delegate. Use a lambda: x => {method.Name}(x).", node);
+
             if (HasNoInstance(method))
                 return true;
 
@@ -176,7 +180,7 @@ namespace BetterUdon.Editor
 
             if (!isObject && !DerivesFromBetterUdon(method.ContainingType))
             {
-                AddError($"Delegate target '{method.Name}' must belong to a BetterUdon behaviour or a class.", node);
+                AddError($"Delegate target '{method.Name}' must belong to a BetterUdon behaviour or a class. Use a lambda.", node);
                 return false;
             }
 
@@ -882,6 +886,8 @@ namespace BetterUdon.Editor
                     value = EmitObjectCall(method, target, arguments, node);
                 else if (isInlined && IsRecursiveMethod(method))
                     value = EmitRecursiveCall(method, target, arguments, node);
+                else if (!IsUserDefinedMethod(method) && method.DeclaringSyntaxReferences.Length == 0)
+                    value = EmitStaticExtern(method, arguments);
                 else if (isInlined)
                     value = InlineMethod(method, target, arguments, node);
                 else
@@ -904,6 +910,21 @@ namespace BetterUdon.Editor
             block.Locals.RemoveRange(dispatcher.SharedLocals, block.Locals.Count - dispatcher.SharedLocals);
             _currentBlock = null;
             dispatcher.Code.AddRange(TakeLines(start));
+        }
+
+        /// <summary>Calls a .NET or Unity method that is used as a delegate, such as <c>Mathf.Abs</c>.</summary>
+        private Slot EmitStaticExtern(IMethodSymbol method, List<Slot> arguments)
+        {
+            for (int i = 0; i < arguments.Count; i++)
+                _asm.Push(ConvertTo(PrintsArguments(method) ? EmitPrintable(arguments[i], null) : arguments[i], method.Parameters[i].Type));
+
+            Slot result = method.ReturnsVoid ? null : NewSlot(method.ReturnType, "called");
+
+            if (result != null)
+                _asm.Push(result);
+
+            Extern(UdonExternSignatures.Method(method), $"call to '{method.Name}'");
+            return result;
         }
 
         private void FinishDelegateDispatchers()
