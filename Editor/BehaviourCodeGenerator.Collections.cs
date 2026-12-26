@@ -55,6 +55,7 @@ namespace BetterUdon.Editor
         private List<Slot> EmitCollectionArguments(InvocationExpressionSyntax invocation, IMethodSymbol method)
         {
             List<Slot> arguments = new List<Slot>(invocation.ArgumentList.Arguments.Count);
+            int lastSideEffect = LastSideEffect(invocation.ArgumentList);
 
             for (int i = 0; i < invocation.ArgumentList.Arguments.Count; i++)
             {
@@ -63,7 +64,7 @@ namespace BetterUdon.Editor
                     ? Substitute(method.Parameters[i].Type)
                     : null;
 
-                arguments.Add(EmitCollectionArgument(expression, parameterType));
+                arguments.Add(Hold(EmitCollectionArgument(expression, parameterType), i < lastSideEffect));
             }
 
             return arguments;
@@ -317,7 +318,7 @@ namespace BetterUdon.Editor
             if (!(invocation.Expression is MemberAccessExpressionSyntax memberAccess))
                 return false;
 
-            Slot list = EmitExpression(memberAccess.Expression);
+            Slot list = EmitCallReceiver(memberAccess.Expression, invocation);
 
             if (list == null)
                 return false;

@@ -162,7 +162,10 @@ namespace BetterUdon.Editor
 
             // Udon exposes unary operators with a single operand, e.g.
             // SystemInt32.__op_UnaryMinus__SystemInt32__SystemInt32
-            string paramStr = unary ? $"__{operandName}" : $"__{operandName}_{operandName}";
+            // The shift count is always an int, whatever is being shifted.
+            bool isShift = roslynName == "op_LeftShift" || roslynName == "op_RightShift";
+            string rightName = isShift ? "SystemInt32" : operandName;
+            string paramStr = unary ? $"__{operandName}" : $"__{operandName}_{rightName}";
             string returnStr = "__" + UdonTypeSystem.GetUdonTypeName(returnType);
 
             return $"{typeName}.__{udonName}{paramStr}{returnStr}";

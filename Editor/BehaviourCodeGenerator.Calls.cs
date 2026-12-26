@@ -56,6 +56,13 @@ namespace BetterUdon.Editor
 
         private Slot EmitInvocation(InvocationExpressionSyntax invocation)
         {
+            // The receiver of 'a?.M()' belongs to this call only, not to calls inside its arguments or
+            // its inlined body.
+            Slot forcedReceiver = _forcedReceiver;
+            bool hasForcedReceiver = _hasForcedReceiver;
+            _forcedReceiver = null;
+            _hasForcedReceiver = false;
+
             IMethodSymbol method = GetSymbolInfo(invocation).Symbol as IMethodSymbol;
             if (method == null)
             {
@@ -73,16 +80,16 @@ namespace BetterUdon.Editor
                 method = method.ReducedFrom;
 
             if (IsCompilerIntrinsic(method))
-                return EmitIntrinsic(method, invocation);
+                return EmitIntrinsic(method, invocation, forcedReceiver);
 
             if (TryEmitInstantiate(method, invocation, out Slot instantiateResult))
                 return instantiateResult;
 
-            if (method.IsGenericMethod && TryEmitGenericUnityMethod(method, invocation, out Slot genericResult))
+            if (method.IsGenericMethod && TryEmitGenericUnityMethod(method, invocation, forcedReceiver, out Slot genericResult))
                 return genericResult;
 
             if (IsDelegateInvoke(method))
-                return EmitDelegateInvocation(method, invocation);
+                return EmitDelegateInvocation(method, invocation, forcedReceiver);
 
             if (TryEmitListMethod(method, invocation, out Slot listResult))
                 return listResult;
@@ -122,9 +129,11 @@ namespace BetterUdon.Editor
             List<Slot> arguments = new List<Slot>(invocation.ArgumentList.Arguments.Count);
             Slot instance = null;
 
-            if (_hasForcedReceiver)
+            int lastSideEffect = LastSideEffect(invocation.ArgumentList);
+
+            if (hasForcedReceiver)
             {
-                instance = _forcedReceiver;
+                instance = forcedReceiver;
             }
             else if (!method.IsStatic && method.ContainingType != null && GetFullName(method.ContainingType) != "BetterUdon.BetterUdonBehaviour")
             {
@@ -132,6 +141,8 @@ namespace BetterUdon.Editor
                     instance = EmitStructContainer(memberAccess.Expression, method.ContainingType);
                 else
                     instance = MaybeCloneStruct(_thisSlot);
+
+                instance = Hold(instance, lastSideEffect >= 0);
             }
 
             bool isUserMethod = IsUserDefinedMethod(method);
@@ -201,7 +212,8 @@ namespace BetterUdon.Editor
 
                 if (parameter.RefKind == RefKind.Ref || parameter.RefKind == RefKind.Out)
                 {
-                    LValue target_LValue = EmitLValue(argument.Expression);
+                    // The reference is taken here: neither later arguments nor the callee can redirect it.
+                    LValue target_LValue = EmitHeldLValue(argument.Expression, true);
 
                     if (target_LValue == null)
                     {
@@ -221,7 +233,7 @@ namespace BetterUdon.Editor
                     continue;
                 }
 
-                bound[target] = EmitExpression(argument.Expression);
+                bound[target] = Hold(EmitExpression(argument.Expression), argumentIndex < lastSideEffect);
             }
 
             // Fill in optional parameters and pack params arrays.
@@ -234,13 +246,13 @@ namespace BetterUdon.Editor
 
                 if (parameter.IsParams && Substitute(parameter.Type) is IArrayTypeSymbol paramsArrayType)
                 {
-                    bound[i] = PackParams(invocation, paramsStartArgument >= 0 ? paramsStartArgument : invocation.ArgumentList.Arguments.Count, paramsArrayType);
+                    bound[i] = PackParams(invocation.ArgumentList, paramsStartArgument >= 0 ? paramsStartArgument : invocation.ArgumentList.Arguments.Count, paramsArrayType);
                     continue;
                 }
 
                 if (parameter.HasExplicitDefaultValue)
                 {
-                    bound[i] = EmitConstant(null, parameter.ExplicitDefaultValue, Substitute(parameter.Type));
+                    bound[i] = EmitDefaultArgument(parameter, Substitute(parameter.Type));
                     continue;
                 }
 
@@ -340,6 +352,13 @@ namespace BetterUdon.Editor
             else
                 Extern(signature, $"call to '{method.Name}'");
 
+            // A plain variable was written in place; anything else was passed as a temporary.
+            for (int i = 0; i < refTargets.Length; i++)
+            {
+                if (refTargets[i] != null && !(refTargets[i] is SlotLValue))
+                    refTargets[i].Set(bound[i]);
+            }
+
             return externResult;
         }
 
@@ -385,12 +404,12 @@ namespace BetterUdon.Editor
         /// <summary>
         /// Collects the arguments from <paramref name="startArgument"/> onwards into an array.
         /// </summary>
-        private Slot PackParams(InvocationExpressionSyntax invocation, int startArgument, IArrayTypeSymbol arrayType)
+        private Slot PackParams(ArgumentListSyntax argumentList, int startArgument, IArrayTypeSymbol arrayType)
         {
             List<ExpressionSyntax> values = new List<ExpressionSyntax>();
 
-            for (int i = startArgument; i < invocation.ArgumentList.Arguments.Count; i++)
-                values.Add(invocation.ArgumentList.Arguments[i].Expression);
+            for (int i = startArgument; i < (argumentList?.Arguments.Count ?? 0); i++)
+                values.Add(argumentList.Arguments[i].Expression);
 
             // A single argument that is already the array type is passed through unchanged.
             if (values.Count == 1 &&
@@ -405,7 +424,7 @@ namespace BetterUdon.Editor
             for (int i = 0; i < values.Count; i++)
             {
                 ArrayElementLValue element = new ArrayElementLValue(this, arraySlot, IntConstant(i), arrayType, arrayType.ElementType);
-                element.Set(EmitExpression(values[i]));
+                element.Set(EmitCollectionArgument(values[i], arrayType.ElementType));
             }
 
             return arraySlot;
@@ -497,7 +516,8 @@ namespace BetterUdon.Editor
         /// Udon exposes a handful of generic Unity methods with an extra <c>SystemType</c> parameter and
         /// a <c>Component</c> return value. These are the ones worth supporting.
         /// </summary>
-        private bool TryEmitGenericUnityMethod(IMethodSymbol method, InvocationExpressionSyntax invocation, out Slot result)
+        private bool TryEmitGenericUnityMethod(IMethodSymbol method, InvocationExpressionSyntax invocation,
+            Slot forcedReceiver, out Slot result)
         {
             result = null;
 
@@ -563,7 +583,7 @@ namespace BetterUdon.Editor
 
             Slot instance = invocation.Expression is MemberAccessExpressionSyntax memberAccess
                 ? EmitExpression(memberAccess.Expression)
-                : _thisSlot;
+                : forcedReceiver ?? _thisSlot;
 
             // A GameObject can host several behaviours, so a typed lookup scans the UdonBehaviours and
             // picks the one whose type marker matches.
@@ -655,23 +675,24 @@ namespace BetterUdon.Editor
             return result;
         }
 
-        private Slot EmitIntrinsic(IMethodSymbol method, InvocationExpressionSyntax invocation)
+        private Slot EmitIntrinsic(IMethodSymbol method, InvocationExpressionSyntax invocation, Slot forcedReceiver)
         {
-            List<Slot> arguments = invocation.ArgumentList.Arguments
-                .Select(a => EmitExpression(a.Expression))
-                .ToList();
-
             // These APIs are also callable on *another* behaviour, which is how BetterUdon behaviours
             // talk to each other.
-            Slot receiver = _thisSlot;
+            Slot receiver = forcedReceiver ?? _thisSlot;
 
             if (invocation.Expression is MemberAccessExpressionSyntax receiverAccess)
             {
-                Slot target = EmitExpression(receiverAccess.Expression);
+                Slot target = EmitCallReceiver(receiverAccess.Expression, invocation);
 
                 if (target != null)
                     receiver = target;
             }
+
+            int lastSideEffect = LastSideEffect(invocation.ArgumentList);
+            List<Slot> arguments = invocation.ArgumentList.Arguments
+                .Select((a, i) => Hold(EmitExpression(a.Expression), i < lastSideEffect))
+                .ToList();
 
             string signature;
 
@@ -895,26 +916,7 @@ namespace BetterUdon.Editor
             ITypeSymbol type = GetType(creationExpression);
 
             IMethodSymbol constructor = GetSymbolInfo(creationExpression).Symbol as IMethodSymbol;
-            List<Slot> arguments = new List<Slot>();
-            if (argumentList != null)
-            {
-                for (int i = 0; i < argumentList.Arguments.Count; i++)
-                {
-                    ArgumentSyntax argument = argumentList.Arguments[i];
-                    ITypeSymbol parameterType = constructor != null && i < constructor.Parameters.Length
-                        ? constructor.Parameters[i].Type
-                        : null;
-
-                    if (parameterType != null &&
-                        TryEmitDelegateValue(argument.Expression, parameterType, argument, out Slot delegateArgument))
-                    {
-                        arguments.Add(delegateArgument);
-                        continue;
-                    }
-
-                    arguments.Add(EmitExpression(argument.Expression));
-                }
-            }
+            List<Slot> arguments = EmitConstructorArguments(constructor, argumentList, creationExpression);
 
             // Dictionary<K,V> is lowered to [ keys, values, count ].
             if (TryGetDictionaryTypes(type, out ITypeSymbol dictionaryKeyType, out ITypeSymbol dictionaryValueType))
@@ -973,6 +975,7 @@ namespace BetterUdon.Editor
             {
                 Slot defaultValue = NewSlot(type, "new");
                 EmitDefaultValue(defaultValue, type);
+                ApplyMemberInitializer(defaultValue, initializer);
                 return defaultValue;
             }
 
@@ -995,7 +998,38 @@ namespace BetterUdon.Editor
             _asm.Push(result);
             Extern(UdonExternSignatures.Method(constructor), $"constructor for '{type?.Name}'");
 
+            ApplyMemberInitializer(result, initializer);
             return result;
+        }
+
+        /// <summary>Lowers <c>new Vector3 { x = 1 }</c> and <c>new GameObject { name = "a" }</c>.</summary>
+        private void ApplyMemberInitializer(Slot target, InitializerExpressionSyntax initializer)
+        {
+            if (initializer == null)
+                return;
+
+            foreach (ExpressionSyntax expression in initializer.Expressions)
+            {
+                AssignmentExpressionSyntax assignment = expression as AssignmentExpressionSyntax;
+                ISymbol member = assignment != null && !(assignment.Right is InitializerExpressionSyntax)
+                    ? GetSymbolInfo(assignment.Left).Symbol
+                    : null;
+
+                if (member is IFieldSymbol field)
+                {
+                    new ExternMemberLValue(this, target, UdonExternSignatures.FieldGet(field),
+                        UdonExternSignatures.FieldSet(field), field.Type).Set(EmitExpression(assignment.Right));
+                }
+                else if (member is IPropertySymbol property && !property.IsIndexer)
+                {
+                    new ExternMemberLValue(this, target, UdonExternSignatures.PropertyGet(property),
+                        UdonExternSignatures.PropertySet(property), property.Type).Set(EmitExpression(assignment.Right));
+                }
+                else
+                {
+                    AddError("This initializer entry is not supported. Assign it after creating the object.", expression);
+                }
+            }
         }
 
         /// <summary>Lowers <c>new List&lt;T&gt; { a, b }</c> and <c>new HashSet&lt;T&gt; { a, b }</c>.</summary>
@@ -1076,21 +1110,31 @@ namespace BetterUdon.Editor
 
             foreach (ExpressionSyntax expression in initializer.Expressions)
             {
-                if (!(expression is AssignmentExpressionSyntax assignment))
+                if (!(expression is AssignmentExpressionSyntax assignment) || assignment.Right is InitializerExpressionSyntax)
+                {
+                    AddError("This initializer entry is not supported. Assign it after creating the struct.", expression);
                     continue;
+                }
 
-                if (!(GetSymbolInfo(assignment.Left).Symbol is IFieldSymbol field))
-                    continue;
+                ISymbol member = GetSymbolInfo(assignment.Left).Symbol;
+                IPropertySymbol property = member as IPropertySymbol;
+                IFieldSymbol field = member as IFieldSymbol ?? (property != null ? GetBackingField(property) : null);
+                int index = field != null ? layout.GetIndex(field) : -1;
 
-                int index = layout.GetIndex(field);
-                if (index < 0)
-                    continue;
-
-                Slot value;
-                if (!TryEmitDelegateValue(assignment.Right, field.Type, assignment, out value))
-                    value = EmitExpression(assignment.Right);
-
-                StoreStructField(target, index, ConvertTo(value, field.Type));
+                if (index >= 0)
+                {
+                    ITypeSymbol fieldType = Substitute(field.Type);
+                    StoreStructField(target, index, ConvertTo(EmitCollectionArgument(assignment.Right, fieldType), fieldType));
+                }
+                else if (property != null && AccessorHasBody(property.SetMethod))
+                {
+                    Slot value = EmitCollectionArgument(assignment.Right, Substitute(property.Type));
+                    InlineMethod(property.SetMethod, target, new List<Slot> { value }, assignment);
+                }
+                else
+                {
+                    AddError($"'{assignment.Left}' cannot be set in an initializer.", assignment);
+                }
             }
         }
 
@@ -1236,11 +1280,13 @@ namespace BetterUdon.Editor
                 ITypeSymbol type = GetType(objectCreation) ?? Substitute(GetTypeInfo(objectCreation.Type).Type);
 
                 if (UdonTypeSystem.IsUserStruct(type))
-                    return BuildStaticStruct(type, objectCreation.ArgumentList);
+                    return BuildStaticStruct(type, objectCreation);
 
                 // Extern value types (Color, Vector3, ...) are ordinary CLR structs, so their
                 // constructor can just be invoked while compiling.
-                object constructed = TryConstructExternValue(type, objectCreation.ArgumentList);
+                object constructed = objectCreation.Initializer == null
+                    ? TryConstructExternValue(type, objectCreation.ArgumentList)
+                    : null;
 
                 if (constructed != null)
                     return constructed;
@@ -1345,32 +1391,146 @@ namespace BetterUdon.Editor
             return null;
         }
 
-        private object BuildStaticStruct(ITypeSymbol type, ArgumentListSyntax arguments)
+        private object BuildStaticStruct(ITypeSymbol type, ObjectCreationExpressionSyntax creation)
         {
             StructLayout layout = GetStructLayout(type);
             if (layout == null)
                 return null;
 
-            object[] fields = new object[layout.Fields.Count];
-            for (int i = 0; i < fields.Length; i++)
-                fields[i] = GetDefaultValue(layout.Fields[i].Type);
+            object[] fields = (object[])GetDefaultValue(type);
+            IMethodSymbol constructor = GetSymbolInfo(creation).Symbol as IMethodSymbol;
 
-            List<object> values = new List<object>();
-            if (arguments != null)
-            {
-                foreach (ArgumentSyntax argument in arguments.Arguments)
-                    values.Add(EvaluateStaticExpression(argument.Expression, null));
-            }
+            if (constructor != null && constructor.DeclaringSyntaxReferences.Length > 0)
+                RunStaticConstructor(constructor, creation.ArgumentList, null, layout, fields, creation);
 
-            for (int i = 0; i < values.Count && i < fields.Length; i++)
+            if (creation.Initializer == null)
+                return fields;
+
+            foreach (ExpressionSyntax expression in creation.Initializer.Expressions)
             {
-                if (UdonTypeSystem.IsUserStruct(layout.Fields[i].Type) && values[i] is object[] nested)
-                    fields[i] = CloneStaticStruct(nested, layout.Fields[i].Type);
-                else
-                    fields[i] = values[i];
+                int index = -1;
+
+                if (expression is AssignmentExpressionSyntax assignment)
+                    index = StaticFieldIndex(assignment.Left, layout);
+
+                if (index < 0)
+                {
+                    AddStaticConstructorError(creation, expression);
+                    return fields;
+                }
+
+                fields[index] = EvaluateStaticExpression(((AssignmentExpressionSyntax)expression).Right,
+                    layout.Fields[index].Type);
             }
 
             return fields;
+        }
+
+        private void AddStaticConstructorError(SyntaxNode creation, SyntaxNode cause)
+        {
+            AddError($"The field initializer '{creation}' cannot be evaluated at compile time because of '{cause}'. " +
+                     "Assign it in Start instead.", creation);
+        }
+
+        /// <summary>The struct field that <c>x</c>, <c>this.x</c> or an auto property refers to, or -1.</summary>
+        private int StaticFieldIndex(ExpressionSyntax target, StructLayout layout)
+        {
+            if (target is MemberAccessExpressionSyntax memberAccess && !(memberAccess.Expression is ThisExpressionSyntax))
+                return -1;
+
+            ISymbol member = GetSymbolInfo(target).Symbol;
+            IFieldSymbol field = member as IFieldSymbol ?? (member is IPropertySymbol property ? GetBackingField(property) : null);
+            return field != null ? layout.GetIndex(field) : -1;
+        }
+
+        /// <summary>
+        /// Runs a constructor that only assigns parameters and constants to fields while compiling.
+        /// Anything else is reported, because the initial heap value would differ from C#.
+        /// </summary>
+        private bool RunStaticConstructor(IMethodSymbol constructor, ArgumentListSyntax argumentList,
+            Dictionary<ISymbol, object> outerValues, StructLayout layout, object[] fields, SyntaxNode creation)
+        {
+            Dictionary<ISymbol, object> values = new Dictionary<ISymbol, object>(SymbolEqualityComparer.Default);
+
+            object Evaluate(ExpressionSyntax expression, ITypeSymbol type, Dictionary<ISymbol, object> known)
+            {
+                ISymbol symbol = known != null ? GetSymbolInfo(expression).Symbol : null;
+                return symbol is IParameterSymbol && known.TryGetValue(symbol, out object value)
+                    ? MaterializeConstant(value, type)
+                    : EvaluateStaticExpression(expression, type);
+            }
+
+            if (argumentList != null)
+            {
+                for (int i = 0; i < argumentList.Arguments.Count; i++)
+                {
+                    ArgumentSyntax argument = argumentList.Arguments[i];
+                    int target = argument.NameColon != null
+                        ? IndexOfParameter(constructor, argument.NameColon.Name.Identifier.ValueText)
+                        : i;
+
+                    if (target < 0 || target >= constructor.Parameters.Length || constructor.Parameters[target].IsParams)
+                    {
+                        AddStaticConstructorError(creation, argument);
+                        return false;
+                    }
+
+                    IParameterSymbol parameter = constructor.Parameters[target];
+                    values[parameter.OriginalDefinition] = Evaluate(argument.Expression, Substitute(parameter.Type), outerValues);
+                }
+            }
+
+            foreach (IParameterSymbol parameter in constructor.Parameters)
+            {
+                if (values.ContainsKey(parameter.OriginalDefinition))
+                    continue;
+
+                ITypeSymbol parameterType = Substitute(parameter.Type);
+                values[parameter.OriginalDefinition] = parameter.HasExplicitDefaultValue && parameter.ExplicitDefaultValue != null
+                    ? MaterializeConstant(parameter.ExplicitDefaultValue, parameterType)
+                    : GetDefaultValue(parameterType);
+            }
+
+            ConstructorDeclarationSyntax declaration =
+                (ConstructorDeclarationSyntax)constructor.DeclaringSyntaxReferences[0].GetSyntax();
+
+            if (declaration.Initializer != null &&
+                GetSymbolInfo(declaration.Initializer).Symbol is IMethodSymbol chained &&
+                chained.DeclaringSyntaxReferences.Length > 0 &&
+                !RunStaticConstructor(chained, declaration.Initializer.ArgumentList, values, layout, fields, creation))
+                return false;
+
+            IEnumerable<SyntaxNode> statements = declaration.ExpressionBody != null
+                ? new SyntaxNode[] { declaration.ExpressionBody.Expression }
+                : declaration.Body.Statements.Select(s => s is ExpressionStatementSyntax e ? (SyntaxNode)e.Expression : s);
+
+            foreach (SyntaxNode statement in statements)
+            {
+                int index = -1;
+                ExpressionSyntax right = null;
+
+                if (statement is AssignmentExpressionSyntax assignment && assignment.IsKind(SyntaxKind.SimpleAssignmentExpression))
+                {
+                    index = StaticFieldIndex(assignment.Left, layout);
+                    right = assignment.Right;
+                }
+
+                bool known = right != null &&
+                             (GetConstantValue(right).HasValue || GetSymbolInfo(right).Symbol is IParameterSymbol);
+
+                if (index < 0 || !known)
+                {
+                    AddStaticConstructorError(creation, statement);
+                    return false;
+                }
+
+                object value = Evaluate(right, layout.Fields[index].Type, values);
+                fields[index] = value is object[] nested && UdonTypeSystem.IsUserStruct(layout.Fields[index].Type)
+                    ? CloneStaticStruct(nested, layout.Fields[index].Type)
+                    : value;
+            }
+
+            return true;
         }
 
         private object CloneStaticStruct(object[] source, ITypeSymbol type)

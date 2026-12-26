@@ -549,13 +549,20 @@ namespace BetterUdon.Editor
             return result;
         }
 
-        private Slot EmitDelegateInvocation(IMethodSymbol invoke, InvocationExpressionSyntax invocation)
+        private Slot EmitDelegateInvocation(IMethodSymbol invoke, InvocationExpressionSyntax invocation,
+            Slot forcedReceiver)
         {
             if (!TryGetDelegateInvoke(invoke.ContainingType, out IMethodSymbol signature))
                 return null;
 
+            // The invoked expression itself is the delegate value. For `pair.Value()` or
+            // `other.Callback()` that is the whole member access, not its receiver. C# evaluates it
+            // before the arguments, and a handler may change the invocation list while it runs.
+            Slot ids = Hold(forcedReceiver ?? EmitExpression(invocation.Expression));
+
+            int lastSideEffect = LastSideEffect(invocation.ArgumentList);
             List<Slot> arguments = invocation.ArgumentList.Arguments
-                .Select(argument => EmitExpression(argument.Expression))
+                .Select((argument, i) => Hold(EmitExpression(argument.Expression), i < lastSideEffect))
                 .ToList();
 
             if (arguments.Count != signature.Parameters.Length)
@@ -564,11 +571,6 @@ namespace BetterUdon.Editor
                 return null;
             }
 
-            // The invoked expression itself is the delegate value. For `pair.Value()` or
-            // `other.Callback()` that is the whole member access, not its receiver.
-            ExpressionSyntax receiverSyntax = invocation.Expression;
-
-            Slot ids = EmitExpression(receiverSyntax);
             if (ids == null)
                 return null;
 
