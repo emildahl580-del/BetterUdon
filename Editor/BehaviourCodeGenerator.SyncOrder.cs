@@ -227,11 +227,9 @@ namespace BetterUdon.Editor
                 Halt();
 
                 BeginEvent(PackEvent);
-                string packsLater = NewLabel("syncPacksLater"), packs = NewLabel("syncPacks");
+                string packsLater = NewLabel("syncPacksLater");
                 _asm.JumpIfFalse(EmitNot(HasStarted), packsLater);
-                EmitJumpIfOwner(packs);
-                Halt();
-                _asm.MarkLabel(packs);
+                _asm.JumpIfFalse(EmitIsOwner(), packsLater);
                 EmitPackSyncedStructs();
                 _asm.MarkLabel(packsLater);
                 Halt();
@@ -258,23 +256,28 @@ namespace BetterUdon.Editor
             if (HasSyncedStructs)
                 EmitUnpackArrived();
 
+            foreach (SyncedCallback callback in _syncedCallbacks.Where(callback => callback.Changed != null))
+            {
+                string arrived = NewLabel("changeArrived");
+                _asm.JumpIfFalse(callback.ByOwner, arrived);
+                SetFlag(callback.ByOwner, false);
+                SetFlag(callback.Changed, false);
+                _asm.MarkLabel(arrived);
+            }
+
             EmitSyncedCallbacks();
 
             _asm.MarkLabel(end);
             Halt();
         }
 
-        /// <summary>
-        /// The owner gets nothing from the network, so another behaviour of this player has set the variable. A note
-        /// about that would still be there when another player becomes the owner, with an old value to compare with.
-        /// </summary>
-        private void EmitJumpIfOwner(string label)
+        private Slot EmitIsOwner()
         {
             Slot isOwner = NewSlot(_boolType, "syncIsOwner");
             _asm.Push(_asm.Slots.First(slot => slot.Name == "__gameObject"));
             _asm.Push(isOwner);
             Extern("VRCSDKBaseNetworking.__IsOwner__UnityEngineGameObject__SystemBoolean", "arrival of synced values");
-            _asm.JumpIfFalse(EmitNot(isOwner), label);
+            return isOwner;
         }
 
         private void EmitUnpackArrived()

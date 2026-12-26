@@ -29,6 +29,7 @@ namespace BetterUdon.Editor
             callback.Changed = _asm.AddSlot("__changed_" + name, "SystemBoolean", _boolType);
             callback.Changed.InitialValue = false;
             callback.Changed.IsField = true;
+            callback.ByOwner = AddFlag("__changedByOwner_" + name);
             callback.Previous = _asm.AddSlot("__previous_" + name, _fieldSlots[field].UdonType, _fieldSlots[field].Type);
             callback.Previous.IsField = true;
             return callback;
@@ -51,17 +52,24 @@ namespace BetterUdon.Editor
 
                 string end = NewLabel("changeNoted"), local = NewLabel("changeByOwner");
 
-                // After Start, _onDeserialization reports every arrival of an interpolated variable.
                 if (callback.Changed == null)
-                    _asm.JumpIfFalse(EmitNot(HasStarted), local);
-
-                EmitJumpIfOwner(local);
-
-                if (callback.Changed != null)
                 {
-                    _asm.JumpIfFalse(EmitNot(callback.Changed), end);
+                    // After Start, _onDeserialization reports every arrival of an interpolated variable.
+                    _asm.JumpIfFalse(EmitNot(HasStarted), local);
+                    _asm.JumpIfFalse(EmitNot(EmitIsOwner()), local);
+                }
+                else
+                {
+                    Slot isOwner = EmitIsOwner();
+
+                    // What the owner wrote does not count as the old value for what the next owner sends.
+                    string isNew = NewLabel("changeIsNew");
+                    _asm.JumpIfFalse(callback.Changed, isNew);
+                    _asm.JumpIfFalse(callback.ByOwner, end);
+                    _asm.MarkLabel(isNew);
                     _asm.Copy(old, callback.Previous);
-                    _asm.Copy(ConstantSlot(_boolType, true), callback.Changed);
+                    _asm.Copy(isOwner, callback.ByOwner);
+                    SetFlag(callback.Changed, true);
                     _asm.MarkLabel(end);
                 }
 
