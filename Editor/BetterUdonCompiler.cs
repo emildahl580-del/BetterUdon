@@ -408,7 +408,9 @@ namespace BetterUdon.Editor
                     continue;
 
                 string name = assembly.GetName().Name;
-                if (byName.ContainsKey(name))
+
+                // Part of the Unity editor. It has its own public System.Tuple, which makes the real one ambiguous.
+                if (name == "ExCSS.Unity" || byName.ContainsKey(name))
                     continue;
 
                 try
