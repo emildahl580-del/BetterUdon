@@ -348,31 +348,13 @@ namespace BetterUdon.Editor
 
         private void EmitPushFrameValue(Slot value)
         {
-            Slot saved = value;
-
-            // Structs are reference arrays on the heap, so a frame slot can still be null (nothing has
-            // assigned it yet in this invocation). Copy only when there is a value to copy.
-            if (UdonTypeSystem.IsUserStruct(value.Type))
-            {
-                saved = NewSlot(value.Type, "recSave");
-                Copy(value, saved);
-
-                Slot isNull = EmitBinaryOperator(value, ConstantSlot(_objectType, null), _objectType,
-                    "op_Equality", _boolType, null);
-
-                string notNull = NewLabel("recSaveNotNull");
-                string done = NewLabel("recSaveDone");
-
-                _asm.JumpIfFalse(isNull, notNull);
-                _asm.Jump(done);
-
-                _asm.MarkLabel(notNull);
-                Copy(MaybeCloneStruct(value), saved);
-                _asm.MarkLabel(done);
-            }
-
-            ArrayElementLValue element = new ArrayElementLValue(this, _recStack, _recStackAddress, _objectArrayType, _objectType);
-            element.Set(saved);
+            // Structs are saved by reference. The code that runs next gives its own struct variables new
+            // arrays before it writes to them, and a slot that was not assigned yet may still hold any
+            // value of an earlier event, which cannot be copied as a struct.
+            _asm.Push(_recStack);
+            _asm.Push(_recStackAddress);
+            _asm.Push(value);
+            Extern(UdonExternSignatures.ArraySet(_objectArrayType), "saved frame");
 
             Slot next = EmitBinaryOperator(_recStackAddress, IntConstant(1), _intType, "op_Addition", _intType, null);
             Copy(next, _recStackAddress);

@@ -42,6 +42,10 @@ namespace BetterUdon.Editor
             if (InRemoteBody && IsRemoteMemberOf(field))
                 return true;
 
+            // A delegate is not an inspector variable, but its slot can be reached by name like any other.
+            if (field.Type.TypeKind == TypeKind.Delegate && field.DeclaredAccessibility == Accessibility.Public)
+                return true;
+
             if (!IsExported(field))
             {
                 AddError($"'{field.Name}' is not a public variable on '{field.ContainingType.Name}', so another behaviour cannot read it. " +

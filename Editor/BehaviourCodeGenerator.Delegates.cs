@@ -6,7 +6,12 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 namespace BetterUdon.Editor
 {
     /// <summary>
-    /// Delegates and events. A delegate is an array of <c>[ target, handler ID, closure ]</c> entries.
+    /// Delegates and events. A delegate is an array of <c>[ target, handler ID, closure, owner ]</c> entries.
+    ///
+    /// The owner is the program that created the entry, the only one that is sure to contain the handler.
+    /// Another program that finds the entry, in a field or event of the owner or in an argument, sets the
+    /// arguments on the owner and raises an event there. Handler IDs are derived from the source, so
+    /// delegates to the same method are equal whichever program created them.
     ///
     /// Every signature has one dispatcher, a callable block that walks the entries and runs the handler
     /// with that ID. Its handlers are added after everything else has been compiled, so a call reaches the
@@ -189,18 +194,19 @@ namespace BetterUdon.Editor
                 return false;
             }
 
-            if (IsOwnOrBaseType(method.ContainingType))
-            {
-                target = _thisSlot;
-                return true;
-            }
-
-            if (value is MemberAccessExpressionSyntax memberAccess && !(memberAccess.Expression is BaseExpressionSyntax))
+            if (value is MemberAccessExpressionSyntax memberAccess && !IsBehaviourReceiver(memberAccess.Expression))
             {
                 target = EmitExpression(memberAccess.Expression);
 
                 if (target != null)
                     return true;
+            }
+
+            // In a method inlined from another behaviour, 'this' is that behaviour.
+            if (IsOwnOrBaseType(method.ContainingType) || IsRemoteMemberOf(method))
+            {
+                target = _thisSlot;
+                return true;
             }
 
             AddError($"Delegate target '{method.Name}' needs a behaviour reference.", node);
@@ -244,9 +250,14 @@ namespace BetterUdon.Editor
             if (_delegateHandlerKeys.TryGetValue(key, out DelegateHandler handler))
                 return handler.Id;
 
+            int id = StableHash(DescribeHandler(method) + key.Substring(key.IndexOf('|') + 1));
+
+            while (_delegateHandlers.Any(other => other.Id == id))
+                id++;
+
             handler = new DelegateHandler
             {
-                Id = _delegateHandlers.Count + 1,
+                Id = id,
                 Method = method,
                 Signature = DescribeSignature(method),
                 TypeArguments = typeArguments,
@@ -255,6 +266,29 @@ namespace BetterUdon.Editor
             _delegateHandlers.Add(handler);
             _delegateHandlerKeys.Add(key, handler);
             return handler.Id;
+        }
+
+        /// <summary>The same text for the same method or lambda in every program of the project.</summary>
+        private static string DescribeHandler(IMethodSymbol method)
+        {
+            string name = method.ContainingType.ToDisplayString() + "." + method.ToDisplayString();
+
+            if (method.MethodKind == MethodKind.Ordinary)
+                return name + "|";
+
+            SyntaxReference source = method.DeclaringSyntaxReferences[0];
+            return $"{name}|{source.SyntaxTree.FilePath}|{source.Span.Start}|";
+        }
+
+        /// <summary>FNV-1a. <c>GetHashCode</c> of a string is not the same in every process.</summary>
+        private static int StableHash(string text)
+        {
+            uint hash = 2166136261;
+
+            foreach (char character in text)
+                hash = unchecked((hash ^ character) * 16777619);
+
+            return unchecked((int)hash);
         }
 
         private static IEnumerable<ITypeParameterSymbol> GetTypeParametersAround(IMethodSymbol method)
@@ -283,10 +317,11 @@ namespace BetterUdon.Editor
         private Slot CreateDelegateEntry(Slot target, int methodId, Slot closure = null)
         {
             Slot entry = NewSlot(_objectArrayType, "delegateEntry");
-            CreateObjectArray(entry, 3);
+            CreateObjectArray(entry, 4);
             StoreStructField(entry, 0, target ?? ConstantSlot(_objectType, null));
             StoreStructField(entry, 1, IntConstant(methodId));
             StoreStructField(entry, 2, closure ?? ConstantSlot(_objectType, null));
+            StoreStructField(entry, 3, _udonThisSlot);
             return entry;
         }
 
@@ -662,6 +697,90 @@ namespace BetterUdon.Editor
 
             dispatcher.Closure = NewSlot(_objectType, "delegateClosure");
             PushObjectArrayIndex(entry, 2, dispatcher.Closure);
+
+            Slot owner = NewSlot(_objectType, "delegateOwner");
+            PushObjectArrayIndex(entry, 3, owner);
+            string ownLabel = NewLabel("delegateOwn");
+            Slot isForeign = EmitBinaryOperator(owner, _udonThisSlot, _objectType, "op_Inequality", _boolType, null);
+            _asm.JumpIfFalse(isForeign, ownLabel);
+            EmitForeignDelegateCall(dispatcher, entry, owner, invoke);
+            _asm.Jump(dispatcher.NextLabel);
+            _asm.MarkLabel(ownLabel);
+        }
+
+        private static string DelegateEventName(string signature) =>
+            "__delegate_" + unchecked((uint)StableHash(signature)).ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>Runs one entry in the program that created it. <c>SendCustomEvent</c> returns when it is done.</summary>
+        private void EmitForeignDelegateCall(DelegateDispatcher dispatcher, Slot entry, Slot owner, IMethodSymbol invoke)
+        {
+            string name = DelegateEventName(dispatcher.Signature);
+            CallableBlock block = dispatcher.Block;
+
+            EmitWriteBehaviourMember(owner, name + "_entries", CreateDelegateArray(entry));
+
+            for (int i = 1; i < block.ParameterSlots.Count; i++)
+                EmitWriteBehaviourMember(owner, name + "_" + (i - 1), block.ParameterSlots[i]);
+
+            _asm.Push(owner);
+            _asm.Push(ConstantSlot(_stringType, name));
+            Extern($"{UdonReceiverType}.__SendCustomEvent__SystemString__SystemVoid", "delegate of another behaviour");
+
+            if (block.ReturnSlot != null)
+                Copy(EmitReadBehaviourMember(owner, name + "_result", invoke.ReturnType, null), block.ReturnSlot);
+        }
+
+        /// <summary>
+        /// Handlers can be called from other programs, so each signature needs a dispatcher here even if
+        /// this program never calls one itself. False when there was nothing to add.
+        /// </summary>
+        private bool CreateMissingDispatchers()
+        {
+            int before = _delegateDispatchers.Count;
+
+            foreach (DelegateHandler handler in _delegateHandlers.ToList())
+            {
+                if (handler.TypeArguments != null)
+                    _typeParameterMaps.Add(handler.TypeArguments);
+
+                GetDelegateDispatcher(handler.Method);
+
+                if (handler.TypeArguments != null)
+                    PopTypeParameterMap();
+            }
+
+            return _delegateDispatchers.Count > before;
+        }
+
+        /// <summary>The events that <see cref="EmitForeignDelegateCall"/> raises.</summary>
+        private void EmitDelegateEntryPoints()
+        {
+            foreach (DelegateDispatcher dispatcher in _delegateDispatchers)
+            {
+                if (_delegateHandlers.All(handler => handler.Signature != dispatcher.Signature))
+                    continue;
+
+                string name = DelegateEventName(dispatcher.Signature);
+                CallableBlock block = dispatcher.Block;
+                List<Slot> arguments = block.ParameterSlots
+                    .Select((slot, i) => GetParameterSlot(name + (i == 0 ? "_entries" : "_" + (i - 1)), slot.Type))
+                    .ToList();
+
+                _asm.MarkEntryPoint(name);
+                Slot result = EmitBlockCall(block, arguments);
+
+                if (result != null)
+                    Copy(result, GetParameterSlot(name + "_result", block.ReturnSlot.Type));
+
+                Halt();
+            }
+        }
+
+        private LValue CreateEventLValue(IEventSymbol eventSymbol, Slot owner, SyntaxNode node)
+        {
+            return new CallbackLValue(eventSymbol.Type,
+                clone => EmitReadBehaviourMember(owner, eventSymbol.Name, eventSymbol.Type, node, clone),
+                value => EmitWriteBehaviourMember(owner, eventSymbol.Name, value));
         }
 
         /// <summary>Compiles the handlers that dispatchers do not have yet. False when there were none.</summary>

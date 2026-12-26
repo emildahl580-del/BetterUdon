@@ -12,6 +12,7 @@ namespace BetterUdon.Editor
         #region Types
 
         private ITypeSymbol _intType => _model.Compilation.GetSpecialType(SpecialType.System_Int32);
+        private ITypeSymbol _floatType => _model.Compilation.GetSpecialType(SpecialType.System_Single);
         private ITypeSymbol _boolType => _model.Compilation.GetSpecialType(SpecialType.System_Boolean);
         private ITypeSymbol _objectType => _model.Compilation.GetSpecialType(SpecialType.System_Object);
         private ITypeSymbol _stringType => _model.Compilation.GetSpecialType(SpecialType.System_String);
@@ -192,6 +193,9 @@ namespace BetterUdon.Editor
             if (TryGetStaticSlot(symbol, out Slot staticSlot))
                 return MaybeCloneStruct(staticSlot);
 
+            if (symbol is IEventSymbol remoteEvent && IsRemoteMemberOf(remoteEvent))
+                return EmitReadBehaviourMember(_remoteReceiver, remoteEvent.Name, remoteEvent.Type, identifier);
+
             if (symbol is IEventSymbol eventSymbol && _fieldSlots.TryGetValue(eventSymbol, out Slot eventSlot))
                 return eventSlot;
 
@@ -275,6 +279,13 @@ namespace BetterUdon.Editor
 
             if (TryGetStaticSlot(symbol, out Slot staticSlot))
                 return MaybeCloneStruct(staticSlot);
+
+            if (symbol is IEventSymbol otherEvent && !otherEvent.IsStatic &&
+                (IsRemoteMemberOf(otherEvent) || !IsBehaviourReceiver(receiverSyntax)))
+            {
+                Slot eventOwner = IsBehaviourReceiver(receiverSyntax) ? _remoteReceiver : EmitExpression(receiverSyntax);
+                return EmitReadBehaviourMember(eventOwner, otherEvent.Name, otherEvent.Type, memberAccess);
+            }
 
             if (symbol is IEventSymbol eventSymbol && IsBehaviourReceiver(receiverSyntax) &&
                 _fieldSlots.TryGetValue(eventSymbol, out Slot eventSlot))
@@ -1279,6 +1290,12 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
+                    if (symbol is IEventSymbol remoteEvent && IsRemoteMemberOf(remoteEvent))
+                    {
+                        lvalue = CreateEventLValue(remoteEvent, _remoteReceiver, identifier);
+                        return true;
+                    }
+
                     if (symbol is IEventSymbol eventSymbol && _fieldSlots.TryGetValue(eventSymbol, out Slot eventSlot))
                     {
                         lvalue = new SlotLValue(this, eventSlot);
@@ -1439,6 +1456,16 @@ namespace BetterUdon.Editor
                     if (TryGetStaticSlot(symbol, out Slot memberStaticSlot))
                     {
                         lvalue = new SlotLValue(this, memberStaticSlot);
+                        return true;
+                    }
+
+                    if (symbol is IEventSymbol otherEvent && !otherEvent.IsStatic &&
+                        (IsRemoteMemberOf(otherEvent) || !IsBehaviourReceiver(memberAccess.Expression)))
+                    {
+                        Slot eventOwner = IsBehaviourReceiver(memberAccess.Expression)
+                            ? _remoteReceiver
+                            : Hold(EmitExpression(memberAccess.Expression), hold);
+                        lvalue = CreateEventLValue(otherEvent, eventOwner, memberAccess);
                         return true;
                     }
 
