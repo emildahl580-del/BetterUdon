@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace BetterUdon.Editor
@@ -109,7 +110,8 @@ namespace BetterUdon.Editor
             while (node.Parent is ParenthesizedExpressionSyntax)
                 node = node.Parent;
 
-            return node.Parent is ArgumentSyntax { Parent: { Parent: InvocationExpressionSyntax invocation } } &&
+            return lambda.AsyncKeyword.IsKind(SyntaxKind.None) &&
+                   node.Parent is ArgumentSyntax { Parent: { Parent: InvocationExpressionSyntax invocation } } &&
                    IsLinq(GetSymbolInfo(invocation).Symbol as IMethodSymbol);
         }
 

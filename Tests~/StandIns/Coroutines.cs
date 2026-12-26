@@ -20,6 +20,12 @@ namespace UnityEngine
         public static float realtimeSinceStartup => time;
     }
 
+    /// <summary>What Unity installs, so that 'await' goes on in a later frame of the main thread.</summary>
+    public sealed class FrameContext : System.Threading.SynchronizationContext
+    {
+        public override void Post(System.Threading.SendOrPostCallback callback, object state) => PlayerLoop.NextFrame(() => callback(state));
+    }
+
     /// <summary>
     /// Runs what waits for a later frame. Unity goes by the time at which something is due, and then by who came first.
     /// VRChat first runs the events that wait for seconds, and then those that wait for frames.
@@ -47,6 +53,21 @@ namespace UnityEngine
 
         private static void Add(float seconds, Action run, int group) =>
             _waiting.Add(new Waiting { Frame = Time.frameCount + 1, Time = Time.timeAsDouble + seconds, Group = group, Run = run });
+
+        public static System.Threading.Tasks.Task Delay(TimeSpan time) => Delay((int)time.TotalMilliseconds);
+
+        /// <summary>'Task.Delay', with the frames of this class as its clock.</summary>
+        public static System.Threading.Tasks.Task Delay(int milliseconds)
+        {
+            System.Threading.Tasks.TaskCompletionSource<bool> source = new System.Threading.Tasks.TaskCompletionSource<bool>();
+
+            if (milliseconds == 0)
+                source.SetResult(true);
+            else if (milliseconds > 0)
+                After(milliseconds / 1000f, () => source.SetResult(true));
+
+            return source.Task;
+        }
 
         /// <summary>Runs frames until nothing waits any more. False when that does not happen.</summary>
         public static bool RunFrames(int limit)

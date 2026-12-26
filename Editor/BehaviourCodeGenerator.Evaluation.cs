@@ -48,6 +48,7 @@ namespace BetterUdon.Editor
                 switch (node)
                 {
                     case InvocationExpressionSyntax _:
+                    case AwaitExpressionSyntax _:
                     case AssignmentExpressionSyntax _:
                     case ObjectCreationExpressionSyntax _:
                     case ImplicitObjectCreationExpressionSyntax _:

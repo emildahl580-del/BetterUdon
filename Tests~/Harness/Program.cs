@@ -213,6 +213,7 @@ namespace BetterUdon.Tests
         public static List<string> Execute(World world, Type type, string eventName)
         {
             UnityEngine.PlayerLoop.Reset();
+            System.Threading.SynchronizationContext.SetSynchronizationContext(new UnityEngine.FrameContext());
             VRC.Udon.UdonBehaviour behaviour = world.Create(type);
             bool native = behaviour.Backend is NativeBackend;
             string start = native ? "Start" : "_start";

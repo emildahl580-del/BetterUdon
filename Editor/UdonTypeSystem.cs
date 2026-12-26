@@ -278,7 +278,7 @@ namespace BetterUdon.Editor
 
         /// <summary>
         /// A type of .NET or Unity that Udon does not have and that compiled programs make themselves: enumerators,
-        /// coroutines and what a coroutine can wait for.
+        /// coroutines, what a coroutine can wait for, and tasks.
         /// </summary>
         public static bool IsCompiledObject(ITypeSymbol type)
         {
@@ -287,6 +287,7 @@ namespace BetterUdon.Editor
 
             return named.OriginalDefinition.SpecialType == SpecialType.System_Collections_IEnumerator ||
                    named.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerator_T ||
+                   named.ContainingNamespace?.Name == "Tasks" && TaskSource.FindReplacement(named.OriginalDefinition.ToDisplayString()) != null ||
                    named.ContainingNamespace?.ToDisplayString() == "UnityEngine" &&
                    (named.Name == "YieldInstruction" || named.Name == "CustomYieldInstruction" ||
                     CoroutineSource.FindReplacement(named.ToDisplayString()) != null);

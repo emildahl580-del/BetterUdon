@@ -101,7 +101,7 @@ namespace BetterUdon.Editor
             try
             {
                 List<SyntaxTree> trees = CollectSyntaxTrees(sourcePath);
-                AddCoroutineSource(trees);
+                AddCompiledSources(trees);
                 CSharpCompilation compilation = CSharpCompilation.Create(
                     "BetterUdonCompilation",
                     trees,
@@ -317,10 +317,13 @@ namespace BetterUdon.Editor
         }
 
         /// <summary>Adds the code that runs coroutines, when the project has any.</summary>
-        private static void AddCoroutineSource(List<SyntaxTree> trees)
+        private static void AddCompiledSources(List<SyntaxTree> trees)
         {
             if (trees.Any(tree => tree.GetText().ToString().Contains("IEnumerator")))
                 trees.Add(CSharpSyntaxTree.ParseText(CoroutineSource.Text, new CSharpParseOptions(LanguageVersion.Latest), CoroutineSource.FilePath));
+
+            if (trees.Any(tree => tree.GetText().ToString().Contains("Threading.Tasks")))
+                trees.Add(CSharpSyntaxTree.ParseText(TaskSource.Text, new CSharpParseOptions(LanguageVersion.Latest), TaskSource.FilePath));
         }
 
         private static SyntaxTree ParseSyntaxTree(string path)

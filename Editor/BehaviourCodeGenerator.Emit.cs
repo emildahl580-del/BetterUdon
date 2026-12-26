@@ -611,8 +611,13 @@ namespace BetterUdon.Editor
 
             SyntaxNode node = method.DeclaringSyntaxReferences[0].GetSyntax();
 
-            if (method.IsAsync)
-                AddError($"'{method.Name}' is async, which Udon does not support. Use a coroutine, or SendCustomEventDelayedSeconds, to go on later.", node);
+            if (method.IsAsync && !_compilesAsyncBody)
+            {
+                EmitAsyncCall(method, returnContext, node);
+                return;
+            }
+
+            _compilesAsyncBody = false;
 
             BlockSyntax body = null;
             ExpressionSyntax expressionBody = null;
@@ -673,7 +678,7 @@ namespace BetterUdon.Editor
                     Slot value = EmitExpression(expressionBody);
 
                     if (returnContext.ReturnSlot != null)
-                        Copy(ConvertTo(value, method.ReturnType), returnContext.ReturnSlot);
+                        Copy(ConvertTo(value, method.IsAsync ? returnContext.ReturnSlot.Type : method.ReturnType), returnContext.ReturnSlot);
 
                     return;
                 }
@@ -704,6 +709,14 @@ namespace BetterUdon.Editor
         private void EmitStatement(StatementSyntax statement)
         {
             _currentNode = statement;
+
+            if (statement is CommonForEachStatementSyntax { AwaitKeyword: { RawKind: not 0 } } ||
+                statement is UsingStatementSyntax { AwaitKeyword: { RawKind: not 0 } } ||
+                statement is LocalDeclarationStatementSyntax { AwaitKeyword: { RawKind: not 0 } })
+            {
+                AddError("'await foreach' and 'await using' are not supported.", statement);
+                return;
+            }
 
             switch (statement)
             {

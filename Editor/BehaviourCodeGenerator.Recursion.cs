@@ -135,13 +135,13 @@ namespace BetterUdon.Editor
                 Method = method,
                 TypeArguments = new Dictionary<ITypeParameterSymbol, ITypeSymbol>(SymbolEqualityComparer.Default),
                 HasThis = instance != null && instance != _udonThisSlot && !HasNoInstance(method),
-                Captures = method.MethodKind == MethodKind.LocalFunction ? GetLambdaCaptures(method.OriginalDefinition) : new List<ISymbol>(),
+                Captures = method.MethodKind == MethodKind.LocalFunction || method.MethodKind == MethodKind.AnonymousFunction ? GetLambdaCaptures(method.OriginalDefinition) : new List<ISymbol>(),
                 BoxedTypes = new List<ITypeSymbol>(),
             };
 
             if (recursive.HasThis)
             {
-                recursive.ThisIsStruct = method.MethodKind == MethodKind.LocalFunction
+                recursive.ThisIsStruct = method.MethodKind == MethodKind.LocalFunction || method.MethodKind == MethodKind.AnonymousFunction
                     ? _thisIsStruct
                     : UdonTypeSystem.HasLayout(Substitute(method.ContainingType));
                 recursive.RemoteType = instance == _remoteReceiver ? _remoteType : null;

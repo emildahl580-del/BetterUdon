@@ -156,6 +156,9 @@ namespace BetterUdon.Editor
                 case ImplicitArrayCreationExpressionSyntax implicitArray:
                     return EmitArrayCreation(implicitArray.Initializer, implicitArray);
 
+                case AwaitExpressionSyntax await:
+                    return EmitAwait(await);
+
                 case AnonymousFunctionExpressionSyntax lambda
                     when TryEmitDelegateValue(lambda, GetType(lambda), lambda, out Slot delegateValue):
                     return delegateValue;
@@ -386,6 +389,9 @@ namespace BetterUdon.Editor
             {
                 if (property.ContainingType.IsAnonymousType)
                     return ReadAnonymousPart(EmitExpression(receiverSyntax), property);
+
+                if (TryEmitTaskProperty(property, () => EmitExpression(receiverSyntax), memberAccess, out Slot taskProperty))
+                    return taskProperty;
 
                 if (TryEmitNullableMember(property, receiverSyntax, memberAccess, out Slot nullableMember))
                     return nullableMember;
@@ -1238,6 +1244,9 @@ namespace BetterUdon.Editor
 
             if (IsEnumerator(property.ContainingType))
                 return ReadEnumeratorValue(receiver, property);
+
+            if (TryEmitTaskProperty(property, () => receiver, node, out Slot taskProperty))
+                return taskProperty;
 
             if (property.ContainingType.IsAnonymousType)
                 return ReadAnonymousPart(receiver, property);

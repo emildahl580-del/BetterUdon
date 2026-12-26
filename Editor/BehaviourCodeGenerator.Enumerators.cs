@@ -123,7 +123,9 @@ namespace BetterUdon.Editor
             for (int i = 0; i < values.Count; i++)
                 StoreStructField(variables, i, values[i]);
 
-            Slot result = NewObjectArraySlot(EnumeratorSize, Substitute(method.ReturnType));
+            Slot result = NewObjectArraySlot(EnumeratorSize, method.IsAsync
+                ? _model.Compilation.GetSpecialType(SpecialType.System_Collections_IEnumerator)
+                : Substitute(method.ReturnType));
             StoreStructField(result, 0, ConstantSlot(_stringType, EnumeratorMarker));
             StoreStructField(result, EnumeratorAddressIndex, AddressOf(enumerator.StartLabel));
             StoreStructField(result, EnumeratorDisposeIndex, _enumeratorDoneAddress);
@@ -137,7 +139,7 @@ namespace BetterUdon.Editor
         }
 
         private ITypeSymbol GetEnumeratorItemType(IMethodSymbol method) =>
-            method.ReturnType is INamedTypeSymbol { IsGenericType: true } type ? Substitute(type.TypeArguments[0]) : _objectType;
+            !method.IsAsync && method.ReturnType is INamedTypeSymbol { IsGenericType: true } type ? Substitute(type.TypeArguments[0]) : _objectType;
 
         private Slot AddressOf(string label)
         {
@@ -404,7 +406,12 @@ namespace BetterUdon.Editor
                         BoxIfCaptured(parameter);
 
                     _iteratorContexts.Push(context);
-                    EmitMethodBody(method, new ReturnContext { EndLabel = _enumeratorDoneLabel });
+
+                    if (method.IsAsync)
+                        EmitAsyncBody(enumerator);
+                    else
+                        EmitMethodBody(method, new ReturnContext { EndLabel = _enumeratorDoneLabel });
+
                     _iteratorContexts.Pop();
                 }
             }

@@ -317,7 +317,7 @@ namespace BetterUdon.Editor
             if (type is IArrayTypeSymbol array)
                 return HoldsObjects(array.ElementType);
 
-            return UdonTypeSystem.IsUserClass(type) || UdonTypeSystem.IsUserInterface(type) || IsEnumerator(type) || IsCoroutineType(type) ||
+            return UdonTypeSystem.IsUserClass(type) || UdonTypeSystem.IsUserInterface(type) || UdonTypeSystem.IsCompiledObject(type) ||
                    type is INamedTypeSymbol { TypeKind: TypeKind.Class } named && named.TypeArguments.Any(HoldsObjects);
         }
     }

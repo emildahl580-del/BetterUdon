@@ -36,7 +36,8 @@ namespace BetterUdon.Editor
         /// <summary>The class that stands for <c>WaitForSeconds</c> and similar types, or null.</summary>
         private INamedTypeSymbol GetCompiledClass(ITypeSymbol type)
         {
-            return type != null && CoroutineSource.FindReplacement(type.ToDisplayString()) is string name
+            return type != null && (CoroutineSource.FindReplacement(type.ToDisplayString()) ??
+                                    TaskSource.FindReplacement(type.OriginalDefinition.ToDisplayString())) is string name
                 ? _model.Compilation.GetTypeByMetadataName(name)
                 : null;
         }
@@ -47,10 +48,10 @@ namespace BetterUdon.Editor
             if (IsAssignableTo(sourceType, targetType))
                 return EmitIsNotNull(value, node);
 
-            if (GetCompiledClass(targetType) is INamedTypeSymbol type)
+            if (!(targetType is INamedTypeSymbol { IsGenericType: true }) && GetCompiledClass(targetType) is INamedTypeSymbol type)
                 return EmitClassTest(value, UdonTypeSystem.IsCompiledObject(sourceType) ? _objectType : sourceType, type, node);
 
-            AddError($"Whether a value is a '{targetType.Name}' is not known at runtime. Test for WaitForSeconds, WaitUntil or another exact type.", node);
+            AddError($"Whether a value is a '{targetType.Name}' is not known at runtime. Test for a type without type arguments, such as Task or WaitForSeconds.", node);
             return NewSlot(_boolType, "bad");
         }
 

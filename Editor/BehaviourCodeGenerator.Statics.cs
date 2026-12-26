@@ -216,7 +216,8 @@ namespace BetterUdon.Editor
 
                 EmitPendingHelpers();
             }
-            while (CreateMissingDispatchers() | EmitPendingDelegateHandlers() | EmitPendingObjectDispatchers() | EmitPendingEnumerators());
+            while (CreateMissingDispatchers() | EmitPendingDelegateHandlers() | EmitPendingObjectDispatchers() | EmitPendingEnumerators() |
+                   EmitPendingTaskEvents());
 
             EmitDelegateEntryPoints();
             FinishDelegateDispatchers();
