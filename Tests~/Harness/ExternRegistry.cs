@@ -14,7 +14,8 @@ namespace BetterUdon.Tests
         public string Signature;
         public Type[] Inputs;
 
-        /// <summary>Inputs that the call writes back into: ref, out, and the receiver of a struct member.</summary>
+        /// <summary>Inputs that the call writes back into: ref, out, and the receiver of a struct setter. Other struct
+        /// methods get a copy, as in the real VM, where <c>v.Normalize()</c> changes nothing.</summary>
         public bool[] WritesBack;
         public bool[] IsOut;
         public bool HasOutput;
@@ -42,7 +43,7 @@ namespace BetterUdon.Tests
             typeof(Convert), typeof(Math),
             typeof(UnityEngine.Object), typeof(Component), typeof(Behaviour), typeof(GameObject), typeof(Transform),
             typeof(Mesh), typeof(Debug), typeof(Mathf), typeof(Vector2), typeof(Vector3), typeof(Vector4),
-            typeof(Quaternion), typeof(Color), typeof(Color32), typeof(IUdonEventReceiver), typeof(NetworkEventTarget),
+            typeof(Quaternion), typeof(Bounds), typeof(Plane), typeof(Color), typeof(Color32), typeof(IUdonEventReceiver), typeof(NetworkEventTarget),
             typeof(VRC.Udon.Common.Enums.EventTiming),
             typeof(VRC.SDKBase.Networking), typeof(VRC.SDKBase.VRCPlayerApi),
             typeof(VRC.Udon.Common.DeserializationResult), typeof(VRC.Udon.Common.SerializationResult),
@@ -241,7 +242,7 @@ namespace BetterUdon.Tests
             {
                 Signature = signature,
                 Inputs = hasReceiver ? parameters.Prepend(receiver).ToArray() : parameters,
-                WritesBack = hasReceiver ? byRef.Prepend(receiver.IsValueType).ToArray() : byRef,
+                WritesBack = hasReceiver ? byRef.Prepend(receiver.IsValueType && signature.Contains(".__set_")).ToArray() : byRef,
                 IsOut = hasReceiver ? isOut.Prepend(false).ToArray() : isOut,
                 HasOutput = hasOutput,
                 Body = inputs =>

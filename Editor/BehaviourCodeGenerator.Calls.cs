@@ -152,6 +152,7 @@ namespace BetterUdon.Editor
             List<Slot> arguments = new List<Slot>(invocation.ArgumentList.Arguments.Count);
             Slot instance = null;
             LValue changedContainer = null;
+            Slot structReceiver = null;
 
             int lastSideEffect = LastSideEffect(invocation.ArgumentList);
 
@@ -169,6 +170,7 @@ namespace BetterUdon.Editor
                 else
                     instance = _thisSlot;
 
+                structReceiver = instance;
                 instance = Hold(instance, lastSideEffect >= 0);
             }
 
@@ -355,6 +357,12 @@ namespace BetterUdon.Editor
                 }
 
                 return result;
+            }
+
+            if (instance != null && ChangesUnityStruct(method))
+            {
+                EmitUnityStructChange(method, structReceiver ?? instance, changedContainer, arguments, invocation);
+                return null;
             }
 
             string signature = UdonExternSignatures.Method(method);

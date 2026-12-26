@@ -45,6 +45,9 @@
 
 ### Fixed
 
+- Methods that change a Unity struct, such as `v.Set(1, 2, 3)`, `v.Normalize()`, `v.Scale(s)`, `bounds.Encapsulate(p)`
+  and `plane.Flip()`, change it. In VRChat they had no effect. `Matrix4x4.SetRow` and `SetColumn` are reported as errors.
+- Arrays of a behaviour compile before Unity has loaded its script.
 - `is`, `as` and patterns on a value of type `object` or `Component` look at the value. `o is int` was always false.
 - Your own enums print their names instead of numbers, `[Flags]` included.
 - `foreach (float x in ints)` converts the elements.

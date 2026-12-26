@@ -13,7 +13,7 @@ public class ExternConversions : BetterUdonBehaviour
         Vector2 flat = v; Debug.Log(flat);
         Vector3 back = flat; Debug.Log(back);
         Debug.Log(v + (Vector3)flat);
-        Debug.Log(v + flat);
+        Debug.Log(flat + (Vector2)v);
     }
 
     public void TestObjectAsCondition()
