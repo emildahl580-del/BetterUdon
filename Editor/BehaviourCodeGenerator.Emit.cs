@@ -216,7 +216,7 @@ namespace BetterUdon.Editor
                     _owner._asm.Push(_instance);
 
                 _owner._asm.Push(converted);
-                _owner.Extern(_setSignature, "member write");
+                _owner.Extern(_setSignature, "member write", ChangedReceiver(_instance));
             }
         }
 
@@ -240,6 +240,12 @@ namespace BetterUdon.Editor
             ValidateExtern(signature, context);
             _asm.Extern(signature, byRefInputs);
         }
+
+        /// <summary>
+        /// A setter of a Unity struct writes into the variable that it is called on. The optimizer has to know, or it
+        /// could let the variable share its slot with the constant that it was copied from.
+        /// </summary>
+        private static int[] ChangedReceiver(Slot receiver) => receiver?.Type?.IsValueType == true ? new[] { 0 } : null;
 
         private Slot IntConstant(int value)
         {
