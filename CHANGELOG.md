@@ -10,6 +10,15 @@
 - `IEnumerator` and `IEnumerator<T>` objects from methods with `yield`: `MoveNext`, `Current` and `Dispose`, in variables,
   fields, arrays and lists. These methods can be virtual or call themselves, and can use `yield` inside `try`/`finally`.
 
+### Changed
+
+- Compiled programs run fewer instructions for the same work: 38% fewer over the benchmarks in `Tests~/Benchmarks`, and
+  31% fewer calls of Unity and .NET functions. The biggest differences are in recursive methods, structs, dictionaries,
+  and removing items from lists and queues.
+- `Contains`, `IndexOf`, `Remove` and dictionary lookups with numbers, text, characters or your own enums search with one
+  call of `Array.IndexOf` where the SDK has it.
+- `list.IndexOf(float.NaN)` finds `NaN` when that function is used, like in C#.
+
 ## 3.0.0
 
 This version adds most of everyday C#, and many programs that compiled but gave wrong results now match C#. Some worlds

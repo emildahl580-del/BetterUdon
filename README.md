@@ -265,9 +265,9 @@ the effect:
 
 | Toggle | What it removes |
 | --- | --- |
-| Remove redundant instructions | NOPs, self copies, push/pop pairs and jumps to the next instruction |
+| Remove redundant instructions | NOPs, self copies, push/pop pairs, jumps to the next instruction and repeated tests of a condition |
 | Remove unreachable code | Code after an unconditional jump or halt, plus unused compiler temporaries |
-| Propagate copies | Copies from constants, event arguments and `this` into temporaries, and dead copies |
+| Propagate copies | Copies into temporaries that only repeat another value, copies of a result to where it belongs, and dead copies |
 | Reuse heap slots | Compiler temporaries whose live ranges do not overlap |
 
 **Recommended** enables all four; **None** leaves the raw lowering untouched. The optimizer never

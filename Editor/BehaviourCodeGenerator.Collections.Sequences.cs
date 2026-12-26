@@ -230,7 +230,7 @@ namespace BetterUdon.Editor
         {
             Sequence items = new Sequence { Items = ListItems(collection), Count = ListCount(collection), ElementType = elementType };
             Slot next = Calculate(position, "op_Addition", IntConstant(1), node);
-            EmitCopyItems(items, next, items, position, Calculate(items.Count, "op_Subtraction", next, node), node);
+            CopyReferences(items.Items, next, items.Items, position, Calculate(items.Count, "op_Subtraction", next, node));
             SetListCount(collection, Calculate(items.Count, "op_Subtraction", IntConstant(1), node));
         }
 
@@ -392,22 +392,7 @@ namespace BetterUdon.Editor
             Slot result = NewSlot(arrayType, "toArray");
             CreateArray(result, arrayType, count);
 
-            Slot index = NewSlot(_intType, "i");
-            Copy(IntConstant(0), index);
-
-            string loopLabel = NewLabel("toArrayLoop");
-            string loopEnd = NewLabel("toArrayEnd");
-            _asm.MarkLabel(loopLabel);
-
-            Slot inRange = EmitBinaryOperator(index, count, _intType, "op_LessThan", _boolType, node);
-            _asm.JumpIfFalse(inRange, loopEnd);
-
-            ArrayElementLValue target = new ArrayElementLValue(this, result, index, arrayType, elementType);
-            target.Set(ListElementGet(collection, elementType, index));
-
-            Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, node), index);
-            _asm.Jump(loopLabel);
-            _asm.MarkLabel(loopEnd);
+            CopyItems(ListItems(collection), result, count, elementType, node);
             return result;
         }
     }

@@ -365,6 +365,12 @@ namespace BetterUdon.Editor
             if (value?.Type == null || !UdonTypeSystem.IsUserStruct(value.Type))
                 return value;
 
+            if (value == _movedStruct)
+            {
+                _movedStruct = null;
+                return value;
+            }
+
             return CloneStruct(value);
         }
 
@@ -377,10 +383,28 @@ namespace BetterUdon.Editor
             if (layout == null)
                 return source;
 
-            Slot result = NewObjectArraySlot(layout.Fields.Count, source.Type);
+            Slot result;
+            bool isCopied = _cloneSignature != null;
+
+            if (isCopied)
+            {
+                result = NewSlot(source.Type, "struct");
+                _asm.Push(source);
+                _asm.Push(result);
+                Extern(_cloneSignature, "struct copy");
+            }
+            else
+            {
+                result = NewObjectArraySlot(layout.Fields.Count, source.Type);
+            }
+
+            _unsharedStructs.Add(result);
 
             foreach (IFieldSymbol field in layout.Fields)
             {
+                if (isCopied && !UdonTypeSystem.IsUserStruct(field.Type))
+                    continue;
+
                 Slot fieldValue = NewSlot(field.Type);
                 PushObjectArrayIndex(source, layout.GetIndex(field), fieldValue);
 
@@ -678,7 +702,7 @@ namespace BetterUdon.Editor
                     Slot value = EmitExpression(expressionBody);
 
                     if (returnContext.ReturnSlot != null)
-                        Copy(ConvertTo(value, method.IsAsync ? returnContext.ReturnSlot.Type : method.ReturnType), returnContext.ReturnSlot);
+                        Move(value, moved => Copy(ConvertTo(moved, method.IsAsync ? returnContext.ReturnSlot.Type : method.ReturnType), returnContext.ReturnSlot));
 
                     return;
                 }
@@ -855,7 +879,8 @@ namespace BetterUdon.Editor
 
                 // The Udon heap is shared between invocations of the same program, so locals have to be
                 // reset to their default value every time the declaration is executed.
-                EmitDefaultValue(slot, type);
+                if (!ReplacesWholeStruct(localSymbol, type, declarator.Initializer))
+                    EmitDefaultValue(slot, type);
 
                 if (declarator.Initializer != null)
                     EmitVariableInitializer(localSymbol, slot, declarator.Initializer.Value, declarator);
@@ -910,7 +935,7 @@ namespace BetterUdon.Editor
             }
 
             if (!TryEmitDelegateLocalInitializer(slot, slot.Type, initializer, node))
-                SetIfPresent(new SlotLValue(this, slot), EmitInitializerValue(initializer, slot.Type));
+                Move(EmitInitializerValue(initializer, slot.Type), value => SetIfPresent(new SlotLValue(this, slot), value));
         }
 
         /// <summary>An error path can produce no value; the diagnostic has already been reported.</summary>
@@ -1060,7 +1085,7 @@ namespace BetterUdon.Editor
             if (returnStatement.Expression != null && context.ReturnSlot != null)
             {
                 Slot value = EmitExpression(returnStatement.Expression);
-                Copy(ConvertTo(value, context.ReturnSlot.Type), context.ReturnSlot);
+                Move(value, moved => Copy(ConvertTo(moved, context.ReturnSlot.Type), context.ReturnSlot));
             }
 
             EmitCleanups(context.Cleanups);

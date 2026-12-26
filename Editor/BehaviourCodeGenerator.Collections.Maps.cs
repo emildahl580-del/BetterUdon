@@ -172,26 +172,8 @@ namespace BetterUdon.Editor
             CreateArray(grownValues, valuesType, newCapacity);
 
             Slot count = DictionaryCount(dictionary);
-            Slot index = NewSlot(_intType, "i");
-            Copy(IntConstant(0), index);
-
-            string loopLabel = NewLabel("dictCopyLoop");
-            string loopEnd = NewLabel("dictCopyEnd");
-            _asm.MarkLabel(loopLabel);
-            Slot inRange = EmitBinaryOperator(index, count, _intType, "op_LessThan", _boolType, null);
-            _asm.JumpIfFalse(inRange, loopEnd);
-
-            ArrayElementLValue sourceKey = new ArrayElementLValue(this, keys, index, keysType, keyType);
-            ArrayElementLValue targetKey = new ArrayElementLValue(this, grownKeys, index, keysType, keyType);
-            targetKey.Set(sourceKey.Get(true));
-
-            ArrayElementLValue sourceValue = new ArrayElementLValue(this, values, index, valuesType, valueType);
-            ArrayElementLValue targetValue = new ArrayElementLValue(this, grownValues, index, valuesType, valueType);
-            targetValue.Set(sourceValue.Get(true));
-
-            Copy(EmitBinaryOperator(index, IntConstant(1), _intType, "op_Addition", _intType, null), index);
-            _asm.Jump(loopLabel);
-            _asm.MarkLabel(loopEnd);
+            CopyReferences(keys, IntConstant(0), grownKeys, IntConstant(0), count);
+            CopyReferences(values, IntConstant(0), grownValues, IntConstant(0), count);
 
             SetDictionaryKeys(dictionary, grownKeys);
             SetDictionaryValues(dictionary, grownValues);
@@ -200,6 +182,9 @@ namespace BetterUdon.Editor
 
         private Slot EmitDictionaryFindIndex(Slot dictionary, ITypeSymbol keyType, Slot key, SyntaxNode node)
         {
+            if (HasNativeSearch(keyType))
+                return EmitNativeSearch(DictionaryKeys(dictionary), DictionaryCount(dictionary), keyType, key);
+
             Slot result = NewSlot(_intType, "dictIndex");
             Copy(IntConstant(-1), result);
 

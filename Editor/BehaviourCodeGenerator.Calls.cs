@@ -1121,6 +1121,9 @@ namespace BetterUdon.Editor
 
                 _asm.MarkLabel(endLabel);
 
+                if (UdonTypeSystem.IsUserStruct(result?.Type))
+                    _unsharedStructs.Add(result);
+
                 return result;
             }
             finally
@@ -1242,8 +1245,13 @@ namespace BetterUdon.Editor
             {
                 StructLayout layout = GetStructLayout(type);
                 Slot slot = NewObjectArraySlot(layout.Fields.Count, type);
+                bool assignsAll = AssignsAllFields(constructor);
+
                 foreach (IFieldSymbol field in layout.Fields)
                 {
+                    if (assignsAll && !UdonTypeSystem.IsUserStruct(field.Type))
+                        continue;
+
                     Slot fieldValue = NewSlot(field.Type);
                     EmitDefaultValue(fieldValue, field.Type);
                     StoreStructField(slot, layout.GetIndex(field), fieldValue);
@@ -1255,6 +1263,7 @@ namespace BetterUdon.Editor
                 if (initializer != null)
                     ApplyInitializer(slot, type, initializer);
 
+                _unsharedStructs.Add(slot);
                 return slot;
             }
 

@@ -501,60 +501,59 @@ namespace BetterUdon.Editor
             Halt();
         }
 
-        /// <summary>
-        /// Adds the code that stores and reads the variables of the methods. Which ones are still needed is only
-        /// known when everything has been compiled.
-        /// </summary>
-        private void EmitSuspensions()
+        /// <summary>A place where a method stops, with every place where it can go on from there.</summary>
+        private sealed class SuspensionPoint
         {
-            if (_suspensions.Count == 0 || _diagnostics.Count > 0 || FoundRecursion)
-                return;
+            public List<Suspension> Suspensions;
+            public List<Slot> Variables;
+            public List<Slot> Saved = new List<Slot>();
+            public Slot Array;
+            public readonly HashSet<AssemblyBuilder.Line> Code = new HashSet<AssemblyBuilder.Line>();
 
-            Dictionary<string, HashSet<string>> needed = UdonAssemblyOptimizer.FindSlotsLiveAt(_asm, _suspensions.Select(s => s.ResumeLabel));
-            Dictionary<AssemblyBuilder.Line, List<AssemblyBuilder.Line>> added = new Dictionary<AssemblyBuilder.Line, List<AssemblyBuilder.Line>>();
+            /// <summary>The last lines that read the variables. What is used after one of them has to be saved.</summary>
+            public List<AssemblyBuilder.Line> Ends;
+        }
+
+        /// <summary>The code after a <c>yield</c> and the <c>finally</c> blocks around it read the same array.</summary>
+        private List<SuspensionPoint> GetSuspensionPoints()
+        {
+            return _suspensions.GroupBy(suspension => suspension.StoreAfter).Select(group => new SuspensionPoint
+            {
+                Suspensions = group.ToList(),
+                Variables = group.First().Variables,
+                Ends = group.Select(suspension => suspension.ReadAfter).ToList(),
+            }).ToList();
+        }
+
+        /// <summary>Replaces the code that stores and reads the variables of a method around a place where it stops.</summary>
+        private void EmitSuspensionPoint(SuspensionPoint point, List<Slot> variables)
+        {
             Slot enumerator = _moveNext.ParameterSlots[0];
+            Slot count = point.Suspensions[0].Method.VariableCount;
+            count.InitialValue = System.Math.Max((int)count.InitialValue, variables.Count);
+            point.Array = point.Array ?? NewSlot(_objectArrayType, "enumeratorVariables");
+            point.Saved = variables;
+            _asm.Lines.RemoveAll(point.Code.Contains);
+            point.Code.Clear();
+            point.Ends.Clear();
+            Insert(point.Suspensions[0].StoreAfter, i => StoreStructField(point.Array, i, variables[i]));
 
-            // The code after a 'yield' and the 'finally' blocks around it read the same array.
-            foreach (IGrouping<AssemblyBuilder.Line, Suspension> group in _suspensions.GroupBy(suspension => suspension.StoreAfter))
+            foreach (Suspension suspension in point.Suspensions)
+                point.Ends.Add(Insert(suspension.ReadAfter, i => PushObjectArrayIndex(point.Array, i, variables[i])));
+
+            AssemblyBuilder.Line Insert(AssemblyBuilder.Line after, System.Action<int> emitMove)
             {
-                List<Slot> variables = group.First().Variables
-                    .Where(slot => needed == null || group.Any(suspension => needed[suspension.ResumeLabel].Contains(slot.Name))).ToList();
-                Slot count = group.First().Method.VariableCount;
-                count.InitialValue = System.Math.Max((int)count.InitialValue, variables.Count);
+                int start = _asm.Lines.Count;
+                PushObjectArrayIndex(enumerator, EnumeratorVariablesIndex, point.Array);
 
-                if (variables.Count == 0)
-                    continue;
+                for (int i = 0; i < variables.Count; i++)
+                    emitMove(i);
 
-                added[group.Key] = MoveVariables((array, i) => StoreStructField(array, i, variables[i]));
-
-                foreach (Suspension suspension in group)
-                    added[suspension.ReadAfter] = MoveVariables((array, i) => PushObjectArrayIndex(array, i, variables[i]));
-
-                List<AssemblyBuilder.Line> MoveVariables(System.Action<Slot, int> emitMove)
-                {
-                    int start = _asm.Lines.Count;
-                    Slot array = NewSlot(_objectArrayType, "enumeratorVariables");
-                    PushObjectArrayIndex(enumerator, EnumeratorVariablesIndex, array);
-
-                    for (int i = 0; i < variables.Count; i++)
-                        emitMove(array, i);
-
-                    return TakeLines(start);
-                }
+                List<AssemblyBuilder.Line> code = TakeLines(start);
+                _asm.Lines.InsertRange(_asm.Lines.IndexOf(after) + 1, code);
+                point.Code.UnionWith(code);
+                return code[code.Count - 1];
             }
-
-            List<AssemblyBuilder.Line> lines = new List<AssemblyBuilder.Line>(_asm.Lines.Count);
-
-            foreach (AssemblyBuilder.Line line in _asm.Lines)
-            {
-                lines.Add(line);
-
-                if (added.TryGetValue(line, out List<AssemblyBuilder.Line> code))
-                    lines.AddRange(code);
-            }
-
-            _asm.Lines.Clear();
-            _asm.Lines.AddRange(lines);
         }
 
         #endregion

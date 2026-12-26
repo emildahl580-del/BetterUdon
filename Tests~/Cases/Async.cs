@@ -95,7 +95,7 @@ public class Asyncs : BetterUdonBehaviour
     public void TestOrder() { Begin(); Order(); }
 
     private async Task<T> Later<T>(T value) { await Task.Yield(); return value; }
-    private async void Generic() { Say(await Later("s") + await Later(3) + await Later(2.5f) + (await Later(new Pair { A = 8 })).A); Task<int> t = Later(6); await t.ConfigureAwait(false); Say("" + t.Result + t.IsCompleted); }
+    private async void Generic() { Say(await Later("s") + await Later(3) + await Later(2.5f) + (await Later(new Pair { A = 8 })).A); Task<int> t = Later(6); await t.ConfigureAwait(true); Say("" + t.Result + t.IsCompleted); }
     public void TestGeneric() { Begin(); Generic(); }
 
     public async void TestAsyncEvent() { Begin(); Say("one"); await Task.Yield(); Say("two"); }

@@ -224,7 +224,6 @@ namespace BetterUdon.Editor
             FinishObjectDispatchers();
             FinishEnumerators();
             RemoveUnneededFrames();
-            EmitSuspensions();
 
             if (_runtimeStaticTypes.Count > 0)
                 EmitStaticInitialization();

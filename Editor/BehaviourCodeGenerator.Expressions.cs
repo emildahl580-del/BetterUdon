@@ -289,7 +289,7 @@ namespace BetterUdon.Editor
                 if (GetBackingField(property) == null && AccessorHasBody(property.GetMethod))
                 {
                     Slot accessorInstance = property.IsStatic ? null : _thisSlot;
-                    return MaybeCloneStruct(InlineMethod(property.GetMethod, accessorInstance, new List<Slot>(), identifier));
+                    return Unshare(InlineMethod(property.GetMethod, accessorInstance, new List<Slot>(), identifier));
                 }
 
                 // Inherited Unity members such as transform, gameObject and enabled.
@@ -450,8 +450,8 @@ namespace BetterUdon.Editor
                 // Properties that declare their own accessor body are inlined like methods.
                 if (GetBackingField(property) == null && AccessorHasBody(property.GetMethod))
                 {
-                    Slot accessorInstance = property.IsStatic ? null : EmitExpression(receiverSyntax);
-                    return MaybeCloneStruct(InlineMethod(property.GetMethod, accessorInstance, new List<Slot>(), memberAccess));
+                    Slot accessorInstance = property.IsStatic ? null : EmitGetterReceiver(property, receiverSyntax);
+                    return Unshare(InlineMethod(property.GetMethod, accessorInstance, new List<Slot>(), memberAccess));
                 }
 
                 if (UdonTypeSystem.HasLayout(Substitute(property.ContainingType)))
@@ -955,7 +955,7 @@ namespace BetterUdon.Editor
         {
             if (IsResultDiscarded(assignment))
             {
-                target.Set(value);
+                Move(value, target.Set);
                 return value;
             }
 

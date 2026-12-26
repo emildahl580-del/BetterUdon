@@ -15,6 +15,20 @@ dotnet run --project Tests~ -- --list            names, and which are known bugs
 dotnet run --project Tests~ -- --asm LogicalOr   also print the generated assembly
 ```
 
+The compiler uses a few .NET functions only when the SDK has them. `--no-native` tests the code for SDKs that do not.
+
+## Benchmarks
+
+```
+dotnet run --project Tests~ -- --benchmark                      all benchmarks
+dotnet run --project Tests~ -- --benchmark --profile Battle     also how often each instruction ran
+```
+
+This counts the instructions and extern calls that the programs in `Benchmarks/` execute, and checks their results
+against C#. The counts are the same on every machine, so run it before and after a change to the compiler. They are not
+times: in the real VM an extern costs more than a push or a copy, and one extern can do the work of a long loop.
+Every `public void Bench...()` in `Benchmarks/` is one benchmark.
+
 ## Adding a test
 
 Put a behaviour in a new or existing file under `Cases/`. Every `public void Test...()` is one test:
@@ -90,6 +104,6 @@ the same as the C#, as long as Udon works the way the stand-ins do.
 - **The editor side.** Program assets, the inspector, saving programs with Udon's serializer, and play mode, where the
   C# component and the Udon program can both run (#5), are not covered. Neither is `GetComponent` on a prefab (#2).
 - **Versions.** Tests run on .NET 8 with Roslyn 3.11, Unity on its own runtime with the Roslyn that is installed there.
-  Text formatting of numbers and overload choice can differ. Speed is not measured.
+  Text formatting of numbers and overload choice can differ. Benchmarks count instructions, not time.
 
 So a change that touches externs, sync or initial values still needs a try in Unity with ClientSim.

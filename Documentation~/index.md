@@ -204,9 +204,9 @@ program asset:
 
 | Flag | Work performed |
 | --- | --- |
-| `Peephole` | Removes NOPs, self copies, push/pop pairs and jumps to the next instruction |
+| `Peephole` | Removes NOPs, self copies, push/pop pairs, jumps to the next instruction and repeated tests of a condition. Jumps on the opposite of an `int` comparison where that saves a jump |
 | `DeadCode` | Removes instructions after an unconditional jump or halt, threads jump chains and drops unused compiler slots |
-| `CopyPropagation` | Replaces copies from constants, event arguments and `this`, and removes copies whose result is never read |
+| `CopyPropagation` | Replaces copies from constants, event arguments and `this`. Within a block it reads the source of a copy instead of the copy, and lets a call write directly to where its result is copied to. Removes copies whose result is not read before the next write |
 | `SlotReuse` | Computes a control-flow graph, live-in/live-out sets and an interference graph, then coalesces copy pairs and colours same-typed temporaries |
 
 `Recommended` is all four; `None` leaves the lowering untouched. The inspector sets
@@ -338,9 +338,10 @@ Growth doubles capacity with a floor of 4, matching the BCL policy.
 | `HashSet<T>` | `[T[] items, int count]` | `Add`, `Remove`, `RemoveWhere`, `Contains`, `Count`, `Clear`, `CopyTo`, `UnionWith`, `IntersectWith`, `ExceptWith`, `SymmetricExceptWith`, `Overlaps`, `SetEquals`, `IsSubsetOf` and its variants, `TrimExcess` |
 | `Dictionary<K,V>` | `[K[] keys, V[] values, int count]` | indexer, `Add`, `TryAdd`, `ContainsKey`, `ContainsValue`, `TryGetValue`, `GetValueOrDefault`, `Remove` with and without `out`, copy constructor, `Count`, `Clear`, `TrimExcess`, `KeyValuePair` foreach |
 
-Queue dequeue shifts the live elements down; Stack uses the tail as its top. Dictionary and HashSet
-use member-wise equality and a linear scan instead of a hash table. This is slower than the BCL but
-keeps equality correct for primitives, strings and user structs without a runtime service.
+Queue dequeue shifts the live elements down with one `Array.Copy`; Stack uses the tail as its top. Dictionary and
+HashSet use member-wise equality and a linear scan instead of a hash table. This is slower than the BCL but
+keeps equality correct for primitives, strings and user structs without a runtime service. For numbers, `bool`,
+`char`, strings and user enums the scan is one call of `Array.IndexOf` when the SDK exposes it, and a loop otherwise.
 
 What throws in C# logs the same error and ends the event, like `throw` does: reading a key that is not in the
 dictionary, `Add` with a key that is already there, `Dequeue`, `Pop` and `Peek` on an empty collection, and `Insert` and
