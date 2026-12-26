@@ -415,8 +415,9 @@ namespace BetterUdon.Editor
                 bool elementIsStruct = IsStructType(elementType, structTypeNames);
                 bool elementIsUnityObject = typeof(UnityEngine.Object).IsAssignableFrom(elementType);
 
-                // Struct elements and Unity object references both use the object[] storage form.
-                if (!elementIsStruct && !elementIsUnityObject && !UdonTypeSystem.IsUserClass(elementType))
+                // Struct elements, Unity object references and most enums use the object[] storage form.
+                if (!elementIsStruct && !elementIsUnityObject && !UdonTypeSystem.IsUserClass(elementType) &&
+                    !UdonTypeSystem.HasNoArrayType(elementType))
                     return value;
 
                 object[] arrayResult = new object[source.Length];

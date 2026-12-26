@@ -18,9 +18,9 @@ public class NetTexts : BetterUdonBehaviour
     public void TestStringBuilder()
     {
         var text = new StringBuilder();
-        text.Append("a").Append(1).Append(' ').Append(2.5f).Append(true).AppendLine("x").Append('-', 3);
+        text.Append("a").Append(1).Append(' ').Append(2.5f).Append(true).Append("x\n").Append('-', 3);
         text.AppendFormat("{0}:{1}", "k", 5).Insert(0, "[").Append(']');
-        Debug.Log(text.ToString().Replace("\r", ""));
+        Debug.Log(text.ToString());
         Debug.Log(text.Length + " " + text[1]);
         text[1] = 'b';
         text.Length = 3;

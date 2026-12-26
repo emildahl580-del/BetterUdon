@@ -166,7 +166,8 @@ namespace BetterUdon.Editor
         private bool KeepsItsType(ITypeSymbol type)
         {
             if (type is IArrayTypeSymbol array)
-                return array.Rank == 1 && !(array.ElementType is IArrayTypeSymbol) && KeepsItsType(array.ElementType);
+                return array.Rank == 1 && !(array.ElementType is IArrayTypeSymbol) &&
+                       !UdonTypeSystem.HasNoArrayType(array.ElementType) && KeepsItsType(array.ElementType);
 
             return !UdonTypeSystem.HasLayout(type) && !UdonTypeSystem.IsUserEnum(type) && !UdonTypeSystem.IsUserInterface(type) &&
                    !UdonTypeSystem.IsNullable(type, out _) && !DerivesFromBetterUdon(type) && type.TypeKind != TypeKind.Delegate &&

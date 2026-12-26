@@ -79,7 +79,8 @@ namespace BetterUdon.Tests
                 AddMembers(type);
 
                 bool isStatic = type.IsAbstract && type.IsSealed;
-                if (!isStatic)
+                // Udon has arrays of hardly any enum.
+                if (!isStatic && (!type.IsEnum || type == typeof(System.Text.RegularExpressions.RegexOptions)))
                     AddArray(type);
             }
 

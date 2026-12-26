@@ -236,7 +236,7 @@ namespace BetterUdon.Editor
                         _asm.Jump(_loops.Peek().ContinueLabel);
                         _asm.MarkLabel(beyondLabel);
 
-                        if (UdonTypeSystem.IsUserStruct(elementType))
+                        if (StartsAsNull(elementType))
                             ItemAt(next, index).Set(EmitDefaultValueSlot(elementType));
                         else
                             _asm.Jump(_loops.Peek().BreakLabel);

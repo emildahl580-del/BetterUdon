@@ -1486,9 +1486,8 @@ namespace BetterUdon.Editor
             Slot sizeSlot = ConvertTo(EmitExpression(sizeExpression), _intType);
             CreateArray(arraySlot, arrayType, sizeSlot);
 
-            // Arrays of value types need their elements initialised because the struct representation is
-            // a reference to an object[] and the default of a reference is null.
-            if (UdonTypeSystem.IsUserStruct(arraySymbol.ElementType))
+            // Arrays of value types that are stored in an object[] would start with null elements.
+            if (StartsAsNull(arraySymbol.ElementType))
                 FillDefaultStructs(arraySlot, arrayType, sizeSlot, arraySymbol.ElementType, node);
 
             return arraySlot;
@@ -1529,6 +1528,12 @@ namespace BetterUdon.Editor
             _asm.Push(size);
             _asm.Push(target);
             Extern(UdonExternSignatures.ArrayConstructor(arrayType), "array allocation");
+        }
+
+        /// <summary>True for a value type whose arrays are an <c>object[]</c>.</summary>
+        private static bool StartsAsNull(ITypeSymbol elementType)
+        {
+            return UdonTypeSystem.IsUserStruct(elementType) || UdonTypeSystem.HasNoArrayType(elementType);
         }
 
         private void FillDefaultStructs(Slot array, ITypeSymbol arrayType, Slot size, ITypeSymbol elementType, SyntaxNode node)
@@ -1645,7 +1650,8 @@ namespace BetterUdon.Editor
                 {
                     bool storedAsObject = UdonTypeSystem.HasLayout(sizedArrayType.ElementType) ||
                                           UdonTypeSystem.IsUserInterface(sizedArrayType.ElementType) ||
-                                          UdonTypeSystem.IsBehaviour(sizedArrayType.ElementType);
+                                          UdonTypeSystem.IsBehaviour(sizedArrayType.ElementType) ||
+                                          UdonTypeSystem.HasNoArrayType(sizedArrayType.ElementType);
                     Type elementType = storedAsObject ? null : UdonTypeSystem.ToSystemType(sizedArrayType.ElementType);
                     Array array = elementType != null ? Array.CreateInstance(elementType, size) : new object[size];
 
@@ -1893,7 +1899,8 @@ namespace BetterUdon.Editor
         {
             ITypeSymbol elementType = (arrayType as IArrayTypeSymbol)?.ElementType;
             bool elementIsStruct = UdonTypeSystem.IsUserStruct(elementType);
-            Type systemType = UdonTypeSystem.HasLayout(elementType) || UdonTypeSystem.IsUserInterface(elementType)
+            Type systemType = UdonTypeSystem.HasLayout(elementType) || UdonTypeSystem.IsUserInterface(elementType) ||
+                              UdonTypeSystem.HasNoArrayType(elementType)
                 ? null
                 : UdonTypeSystem.ToSystemType(elementType);
 

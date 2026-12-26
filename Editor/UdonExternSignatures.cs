@@ -25,7 +25,8 @@ namespace BetterUdon.Editor
                 UdonTypeSystem.HasLayout(elementType) ||
                 UdonTypeSystem.IsUserInterface(elementType) ||
                 UdonTypeSystem.IsGenericReference(elementType) ||
-                UdonTypeSystem.IsBehaviour(elementType))
+                UdonTypeSystem.IsBehaviour(elementType) ||
+                UdonTypeSystem.HasNoArrayType(elementType))
                 return true;
 
             Type systemType = UdonTypeSystem.ToSystemType(elementType);

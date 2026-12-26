@@ -131,3 +131,49 @@ public class EnumsOfNet : BetterUdonBehaviour
                   System.Text.RegularExpressions.Regex.IsMatch("A\nb", "^a.b$", options));
     }
 }
+
+public struct DayPlan { public DayOfWeek[] days; public DayOfWeek main; }
+
+public class ArraysOfNetEnums : BetterUdonBehaviour
+{
+    public DayOfWeek[] week = { DayOfWeek.Friday, DayOfWeek.Monday };
+    public DayOfWeek[] blank = new DayOfWeek[2];
+    [Use(typeof(ArraysOfNetEnums))] public ArraysOfNetEnums other;
+
+    private static int Count(params DayOfWeek[] days) => days.Length;
+
+    public void TestDefaults()
+    {
+        DayOfWeek[] days = new DayOfWeek[3];
+        days[1] = DayOfWeek.Friday;
+        Debug.Log(days[0] + " " + (days[2] == DayOfWeek.Sunday) + " " + (int)days[1] + " " + blank[1]);
+        Array.Resize(ref days, 5);
+        Debug.Log(days[4] + " " + days[1] + " " + days.Length);
+        Array.Clear(days, 0, 2);
+        Debug.Log(string.Join(",", days));
+        DayOfWeek[,] grid = new DayOfWeek[2, 2];
+        grid[0, 1] = DayOfWeek.Thursday;
+        Debug.Log(grid[1, 1] + " " + grid[0, 1]);
+    }
+
+    public void TestFields()
+    {
+        Array.Sort(week);
+        Debug.Log(week[0] + " " + Array.IndexOf(week, DayOfWeek.Friday) + " " + week.Contains(DayOfWeek.Sunday));
+        other.week[0] = DayOfWeek.Saturday;
+        Debug.Log(other.week[0] + " " + other.week.Length + " " + Count(week) + Count(DayOfWeek.Monday, week[1], DayOfWeek.Friday));
+        DayPlan plan = new DayPlan { days = new[] { DayOfWeek.Tuesday, week[1] } };
+        Debug.Log(plan.days[1] + " " + plan.main + " " + plan.days.Reverse().First());
+        TimeSpan[] spans = new TimeSpan[2];
+        spans[1] = TimeSpan.FromSeconds(3);
+        Debug.Log(spans[0] + " " + spans[1]);
+    }
+
+    public void TestClearStructs()
+    {
+        DayPlan[] plans = new DayPlan[2];
+        plans[0].main = DayOfWeek.Friday;
+        Array.Clear(plans, 0, plans.Length);
+        Debug.Log(plans[0].main);
+    }
+}
