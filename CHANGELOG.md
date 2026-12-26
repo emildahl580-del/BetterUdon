@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- Casting a `float` or `double` to an integer type truncates toward zero like C#; `(int)2.7f` was 3.
+- `++` and `--` on `uint`, `byte`, `sbyte`, `short`, `ushort` and `char` use correctly typed operands.
+- Collection initializers on `List<T>`, `HashSet<T>` and `Dictionary<K,V>` add their elements instead of
+  silently producing an empty collection.
+
 ## 2.3.0
 
 ### Added

@@ -180,9 +180,7 @@ public class CastToInt : BetterUdonBehaviour
     public float positive = 2.7f, negative = -1.5f;
     public double half = 3.5;
 
-    [KnownBug("casts from float to int round", "Udon: 3 -2")]
     public void TestFloat() => Debug.Log((int)positive + " " + (int)negative);
-    [KnownBug("casts from float to int round", "Udon: 4 4")]
     public void TestDouble() => Debug.Log((int)half + " " + (long)half);
 }
 
@@ -231,7 +229,6 @@ public class EvaluationOrder : BetterUdonBehaviour
     }
 }
 
-[KnownBug("collection initialisers are ignored", "Udon: 0")]
 public class CollectionInitialisers : BetterUdonBehaviour
 {
     public void TestList()
@@ -253,7 +250,6 @@ public class CollectionInitialisers : BetterUdonBehaviour
     }
 }
 
-[KnownBug("++ and -- on other number types add an int", "is Int32 but the variable is")]
 public class IncrementOtherTypes : BetterUdonBehaviour
 {
     private uint unsigned;
@@ -265,7 +261,6 @@ public class IncrementOtherTypes : BetterUdonBehaviour
     public void TestShort() { signed--; Debug.Log(signed); }
 }
 
-[KnownBug("++ on a char uses an operator that Udon does not have", "SystemChar.__op_Addition")]
 public class IncrementChar : BetterUdonBehaviour
 {
     public char letter = 'a';

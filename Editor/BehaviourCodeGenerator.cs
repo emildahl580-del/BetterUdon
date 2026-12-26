@@ -877,7 +877,7 @@ namespace BetterUdon.Editor
                 return EmitConversion(value, sourceType, targetType);
 
             if (IsFloating(sourceType) && IsIntegral(targetType))
-                return EmitConversion(value, sourceType, targetType);
+                return EmitTruncatingConversion(value, sourceType, targetType);
 
             if (sourceType != null && sourceType.SpecialType == SpecialType.System_Char && IsIntegral(targetType))
                 return EmitConversion(value, sourceType, targetType);
@@ -911,6 +911,25 @@ namespace BetterUdon.Editor
             Extern(signature, "numeric conversion");
 
             return result;
+        }
+
+        /// <summary>
+        /// A C# cast truncates toward zero, while System.Convert rounds to the nearest integer.
+        /// </summary>
+        private Slot EmitTruncatingConversion(Slot value, ITypeSymbol sourceType, ITypeSymbol targetType)
+        {
+            ITypeSymbol doubleType = _model.Compilation.GetSpecialType(SpecialType.System_Double);
+
+            Slot wide = sourceType.SpecialType == SpecialType.System_Double
+                ? value
+                : EmitConversion(value, sourceType, doubleType);
+
+            Slot truncated = NewSlot(doubleType, "trunc");
+            _asm.Push(wide);
+            _asm.Push(truncated);
+            Extern("SystemMath.__Truncate__SystemDouble__SystemDouble", "numeric truncation");
+
+            return EmitConversion(truncated, doubleType, targetType);
         }
 
         private Slot EmitToString(Slot value, ITypeSymbol sourceType, ITypeSymbol targetType)

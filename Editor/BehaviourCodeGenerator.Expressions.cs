@@ -626,12 +626,15 @@ namespace BetterUdon.Editor
 
             Slot oldValue = target.Get(false);
             ITypeSymbol type = target.Type;
-            Slot one = OneFor(type);
+
+            // C# increments the types narrower than int as int and converts the result back.
+            ITypeSymbol operandType = IsNarrowerThanInt(type) ? _intType : type;
+            Slot one = OneFor(operandType);
             string operatorName = kind == SyntaxKind.PreIncrementExpression || kind == SyntaxKind.PostIncrementExpression
                 ? "op_Addition"
                 : "op_Subtraction";
 
-            Slot newValue = EmitBinaryOperator(oldValue, one, type, operatorName, type, node);
+            Slot newValue = ConvertTo(EmitBinaryOperator(oldValue, one, operandType, operatorName, operandType, node), type, false);
 
             string joinLabel = NewLabel("incJoin");
             Slot result = NewSlot(type, "inc");
@@ -654,12 +657,28 @@ namespace BetterUdon.Editor
             return result;
         }
 
+        private static bool IsNarrowerThanInt(ITypeSymbol type)
+        {
+            switch (type.SpecialType)
+            {
+                case SpecialType.System_Byte:
+                case SpecialType.System_SByte:
+                case SpecialType.System_Int16:
+                case SpecialType.System_UInt16:
+                case SpecialType.System_Char:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
         private Slot OneFor(ITypeSymbol type)
         {
             switch (type.SpecialType)
             {
                 case SpecialType.System_Single: return ConstantSlot(type, 1f);
                 case SpecialType.System_Double: return ConstantSlot(type, 1d);
+                case SpecialType.System_UInt32: return ConstantSlot(type, 1u);
                 case SpecialType.System_Int64: return ConstantSlot(type, 1L);
                 case SpecialType.System_UInt64: return ConstantSlot(type, 1UL);
                 default: return ConstantSlot(type, 1);
