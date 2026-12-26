@@ -30,6 +30,9 @@ namespace BetterUdon.Editor
         private readonly Dictionary<IMethodSymbol, RecursiveMethodInfo> _recursiveMethods =
             new Dictionary<IMethodSymbol, RecursiveMethodInfo>(SymbolEqualityComparer.Default);
 
+        /// <summary>Static recursive methods that were called but not compiled yet.</summary>
+        private readonly Queue<IMethodSymbol> _pendingRecursiveBlocks = new Queue<IMethodSymbol>();
+
         private Slot _recStack;
         private Slot _recStackAddress;
         private IMethodSymbol _currentRecursiveBlock;
@@ -73,34 +76,37 @@ namespace BetterUdon.Editor
             EnsureRecursiveStack();
 
             foreach (IMethodSymbol method in recursive)
+                PrepareRecursiveMethod(method);
+        }
+
+        private void PrepareRecursiveMethod(IMethodSymbol method)
+        {
+            if (method.IsGenericMethod || method.ContainingType.IsGenericType)
             {
-                if (method.IsGenericMethod)
-                {
-                    AddError($"'{method.Name}' cannot be a [RecursiveMethod] because generic methods are not supported.",
-                        method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
-                    continue;
-                }
-
-                RecursiveMethodInfo info = GetRecursiveInfo(method);
-                info.Label = "__method_" + UdonTypeSystem.Sanitize(method.Name) + "_" + (_labelCounter++);
-
-                // Parameters and the return slot are part of the method's frame, but they have to
-                // exist before any block is emitted: a mutually recursive call can target a method
-                // whose block has not been compiled yet.
-                foreach (IParameterSymbol parameter in method.Parameters)
-                {
-                    if (parameter.RefKind != RefKind.None)
-                    {
-                        AddError($"'{method.Name}' is recursive, so its parameters cannot be ref/out/in.",
-                            method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
-                    }
-
-                    info.ParameterSlots.Add(NewSlot(parameter.Type, "recParam"));
-                }
-
-                if (!method.ReturnsVoid)
-                    info.ReturnSlot = NewSlot(method.ReturnType, "recRet");
+                AddError($"'{method.Name}' cannot be a [RecursiveMethod] because generic methods are not supported.",
+                    method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
+                return;
             }
+
+            RecursiveMethodInfo info = GetRecursiveInfo(method);
+            info.Label = "__method_" + UdonTypeSystem.Sanitize(method.Name) + "_" + (_labelCounter++);
+
+            // Parameters and the return slot are part of the method's frame, but they have to
+            // exist before any block is emitted: a mutually recursive call can target a method
+            // whose block has not been compiled yet.
+            foreach (IParameterSymbol parameter in method.Parameters)
+            {
+                if (parameter.RefKind != RefKind.None)
+                {
+                    AddError($"'{method.Name}' is recursive, so its parameters cannot be ref/out/in.",
+                        method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
+                }
+
+                info.ParameterSlots.Add(NewSlot(parameter.Type, "recParam"));
+            }
+
+            if (!method.ReturnsVoid)
+                info.ReturnSlot = NewSlot(method.ReturnType, "recRet");
         }
 
         private void EmitRecursiveMethodBlocks(List<IMethodSymbol> methods)
@@ -173,10 +179,20 @@ namespace BetterUdon.Editor
         {
             RecursiveMethodInfo info = GetRecursiveInfo(method);
 
+            // Static methods can be declared anywhere, so they are found by their first call.
+            if (method.IsStatic && string.IsNullOrEmpty(info.Label))
+            {
+                EnsureRecursiveStack();
+                PrepareRecursiveMethod(method);
+
+                if (!string.IsNullOrEmpty(info.Label))
+                    _pendingRecursiveBlocks.Enqueue(method);
+            }
+
             if (string.IsNullOrEmpty(info.Label))
             {
                 AddError($"'{method.Name}' is marked [RecursiveMethod] but cannot be compiled as a recursive " +
-                         "method here. Recursive methods must be non-static, non-generic methods declared on " +
+                         "method here. Recursive methods must be non-generic, and either static or declared on " +
                          "the behaviour itself.", node);
                 return method.ReturnsVoid ? null : NewSlot(method.ReturnType, "bad");
             }
@@ -197,7 +213,10 @@ namespace BetterUdon.Editor
                     frame.Add(caller.ReturnSlot);
 
                 frame.AddRange(caller.ParameterSlots);
-                frame.AddRange(_asm.Slots.Skip(caller.FrameStart).Take(_asm.Slots.Count - caller.FrameStart));
+
+                // Static variables, parameters of other blocks and constants can be created while this block is
+                // compiled, but they are not locals of it.
+                frame.AddRange(_asm.Slots.Skip(caller.FrameStart).Where(slot => slot.Reusable && !IsSharedRecursionSlot(slot)));
 
                 EmitEnsureStackCapacity(frame.Count + 1);
 
@@ -229,6 +248,12 @@ namespace BetterUdon.Editor
 
             EmitRestoreFrame(frame);
             return result;
+        }
+
+        private bool IsSharedRecursionSlot(Slot slot)
+        {
+            return slot == _recStack || slot == _recStackAddress ||
+                   _recursiveMethods.Values.Any(info => info.ReturnSlot == slot || info.ParameterSlots.Contains(slot));
         }
 
         private void EmitRestoreFrame(List<Slot> frame)

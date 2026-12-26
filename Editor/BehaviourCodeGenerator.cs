@@ -193,6 +193,8 @@ namespace BetterUdon.Editor
                 _exportedEntryPoints.Add("_onEnable");
             }
 
+            EmitStaticCode();
+
             // Continuous sync cannot carry arrays.
             if (SyncNeedsContinuous)
             {

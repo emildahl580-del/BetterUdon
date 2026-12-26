@@ -4,6 +4,8 @@
 
 ### Added
 
+- Static helper classes: methods, `[RecursiveMethod]`, extension methods, properties, fields and events. Static
+  variables of behaviours and structs work too. Each behaviour has its own copy of a static variable.
 - Tuples: literals, named elements, returns, parameters, fields, equality, collections, deconstruction and swaps.
   Structs with a `Deconstruct` method can be deconstructed too.
 - Nullable values (`int?`, `Vector3?`, your own structs and enums) with lifted operators, `??`, `??=`,
@@ -20,6 +22,7 @@
 
 ### Fixed
 
+- Auto properties of a behaviour start with their initializer: `public int Lives { get; set; } = 3;` was 0.
 - Casting a `float` or `double` to an integer type truncates toward zero like C#; `(int)2.7f` was 3.
 - `++` and `--` on `uint`, `byte`, `sbyte`, `short`, `ushort` and `char` use correctly typed operands.
 - Collection initializers on `List<T>`, `HashSet<T>` and `Dictionary<K,V>` add their elements instead of

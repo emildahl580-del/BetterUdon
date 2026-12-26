@@ -54,6 +54,27 @@ namespace BetterUdon.Editor
         private Slot _forcedReceiver;
         private bool _hasForcedReceiver;
 
+        private void BindExtensionReceiver(IMethodSymbol method, InvocationExpressionSyntax invocation, Slot forcedReceiver,
+            bool hold, Slot[] bound, LValue[] refTargets)
+        {
+            if (forcedReceiver != null)
+            {
+                bound[0] = forcedReceiver;
+                return;
+            }
+
+            ExpressionSyntax receiver = ((MemberAccessExpressionSyntax)invocation.Expression).Expression;
+
+            if (method.Parameters[0].RefKind == RefKind.Ref)
+            {
+                refTargets[0] = EmitHeldLValue(receiver, true);
+                bound[0] = refTargets[0]?.Get(false);
+                return;
+            }
+
+            bound[0] = Hold(EmitExpression(receiver), hold);
+        }
+
         private Slot EmitInvocation(InvocationExpressionSyntax invocation)
         {
             // The receiver of 'a?.M()' belongs to this call only, not to calls inside its arguments or
@@ -76,8 +97,10 @@ namespace BetterUdon.Editor
                 return NewSlot(_objectType, "bad");
             }
 
-            if (method.ReducedFrom != null)
-                method = method.ReducedFrom;
+            bool isExtensionCall = method.ReducedFrom != null;
+
+            if (isExtensionCall)
+                method = UnreduceExtension(method);
 
             if (IsCompilerIntrinsic(method))
                 return EmitIntrinsic(method, invocation, forcedReceiver);
@@ -134,7 +157,7 @@ namespace BetterUdon.Editor
 
             int lastSideEffect = LastSideEffect(invocation.ArgumentList);
 
-            if (hasForcedReceiver)
+            if (hasForcedReceiver && !isExtensionCall)
             {
                 instance = forcedReceiver;
             }
@@ -155,7 +178,10 @@ namespace BetterUdon.Editor
             Slot[] bound = new Slot[parameterCount];
             LValue[] refTargets = new LValue[parameterCount];
 
-            int nextPositional = 0;
+            if (isExtensionCall)
+                BindExtensionReceiver(method, invocation, hasForcedReceiver ? forcedReceiver : null, lastSideEffect >= 0, bound, refTargets);
+
+            int nextPositional = isExtensionCall ? 1 : 0;
             int paramsStartArgument = -1;
             int paramsIndex = parameterCount > 0 && method.Parameters[parameterCount - 1].IsParams
                 ? parameterCount - 1
@@ -266,9 +292,6 @@ namespace BetterUdon.Editor
 
             arguments.AddRange(bound);
 
-            if (method.ReducedFrom != null && instance != null)
-                arguments.Insert(0, instance);
-
             if (TryEmitCompareTo(method, instance, arguments, invocation, out Slot compareResult))
                 return compareResult;
 
@@ -298,7 +321,8 @@ namespace BetterUdon.Editor
                 bool remoteCall = DerivesFromBetterUdon(containingType) && instance != null &&
                                   (!IsThisReceiver(invocation) || (InRemoteBody && IsRemoteMemberOf(method)));
 
-                if (!remoteCall && !IsOwnOrBaseType(containingType) && containingType.TypeKind != TypeKind.Struct)
+                if (!remoteCall && !method.IsStatic && !IsOwnOrBaseType(containingType) &&
+                    containingType.TypeKind != TypeKind.Struct)
                 {
                     AddError(DescribeUnsupportedCrossBehaviourCall(method), invocation);
                     return NewSlot(method.ReturnType, "bad");
@@ -1329,16 +1353,8 @@ namespace BetterUdon.Editor
         {
             object defaultValue = GetDefaultValueForField(field.Type);
 
-            if (field.DeclaringSyntaxReferences.Length == 0)
-                return defaultValue;
-
-            if (!(field.DeclaringSyntaxReferences[0].GetSyntax() is VariableDeclaratorSyntax declarator) ||
-                declarator.Initializer == null)
-            {
-                return defaultValue;
-            }
-
-            return EvaluateStaticExpression(declarator.Initializer.Value, field.Type);
+            ExpressionSyntax initializer = GetFieldInitializer(field);
+            return initializer == null ? defaultValue : EvaluateStaticExpression(initializer, field.Type);
         }
 
         private object GetDefaultValueForField(ITypeSymbol type)

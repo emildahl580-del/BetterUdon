@@ -14,7 +14,8 @@ project's C# 9 language level.
 - [x] Allocate recursive parameter and return slots before any block is emitted.
 - [x] Save and restore the caller's frame when the target is another recursive method.
 - [x] Forward calls to a recursive method whose block is not emitted yet.
-- [x] Reject static, generic, inherited and cross-behaviour recursive methods with clear diagnostics.
+- [x] Static recursive methods, in any class, compiled when they are first called.
+- [x] Reject generic, inherited and cross-behaviour recursive methods with clear diagnostics.
 - [x] Verify direct recursion, mutual recursion, locals, struct returns and 600 alternating frames.
 
 ## 2. Monomorphisation

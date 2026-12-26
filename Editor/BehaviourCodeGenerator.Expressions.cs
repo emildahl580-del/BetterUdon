@@ -189,6 +189,9 @@ namespace BetterUdon.Editor
                 return NewSlot(GetType(identifier) ?? _objectType, "bad");
             }
 
+            if (TryGetStaticSlot(symbol, out Slot staticSlot))
+                return MaybeCloneStruct(staticSlot);
+
             if (symbol is IEventSymbol eventSymbol && _fieldSlots.TryGetValue(eventSymbol, out Slot eventSlot))
                 return eventSlot;
 
@@ -269,6 +272,9 @@ namespace BetterUdon.Editor
                     return NewSlot(candidateField.Type, "bad");
                 }
             }
+
+            if (TryGetStaticSlot(symbol, out Slot staticSlot))
+                return MaybeCloneStruct(staticSlot);
 
             if (symbol is IEventSymbol eventSymbol && IsBehaviourReceiver(receiverSyntax) &&
                 _fieldSlots.TryGetValue(eventSymbol, out Slot eventSlot))
@@ -1268,6 +1274,12 @@ namespace BetterUdon.Editor
                         return true;
                     }
 
+                    if (TryGetStaticSlot(symbol, out Slot staticSlot))
+                    {
+                        lvalue = new SlotLValue(this, staticSlot);
+                        return true;
+                    }
+
                     if (symbol is IEventSymbol eventSymbol && _fieldSlots.TryGetValue(eventSymbol, out Slot eventSlot))
                     {
                         lvalue = new SlotLValue(this, eventSlot);
@@ -1424,6 +1436,12 @@ namespace BetterUdon.Editor
                 case MemberAccessExpressionSyntax memberAccess:
                 {
                     ISymbol symbol = GetSymbolInfo(memberAccess).Symbol;
+
+                    if (TryGetStaticSlot(symbol, out Slot memberStaticSlot))
+                    {
+                        lvalue = new SlotLValue(this, memberStaticSlot);
+                        return true;
+                    }
 
                     if (symbol is IEventSymbol memberEvent && IsBehaviourReceiver(memberAccess.Expression) &&
                         _fieldSlots.TryGetValue(memberEvent, out Slot memberEventSlot))

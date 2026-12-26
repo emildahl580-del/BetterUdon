@@ -153,7 +153,7 @@ namespace BetterUdon.Editor
                 }
             }
 
-            if (method.IsStatic)
+            if (HasNoInstance(method))
                 return true;
 
             if (method.ContainingType == null || !DerivesFromBetterUdon(method.ContainingType))
@@ -178,6 +178,20 @@ namespace BetterUdon.Editor
 
             AddError($"Delegate target '{method.Name}' needs a behaviour reference.", node);
             return false;
+        }
+
+        /// <summary>
+        /// True for a static method, and for a lambda written in a static member. Roslyn does not mark
+        /// such a lambda as static.
+        /// </summary>
+        private static bool HasNoInstance(IMethodSymbol method)
+        {
+            ISymbol member = method;
+
+            while (!member.IsStatic && member is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction })
+                member = member.ContainingSymbol;
+
+            return member.IsStatic;
         }
 
         private int GetDelegateMethodId(IMethodSymbol method)
@@ -535,7 +549,7 @@ namespace BetterUdon.Editor
 
                 using (PushCapturedScope(method, closure))
                 {
-                    value = method.IsStatic
+                    value = HasNoInstance(method)
                         ? InlineMethod(method, null, arguments, invocation)
                         : InlineRemoteMethod(method, target, arguments, invocation);
                 }

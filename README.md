@@ -397,7 +397,10 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 - A delegate call reaches the targets that the compiler has already seen. Assign or subscribe above the code
   that invokes. A delegate cannot call another delegate with the same signature.
 - `foreach (var (a, b) in ...)`, `goto case`, `throw` expressions and `is int` on an `object` are not supported.
-- Your own helper classes, plain or static, are not supported; use structs and methods on the behaviour.
+- Static helper classes work: methods, extension methods, properties, fields and events. **Each behaviour has its
+  own copy of a static variable**, because Udon programs cannot share memory. To share a value, keep it on one
+  behaviour and reference that. Static constructors and static variables of generic types are not supported.
+- Objects of your own plain classes (`new Enemy()`) are not supported; use structs.
 - The callable BCL/Unity surface is the set of externs exposed by the installed SDK, plus the
   collection and language intrinsics BetterUdon implements itself.
 - Generic constraint calls are limited to `IComparable<T>.CompareTo` on numeric and user-struct types.
