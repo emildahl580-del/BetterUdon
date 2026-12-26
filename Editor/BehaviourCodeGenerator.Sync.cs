@@ -87,6 +87,10 @@ namespace BetterUdon.Editor
 
             CollectSyncLeaves(structType, mirror, "__sync_" + field.Name, new List<int>(), location);
             _syncMirrors.Add(mirror);
+
+            if (_syncVersion == null)
+                _syncVersion = AddSyncMirrorSlot("__sync_version", _model.Compilation.GetSpecialType(SpecialType.System_Byte));
+
             return true;
         }
 
@@ -116,7 +120,7 @@ namespace BetterUdon.Editor
 
                 ITypeSymbol leafType = GetSyncLeafType(field.Type);
 
-                if (leafType == null)
+                if (leafType == null || mirror.IsArray && leafType is IArrayTypeSymbol)
                 {
                     AddError($"'{structType.Name}.{field.Name}' has type '{field.Type.ToDisplayString()}', " +
                              "which Udon cannot synchronise.", location);
@@ -151,6 +155,11 @@ namespace BetterUdon.Editor
 
         private Slot AddSyncMirrorSlot(string name, ITypeSymbol type)
         {
+            // Different fields can lead to the same name: 'a.b_c' and 'a_b.c', or a private field of a base class.
+            string baseName = name;
+            for (int i = 2; _asm.Slots.Any(existing => existing.Name == name); i++)
+                name = baseName + "_" + i;
+
             Slot slot = _asm.AddSlot(name, UdonTypeSystem.GetUdonTypeName(type), type);
             slot.Exported = true;
             slot.SyncMode = "none";
@@ -198,6 +207,11 @@ namespace BetterUdon.Editor
         /// <summary>Copies every synced struct into its mirror variables.</summary>
         private void EmitPackSyncedStructs()
         {
+            if (!HasSyncedStructs)
+                return;
+
+            EmitNextSyncVersion();
+
             foreach (SyncedStructMirror mirror in _syncMirrors)
             {
                 if (mirror.IsArray)
@@ -303,9 +317,15 @@ namespace BetterUdon.Editor
 
         #region Unpacking
 
-        /// <summary>Copies the mirror variables back into every synced struct.</summary>
+        /// <summary>Copies the mirror variables back into every synced struct, if they were ever packed.</summary>
         private void EmitUnpackSyncedStructs()
         {
+            if (!HasSyncedStructs)
+                return;
+
+            string end = NewLabel("syncNeverPacked");
+            _asm.JumpIfFalse(EmitNot(EmitObjectEquals(_syncVersion, ConstantSlot(_syncVersion.Type, (byte)0))), end);
+
             foreach (SyncedStructMirror mirror in _syncMirrors)
             {
                 if (mirror.IsArray)
@@ -313,6 +333,8 @@ namespace BetterUdon.Editor
                 else
                     EmitUnpackStruct(mirror);
             }
+
+            _asm.MarkLabel(end);
         }
 
         private void EmitUnpackStruct(SyncedStructMirror mirror)

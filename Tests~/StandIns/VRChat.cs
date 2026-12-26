@@ -32,6 +32,10 @@ namespace VRC.SDKBase
         VRCPlayerApi GetOwner(GameObject obj);
         void SetOwner(VRCPlayerApi player, GameObject obj);
         void RequestSerialization(VRC.Udon.UdonBehaviour behaviour);
+
+        /// <summary>The same action, but run later as the player who runs now.</summary>
+        Action AsNow(Action action);
+
         void SendEvent(VRC.Udon.UdonBehaviour behaviour, VRC.Udon.Common.Interfaces.NetworkEventTarget target, string eventName, object[] parameters);
     }
 
@@ -147,7 +151,7 @@ namespace VRC.Udon
         public void SendCustomEventDelayedSeconds(string eventName, float delaySeconds, EventTiming eventTiming = EventTiming.Update)
         {
             if (eventName.StartsWith("__"))
-                PlayerLoop.After(Math.Max(delaySeconds, 0.001f), () => SendCustomEvent(eventName));
+                PlayerLoop.DelayedEvent(0, Math.Max(delaySeconds, 0.001f), AsNow(() => SendCustomEvent(eventName)), 0);
             else
                 Debug.Log("[Delayed] " + eventName + " in " + delaySeconds + " s");
         }
@@ -155,10 +159,12 @@ namespace VRC.Udon
         public void SendCustomEventDelayedFrames(string eventName, int delayFrames, EventTiming eventTiming = EventTiming.Update)
         {
             if (eventName.StartsWith("__") && delayFrames == 1)
-                PlayerLoop.NextFrame(() => SendCustomEvent(eventName), 1);
+                PlayerLoop.DelayedEvent(1, 0f, AsNow(() => SendCustomEvent(eventName)), 1);
             else
                 Debug.Log("[Delayed] " + eventName + " in " + delayFrames + " frames");
         }
+
+        private static Action AsNow(Action action) => Networking.Simulation?.AsNow(action) ?? action;
 
         public void RequestSerialization()
         {
@@ -218,11 +224,51 @@ namespace VRC.Udon
 
 namespace VRC.SDK3.UdonNetworkCalling
 {
+    using VRC.SDKBase;
+    using VRC.Udon.Common.Interfaces;
+
     [AttributeUsage(AttributeTargets.Method)]
     public sealed class NetworkCallableAttribute : Attribute
     {
         public int MaxEventsPerSecond { get; }
         public NetworkCallableAttribute(int maxEventsPerSecond = 5) { MaxEventsPerSecond = maxEventsPerSecond; }
+    }
+
+    /// <summary>Who sent the network event that runs now.</summary>
+    public static class NetworkCalling
+    {
+        public static bool InNetworkCall { get; private set; }
+        public static VRCPlayerApi CallingPlayer { get; private set; }
+
+        public static void SendCustomNetworkEvent(IUdonEventReceiver udonBehaviour, NetworkEventTarget target, string eventName) => udonBehaviour.SendCustomNetworkEvent(target, eventName);
+        public static void SendCustomNetworkEvent(IUdonEventReceiver udonBehaviour, NetworkEventTarget target, string eventName, object parameter0) => udonBehaviour.SendCustomNetworkEvent(target, eventName, parameter0);
+        public static void SendCustomNetworkEvent(IUdonEventReceiver udonBehaviour, NetworkEventTarget target, string eventName, object parameter0, object parameter1) => udonBehaviour.SendCustomNetworkEvent(target, eventName, parameter0, parameter1);
+        public static void SendCustomNetworkEvent(IUdonEventReceiver udonBehaviour, NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2) => udonBehaviour.SendCustomNetworkEvent(target, eventName, parameter0, parameter1, parameter2);
+        public static void SendCustomNetworkEvent(IUdonEventReceiver udonBehaviour, NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3) => udonBehaviour.SendCustomNetworkEvent(target, eventName, parameter0, parameter1, parameter2, parameter3);
+        public static void SendCustomNetworkEvent(IUdonEventReceiver udonBehaviour, NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4) => udonBehaviour.SendCustomNetworkEvent(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4);
+        public static void SendCustomNetworkEvent(IUdonEventReceiver udonBehaviour, NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5) => udonBehaviour.SendCustomNetworkEvent(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4, parameter5);
+        public static void SendCustomNetworkEvent(IUdonEventReceiver udonBehaviour, NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5, object parameter6) => udonBehaviour.SendCustomNetworkEvent(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4, parameter5, parameter6);
+        public static void SendCustomNetworkEvent(IUdonEventReceiver udonBehaviour, NetworkEventTarget target, string eventName, object parameter0, object parameter1, object parameter2, object parameter3, object parameter4, object parameter5, object parameter6, object parameter7) => udonBehaviour.SendCustomNetworkEvent(target, eventName, parameter0, parameter1, parameter2, parameter3, parameter4, parameter5, parameter6, parameter7);
+
+        public static int GetQueuedEvents(IUdonEventReceiver udonBehaviour, string eventName) => 0;
+        public static int GetAllQueuedEvents() => 0;
+
+        /// <summary>As in the SDK, an event that runs inside another one leaves nothing of the outer one behind.</summary>
+        internal static void WithNetworkCallingContext(VRCPlayerApi player, Action action)
+        {
+            CallingPlayer = player;
+            InNetworkCall = true;
+
+            try
+            {
+                action();
+            }
+            finally
+            {
+                InNetworkCall = false;
+                CallingPlayer = null;
+            }
+        }
     }
 
     public sealed class NetworkCallingParameterMetadata

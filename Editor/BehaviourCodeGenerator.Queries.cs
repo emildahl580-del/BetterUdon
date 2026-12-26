@@ -587,9 +587,18 @@ namespace BetterUdon.Editor
 
                         result.Each(item =>
                         {
-                            // What happens with the value is code of the method that uses the query.
+                            // What happens with the value is code of the method that uses the query. That can be the
+                            // same method, whose own parameters the ones of this call would hide.
                             SetFrame(user);
+
+                            foreach (ISymbol variable in variables.Keys)
+                                scope.Values.Remove(variable);
+
                             body(item);
+
+                            foreach (KeyValuePair<ISymbol, Slot> variable in variables)
+                                scope.Values[variable.Key] = variable.Value;
+
                             SetFrame(inside);
                         });
                     }

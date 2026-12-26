@@ -1043,7 +1043,7 @@ namespace BetterUdon.Editor
             HashSet<string> result = new HashSet<string>(StringComparer.Ordinal);
             List<AssemblyBuilder.Line> lines = assembly.Lines;
 
-            if (!lines.Any(line => !line.Removed && line.Op == "EXTERN" && CanStartEvent(line.Operand)))
+            if (!lines.Any(line => !line.Removed && line.Op == "EXTERN" && CanStartEvent(line)))
                 return result;
 
             ParseResult parsed = ParseOperations(lines);
@@ -1068,7 +1068,7 @@ namespace BetterUdon.Editor
                     Operation operation = block.Operations[i];
                     RemoveDefinitions(operation, numbers, live);
 
-                    if (operation.Opcode == "EXTERN" && CanStartEvent(lines[operation.InstructionLine].Operand))
+                    if (operation.Opcode == "EXTERN" && CanStartEvent(lines[operation.InstructionLine]))
                         liveAcrossEvents.UnionWith(live);
 
                     foreach (string use in operation.Uses)
@@ -1088,6 +1088,8 @@ namespace BetterUdon.Editor
             "UnityEngineTime", "UnityEngineRandom", "UnityEngineMatrix4x4", "UnityEngineBounds", "UnityEngineRect.",
             "UnityEngineRay", "UnityEngineLayerMask", "UnityEngineInput", "UnityEngineMaterial",
         };
+
+        private static bool CanStartEvent(AssemblyBuilder.Line line) => !line.StartsNoEvent && CanStartEvent(line.Operand);
 
         /// <summary>
         /// Which externs run events is not documented, so everything counts except getters and types that

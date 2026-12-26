@@ -528,7 +528,10 @@ namespace BetterUdon.Editor
             _asm.MarkEntryPoint(definition.UdonName);
             _exportedEntryPoints.Add(definition.UdonName);
 
-            if (method.Parameters.Length != definition.ArgumentSymbols.Length)
+            // UdonSharp has OnDeserialization() too, without the result.
+            bool ignoresResult = definition.UdonName == "_onDeserialization" && method.Parameters.Length == 0;
+
+            if (method.Parameters.Length != definition.ArgumentSymbols.Length && !ignoresResult)
             {
                 AddError($"{method.Name} must take {definition.ArgumentSymbols.Length} argument(s) to match the Udon event.", method.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax());
                 Halt();
@@ -556,13 +559,18 @@ namespace BetterUdon.Editor
             // OnChange callbacks fire before the user's handler sees the new state.
             if (definition.UdonName == "_onDeserialization")
             {
-                EmitUnpackSyncedStructs();
-                EmitSyncedCallbacks();
+                EmitArrivedValues();
+            }
+            else if (definition.UdonName == "_onEnable" || definition.UdonName == "_start")
+            {
+                EmitUnpackBeforeStart();
             }
 
             using (PushScope())
             {
                 List<Slot> arguments = new List<Slot>();
+                bool mayStartEvents = method.DeclaringSyntaxReferences[0].GetSyntax().DescendantNodes()
+                    .Any(node => node is InvocationExpressionSyntax || node is AssignmentExpressionSyntax);
 
                 for (int i = 0; i < method.Parameters.Length; i++)
                 {
@@ -571,7 +579,19 @@ namespace BetterUdon.Editor
                     if (definition.ArgumentTypes != null)
                         definition.ArgumentTypes[i] = method.Parameters[i].Type;
 
-                    _scopes[_scopes.Count - 1][method.Parameters[i]] = parameterSlot;
+                    // The same event can run again before this one ends, for example when OnOwnershipTransferred calls
+                    // SetOwner. Its arguments are written into the same variables, so the method works on copies.
+                    if (mayStartEvents)
+                    {
+                        Slot argument = parameterSlot;
+                        argument.IsParameter = false;
+                        argument.IsField = true;
+                        parameterSlot = NewSlot(method.Parameters[i].Type, method.Parameters[i].Name);
+                        _asm.Copy(argument, parameterSlot);
+                    }
+
+                    // The body of a method in a generic base class names the parameters of the definition.
+                    _scopes[_scopes.Count - 1][method.OriginalDefinition.Parameters[i]] = parameterSlot;
                     arguments.Add(parameterSlot);
                 }
 
@@ -581,7 +601,7 @@ namespace BetterUdon.Editor
                 }
                 else
                 {
-                    foreach (IParameterSymbol parameter in method.Parameters)
+                    foreach (IParameterSymbol parameter in method.OriginalDefinition.Parameters)
                         BoxIfCaptured(parameter);
 
                     EmitMethodBody(method, returnContext);
@@ -592,7 +612,9 @@ namespace BetterUdon.Editor
 
             // Packing runs on the way out, so a body that returns early still publishes the structs.
             if (definition.UdonName == "_onPreSerialization")
-                EmitPackSyncedStructs();
+                EmitBeforeSerialization();
+            else if (definition.UdonName == "_start")
+                EmitCallbacksAfterStart();
 
             Halt();
         }

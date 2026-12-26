@@ -41,6 +41,9 @@ namespace BetterUdon.Editor
         private bool syncNeedsContinuous;
 
         [SerializeField, HideInInspector]
+        private bool syncNeedsManual;
+
+        [SerializeField, HideInInspector]
         private int lastSlotCount;
 
         [SerializeField, HideInInspector]
@@ -139,6 +142,9 @@ namespace BetterUdon.Editor
         /// </summary>
         public bool SyncNeedsContinuous => syncNeedsContinuous;
 
+        /// <summary>True when arrays or structs are synced, which only manual sync can do.</summary>
+        public bool SyncNeedsManual => syncNeedsManual;
+
         /// <summary>
         /// Forced sync mode from <c>[BetterUdonBehaviourSyncMode]</c>: 0 Any, 1 None, 2 NoVariableSync,
         /// 3 Continuous, 4 Manual.
@@ -213,6 +219,7 @@ namespace BetterUdon.Editor
             {
                 hasSyncedVariables = result.HasSyncedVariables;
                 syncNeedsContinuous = result.SyncNeedsContinuous;
+                syncNeedsManual = result.SyncNeedsManual;
                 syncModeOverride = result.SyncModeOverride;
                 _networkMetadata = result.NetworkMetadata ?? new VRC.SDK3.UdonNetworkCalling.NetworkCallingEntrypointMetadata[0];
             }

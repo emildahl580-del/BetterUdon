@@ -55,7 +55,7 @@ namespace BetterUdon.Tests
             typeof(Mesh), typeof(Debug), typeof(Mathf), typeof(Time), typeof(Vector2), typeof(Vector3), typeof(Vector4),
             typeof(Quaternion), typeof(Bounds), typeof(Plane), typeof(Color), typeof(Color32), typeof(IUdonEventReceiver), typeof(NetworkEventTarget),
             typeof(VRC.Udon.Common.Enums.EventTiming), typeof(TMPro.TextMeshPro),
-            typeof(VRC.SDKBase.Networking), typeof(VRC.SDKBase.VRCPlayerApi), typeof(VRC.SDKBase.VRCUrl),
+            typeof(VRC.SDKBase.Networking), typeof(VRC.SDK3.UdonNetworkCalling.NetworkCalling), typeof(VRC.SDKBase.VRCPlayerApi), typeof(VRC.SDKBase.VRCUrl),
             typeof(VRC.Udon.Common.DeserializationResult), typeof(VRC.Udon.Common.SerializationResult),
         }).ToArray();
 

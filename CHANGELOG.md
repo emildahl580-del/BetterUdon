@@ -25,6 +25,52 @@
 - `Contains`, `IndexOf`, `Remove` and dictionary lookups with numbers, text, characters or your own enums search with one
   call of `Array.IndexOf` where the SDK has it.
 - `list.IndexOf(float.NaN)` finds `NaN` when that function is used, like in C#.
+- Synced strings, `VRCUrl`s and arrays that are null when they are sent, and null elements in them, become empty. VRChat
+  does not send a behaviour while a synced array is null.
+- Behaviours with synced variables next to `VRCObjectSync` use continuous sync, because VRChat does not build a world with
+  manual sync there. Arrays, structs and `[BetterUdonBehaviourSyncMode(Manual)]` still need another object, and the editor
+  says so.
+- Synced structs send one more byte. It tells whether the sender filled them in.
+
+### Fixed
+
+- Late joiners, and players for whom the object was still inactive, kept the starting values of synced structs and got no
+  `OnChange` until something was sent again, when the values arrived before `Start` or without `OnDeserialization`.
+- Synced structs became 0 for others when the program of their owner had not run yet.
+- `OnChange` could run much later for a change that the player had made through another behaviour.
+- A synced variable that was null in the scene, such as a `[NonSerialized]` array, stopped the whole behaviour from syncing.
+- Two synced structs whose fields lead to the same hidden name, such as a field `length` in a struct array or private
+  fields with the same name in a base class, stopped the compiler.
+- `OnDeserialization()` without a parameter compiles, as in UdonSharp.
+- Static synced variables, and arrays in structs of a synced array, are errors now. They compiled and did not sync.
+- Sync settings are saved in instances of prefabs.
+- Network events that VRChat refuses while the world runs are errors now: to a method that does not exist, is private,
+  static or returns a value, to a built-in event such as `Interact`, to a behaviour with sync mode `None`, with null for a
+  number, and with a value that cannot be sent. Before, VRChat only wrote a line to its log. The checks now also cover
+  `other?.SendCustomNetworkEvent`, `NetworkCalling.SendCustomNetworkEvent`, named arguments and names chosen with `? :`.
+- `other?.SendCustomNetworkEvent(...)` was compared with a method of the sender that has the same name.
+- Named arguments in another order, as in `SendCustomNetworkEvent(eventName: ..., target: ...)`, stopped the behaviour. This
+  was wrong for all methods of `BetterUdonBehaviour`.
+- A behaviour with network events and no synced variables gets a sync mode, also when its object was set to `None`.
+- Using a private or `[NonSerialized]` variable such as `List<string> items = new List<string>()` through another
+  behaviour before that one had its first frame found null, or lost the value that was written. This happened in `Start`,
+  with objects that were never active, and in network events for a player who is still loading.
+- A built-in event that runs again inside itself, such as `OnOwnershipTransferred` that calls `SetOwner`, kept the arguments
+  of the inner one.
+- `udonBehaviour` of a behaviour works in code, for example for `NetworkCalling.SendCustomNetworkEvent`.
+- Events with parameters, `[NetworkCallable]` methods and lambdas in generic base classes compile.
+- `[NetworkCallable]` on a static or abstract method is an error instead of being ignored.
+- A third argument for `SendCustomEventDelayedSeconds` and `SendCustomEventDelayedFrames` of an `UdonBehaviour` was ignored.
+- `SendCustomEvent` as a delegate is an error with advice. It compiled to a program that stopped.
+- `SendCustomEvent`, `SendCustomEventDelayedSeconds` and `SendCustomEventDelayedFrames` with a name that Udon cannot call
+  compiled and then silently did nothing. A method that is missing, not public, static or generic, or that has parameters
+  or a return value, is now an error. `SendCustomEvent(nameof(Interact))` and other built-in events now run.
+- `SetProgramVariable` and `GetProgramVariable` with the name of a variable that does not exist, or a value of the wrong
+  type, are now errors. A number of another type is converted, such as an `int` for a `float` variable.
+- A method with `yield` that loops over itself used the parameters of the inner call inside that loop.
+- Local functions with `yield` that loop over themselves, or that use `yield` inside `try`, can use the variables around them.
+- Coroutines that a trigger, `FixedUpdate` or anything else before `Update` started no longer wait forever.
+- `OnChange` with the name of a coroutine is an error now. It compiled, but the coroutine never ran.
 
 ## 3.0.0
 
