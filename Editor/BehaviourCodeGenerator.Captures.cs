@@ -31,6 +31,11 @@ namespace BetterUdon.Editor
                 return;
 
             Slot value = FindLocal(variable);
+
+            // A lambda that initialises the variable needed the box earlier.
+            if (_boxedTypes.ContainsKey(value))
+                return;
+
             Slot box = NewSlot(_objectArrayType, "box");
             CreateObjectArray(box, 1);
             StoreStructField(box, 0, value);
