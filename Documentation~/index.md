@@ -577,7 +577,6 @@ call, which makes a program smaller when a long method is called from many place
 
 Restrictions:
 
-- a method with `yield` that returns `IEnumerable<T>` cannot call itself. One that returns `IEnumerator` can;
 - a method that never stops calling itself logs an error and ends the event when the stack holds a million values.
 
 The frame stack grows to twice the size the current frame needs when it fills up.
@@ -670,7 +669,8 @@ the list since then. Because a query is only known while compiling, the variable
 and a query cannot be stored in a field. `ToList()` makes a normal list of it. `Distinct`, `Union`, `Intersect`, `Except`,
 `GroupBy` and `ToDictionary` compare each value with all earlier ones, so they are slow for more than about a hundred.
 
-An iterator that returns `IEnumerable<T>` cannot have a `yield` inside `try`/`finally`.
+An iterator that loops over itself, or has a `yield` inside `try`, `finally` or `using`, cannot be placed inside the loop. It
+becomes an object, as in 10.2, which costs a little more. One with such a `try` can only be used by `foreach`, not by LINQ.
 
 ### 10.2 Enumerator objects
 
@@ -716,6 +716,7 @@ public override void Interact() => StartCoroutine(Fade(2f));
 | `null`, or another value | in the next frame |
 | `new WaitForSeconds(2f)`, `new WaitForSecondsRealtime(2f)` | in the first frame after that time |
 | `new WaitUntil(() => ...)`, `new WaitWhile(() => ...)` | when the condition is true or false. It is asked once per frame |
+| your own class that derives from `CustomYieldInstruction` or implements `IEnumerator` | when `keepWaiting` or `MoveNext` is false |
 | `Other()`, `StartCoroutine(Other())`, or a `Coroutine` | when that coroutine has ended |
 
 `IEnumerator Start()` works, and so do `OnTrigger...`, `OnCollision...` and `OnMouse...` events that return `IEnumerator`.
@@ -732,8 +733,8 @@ nothing in the meantime, and one that waits for a frame or a condition costs a l
 
 What is different from Unity:
 
-- `WaitForFixedUpdate`, `WaitForEndOfFrame` and classes that derive from `CustomYieldInstruction` are errors while compiling.
-  A class that implements `IEnumerator` can take the place of the last one;
+- `WaitForFixedUpdate` and `WaitForEndOfFrame` are errors while compiling. VRChat has no delayed event that arrives at those
+  moments of the same frame;
 - the name in `StartCoroutine("Fade")` and `StopCoroutine("Fade")` has to be known while compiling;
 - a `throw` in a coroutine ends the event that runs it. In the part before the first `yield`, that includes the method
   that called `StartCoroutine`;
@@ -1088,9 +1089,9 @@ BetterUdon cannot add capabilities the runtime lacks.
 | No `catch` | After an exception, `UdonBehaviour` never runs the behaviour again. See 6.5 |
 | No `checked` | Udon does not detect overflow |
 | A query or iterator cannot be stored in a field or returned from a longer method | It only exists while compiling; use `ToList()` |
-| No recursive or virtual methods that return `IEnumerable<T>` with `yield` | The loop is placed where it is used. `IEnumerator<T>` has no such limit |
+| No virtual methods that return `IEnumerable<T>` with `yield` | The loop is placed where it is used. `IEnumerator<T>` has no such limit |
 | No `GetEnumerator()` of a collection, `ToLookup` or comparers | Not implemented; reported as a compile error |
-| No `WaitForFixedUpdate`, `WaitForEndOfFrame` or `CustomYieldInstruction` | Not implemented; reported as a compile error |
+| No `WaitForFixedUpdate` or `WaitForEndOfFrame` | VRChat has no delayed event at those moments |
 | A `Stack<T>` or dictionary cannot be stored as `IEnumerable<T>` | Udon cannot tell at runtime which collection a variable holds |
 | An `object` that holds a struct, tuple or collection prints as `System.Object[]` | The array does not contain its C# type |
 | No record `GetHashCode`, own `PrintMembers` or own copy constructor | Not implemented; reported as a compile error |
@@ -1125,7 +1126,6 @@ The compiler reports these with the line in your code and the same advice.
 | `Task.Run`, `Thread` | An `async` method or a coroutine, which run on the main thread |
 | `ValueTask` | `Task` |
 | `WaitForFixedUpdate`, `WaitForEndOfFrame` | `yield return null` |
-| `CustomYieldInstruction` | `new WaitUntil(() => ...)`, or a class that implements `IEnumerator` |
 | `LinkedList<T>` | `List<T>`, `Queue<T>` or `Stack<T>` |
 | `SortedDictionary`, `SortedList`, `SortedSet`, `PriorityQueue` | `List<T>` with `Sort`, or `OrderBy` |
 | `ArrayList`, `Hashtable` | `List<object>`, `Dictionary<object, object>` |

@@ -11,10 +11,6 @@ public class CoroutineFixedUpdate : BetterUdonBehaviour { private IEnumerator Go
 [ExpectCompileError("WaitForEndOfFrame is not supported")]
 public class CoroutineEndOfFrame : BetterUdonBehaviour { private IEnumerator Go() { yield return new WaitForEndOfFrame(); Debug.Log("x"); } public void TestIt() { StartCoroutine(Go()); } }
 
-public class ErrorOwnWait : CustomYieldInstruction { public int N; public override bool keepWaiting => N++ < 3; }
-[ExpectCompileError("derives from CustomYieldInstruction, which Udon does not have")]
-public class CoroutineOwnWait : BetterUdonBehaviour { private IEnumerator Go() { yield return new ErrorOwnWait(); Debug.Log("x"); } public void TestIt() { StartCoroutine(Go()); } }
-
 [ExpectCompileError("'Update' cannot be a coroutine")]
 public class CoroutineUpdate : BetterUdonBehaviour { private IEnumerator Update() { yield return null; } public void TestIt() { Debug.Log(1); } }
 [ExpectCompileError("needs a name that is known while compiling")]

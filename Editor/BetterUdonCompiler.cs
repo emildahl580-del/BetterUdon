@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -319,7 +320,7 @@ namespace BetterUdon.Editor
         /// <summary>Adds the code that runs coroutines, when the project has any.</summary>
         private static void AddCompiledSources(List<SyntaxTree> trees)
         {
-            if (trees.Any(tree => tree.GetText().ToString().Contains("IEnumerator")))
+            if (trees.Any(tree => tree.GetText().ToString().Contains("IEnumerator") || tree.GetText().ToString().Contains("YieldInstruction")))
                 trees.Add(CSharpSyntaxTree.ParseText(CoroutineSource.Text, new CSharpParseOptions(LanguageVersion.Latest), CoroutineSource.FilePath));
 
             if (trees.Any(tree => tree.GetText().ToString().Contains("Threading.Tasks")))
@@ -341,6 +342,9 @@ namespace BetterUdon.Editor
             CSharpParseOptions options = new CSharpParseOptions(
                 LanguageVersion.Latest,
                 preprocessorSymbols: GetDefines());
+
+            // The class of Unity has no source code to compile, so another one takes its place.
+            text = Regex.Replace(text, @"(\bclass\s+\w+\s*:\s*)(UnityEngine\s*\.\s*)?CustomYieldInstruction\b", "$1BetterUdon.Compiled.OwnYieldInstruction");
 
             return CSharpSyntaxTree.ParseText(text, options, path);
         }

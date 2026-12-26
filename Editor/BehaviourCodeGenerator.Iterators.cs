@@ -97,6 +97,64 @@ namespace BetterUdon.Editor
             _asm.MarkLabel(context.EndLabel);
         }
 
+        /// <summary>Set when the next loop over an enumerator object runs its <c>finally</c> blocks on every way out.</summary>
+        private bool _disposesQuery;
+
+        /// <summary>True when a <c>yield return</c> is inside <c>try</c> or <c>using</c>.</summary>
+        private static bool HasYieldWithCleanup(IMethodSymbol method)
+        {
+            return FindYields(method).Any(yield => yield.ReturnOrBreakKeyword.IsKind(SyntaxKind.ReturnKeyword) &&
+                yield.Ancestors().TakeWhile(node => !(node is MemberDeclarationSyntax || node is LocalFunctionStatementSyntax)).Any(node =>
+                    node is TryStatementSyntax || node is UsingStatementSyntax ||
+                    node is BlockSyntax block && block.Statements.OfType<LocalDeclarationStatementSyntax>().Any(local => !local.UsingKeyword.IsKind(SyntaxKind.None))));
+        }
+
+        /// <summary>The values of a method that cannot be placed inside the loop. It makes an enumerator object.</summary>
+        private Query BuildEnumeratorQuery(IMethodSymbol method, SyntaxNode node)
+        {
+            bool needsDispose = HasYieldWithCleanup(method);
+
+            return new Query
+            {
+                ElementType = GetEnumeratorItemType(method),
+                NeedsDispose = needsDispose,
+                Each = body =>
+                {
+                    if (needsDispose && !_disposesQuery)
+                        AddError($"'{method.Name}' has a 'yield' inside try or using, so its values can only be used by a 'foreach'.", node);
+
+                    _disposesQuery = false;
+                    List<Slot> arguments = new List<Slot>();
+
+                    foreach (IParameterSymbol parameter in method.OriginalDefinition.Parameters)
+                    {
+                        TryGetVariable(parameter, out LValue variable);
+                        arguments.Add(variable.Get(true));
+                    }
+
+                    Slot enumerator = CreateEnumerator(method, method.IsStatic ? null : _thisSlot, arguments, node, out _);
+
+                    if (needsDispose)
+                        EmitWithCleanup(EmitLoop, () => EmitDisposeEnumerator(enumerator));
+                    else
+                        EmitLoop();
+
+                    void EmitLoop()
+                    {
+                        string loopLabel = NewLabel("enumeratorLoop");
+                        string endLabel = NewLabel("enumeratorLoopEnd");
+                        _asm.MarkLabel(loopLabel);
+                        _asm.JumpIfFalse(EmitMoveNext(enumerator), endLabel);
+                        Slot item = NewSlot(GetEnumeratorItemType(method), "enumeratorItem");
+                        PushObjectArrayIndex(enumerator, EnumeratorCurrentIndex, item);
+                        body(MaybeCloneStruct(item));
+                        _asm.Jump(loopLabel);
+                        _asm.MarkLabel(endLabel);
+                    }
+                },
+            };
+        }
+
         private void EmitYield(YieldStatementSyntax yield)
         {
             IteratorContext context = CurrentIterator;
@@ -123,8 +181,8 @@ namespace BetterUdon.Editor
 
             if (_cleanups.Count > _returns.Peek().Cleanups)
             {
-                AddError("'yield' inside try/finally or using is not supported; move the yield outside the " +
-                         "block.", yield);
+                AddError("This 'yield' is inside a 'foreach' over a method with a 'yield' inside try or using. Let this method " +
+                         "return IEnumerator<T>, or use .ToList() there.", yield);
                 return;
             }
 

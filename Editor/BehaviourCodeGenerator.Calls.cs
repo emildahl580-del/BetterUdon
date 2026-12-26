@@ -1226,12 +1226,6 @@ namespace BetterUdon.Editor
             if (UdonTypeSystem.IsUserClass(type))
                 return EmitClassCreation((INamedTypeSymbol)type, constructor, arguments, initializer, creationExpression);
 
-            if (type?.BaseType?.ToDisplayString() == "UnityEngine.CustomYieldInstruction" && type.DeclaringSyntaxReferences.Length > 0)
-            {
-                AddError($"'{type.Name}' derives from CustomYieldInstruction, which Udon does not have. Implement IEnumerator instead, or use new WaitUntil(() => ...).", creationExpression);
-                return NewSlot(type, "bad");
-            }
-
             if (IsTaskType(type) && (arguments.Count > 0 || type.Name == "Task"))
             {
                 AddError(type.Name == "Task" ? "Udon has no threads, so a Task cannot be created. Call an async method." : $"'{type.Name}' only works without arguments.", creationExpression);

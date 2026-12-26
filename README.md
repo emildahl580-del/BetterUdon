@@ -334,8 +334,7 @@ is no runtime generic construction — every instantiation must be visible at bu
 
 A method that calls itself, directly or through others, is found by the compiler and compiled once as a labelled
 block. Calls store a return address and jump; re-entry saves the caller's live slots on a growable heap stack. This
-also works for generic methods, `ref` and `out` parameters, other behaviours and `[NetworkCallable]` methods. A method
-with `yield` can only call itself when it returns `IEnumerator`. `[RecursiveMethod]` is optional and compiles any method once instead of at every call.
+also works for generic methods, `ref` and `out` parameters, other behaviours and `[NetworkCallable]` methods. `[RecursiveMethod]` is optional and compiles any method once instead of at every call.
 
 ### Delegates and events
 
@@ -433,8 +432,8 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
 - No `catch`: after an exception Udon never runs that behaviour again, so nothing could catch it. `throw new ...` logs the message as an error
   and ends the event. The behaviour keeps working, but a behaviour that called this one continues after the call, and
   `finally` and `using` blocks of calling methods do not run.
-- No threads: `async` and `await` run on the main thread, without `Task.Run`. In coroutines, `WaitForFixedUpdate`, `WaitForEndOfFrame` and
-  `CustomYieldInstruction` are not supported.
+- No threads: `async` and `await` run on the main thread, without `Task.Run`. In coroutines, `WaitForFixedUpdate` and
+  `WaitForEndOfFrame` are not supported.
 - No runtime generics or generic behaviour components.
 - No `unsafe`, threads or native code.
 - `record struct` needs C# 10 and list patterns need C# 11; the project compiles as C# 9, so those
@@ -460,8 +459,8 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
   prints as `System.Object[]`.
 - A LINQ query and the values of a method with `yield` can be used by `foreach`, by LINQ, as the argument of a .NET
   method, and as the value of a new variable. To store them in a field, pass them to your own method or return them from
-  a longer method, add `.ToList()`. A method that only returns a query works. A method with `yield` cannot call itself
-  or be virtual, unless it returns `IEnumerator`.
+  a longer method, add `.ToList()`. A method that only returns a query works. A method with `yield` cannot be
+  virtual, unless it returns `IEnumerator`.
 - `ToLookup`, comparers and the `GetEnumerator()` of a collection are not supported. `Sum` does not notice overflow, and `Zip` reads
   the second collection completely before it starts.
 - A `Stack<T>`, a dictionary, and its `Keys` and `Values` cannot be stored as `IEnumerable<T>`. Use `.ToList()`.

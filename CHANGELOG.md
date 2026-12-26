@@ -5,10 +5,11 @@
 ### Added
 
 - Coroutines: `StartCoroutine`, `StopCoroutine` and `StopAllCoroutines`, on this and on other behaviours, with
-  `yield return null`, `WaitForSeconds`, `WaitForSecondsRealtime`, `WaitUntil`, `WaitWhile`, and other coroutines to wait
-  for. `IEnumerator Start()` works too.
+  `yield return null`, `WaitForSeconds`, `WaitForSecondsRealtime`, `WaitUntil`, `WaitWhile`, your own
+  `CustomYieldInstruction` classes, and other coroutines to wait for. `IEnumerator Start()` works too.
 - `IEnumerator` and `IEnumerator<T>` objects from methods with `yield`: `MoveNext`, `Current` and `Dispose`, in variables,
   fields, arrays and lists. These methods can be virtual or call themselves, and can use `yield` inside `try`/`finally`.
+- Methods with `yield` that return `IEnumerable<T>` can loop over themselves, and `yield` inside `try`, `finally` and `using`.
 - `async` and `await` with `Task` and `Task<T>`, in methods, events, lambdas and local functions: `Task.Delay`, `Task.Yield`,
   `Task.WhenAll`, `Task.WhenAny`, `Task.FromResult`, `Task.CompletedTask` and `TaskCompletionSource<T>`.
 

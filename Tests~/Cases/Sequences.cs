@@ -213,11 +213,43 @@ public class SeqInterfaces : BetterUdonBehaviour
     }
 }
 
-[ExpectCompileError("loops over itself")]
+public class SeqNode
+{
+    public string Name; public List<SeqNode> Children = new List<SeqNode>();
+    public SeqNode(string name, params SeqNode[] children) { Name = name; Children.AddRange(children); }
+    public IEnumerable<SeqNode> All() { yield return this; foreach (SeqNode child in Children) foreach (SeqNode found in child.All()) yield return found; }
+}
+
 public class SeqRecursive : BetterUdonBehaviour
 {
     private IEnumerable<int> Walk(int depth) { yield return depth; if (depth > 0) foreach (int x in Walk(depth - 1)) yield return x; }
     public void TestWalk() { foreach (int x in Walk(3)) Debug.Log(x); }
+    private IEnumerable<string> Permute(string done, string left) { if (left.Length == 0) { yield return done; yield break; } for (int i = 0; i < left.Length; i++) foreach (string p in Permute(done + left[i], left.Remove(i, 1))) yield return p; }
+    public void TestPermutations() { Debug.Log(string.Join(",", Permute("", "abc").ToList())); Debug.Log(Permute("", "abcd").Where(p => p[0] == 'c').Skip(1).First()); }
+    private SeqNode Tree() => new SeqNode("a", new SeqNode("b", new SeqNode("c"), new SeqNode("d")), new SeqNode("e"));
+    public void TestTree() { foreach (SeqNode n in Tree().All()) Debug.Log(n.Name); Debug.Log(Tree().All().Count(n => n.Children.Count > 0)); foreach (SeqNode n in Tree().All()) foreach (SeqNode m in n.All()) Debug.Log(n.Name + m.Name); }
+    private IEnumerable<Transform> Below(Transform parent) { for (int i = 0; i < parent.childCount; i++) { yield return parent.GetChild(i); foreach (Transform t in Below(parent.GetChild(i))) yield return t; } }
+    public void TestTransforms() { foreach (Transform t in Below(transform)) Debug.Log(t.name); }
+    private IEnumerable<int> Even(int n) { yield return n; if (n > 0) foreach (int x in Odd(n - 1)) yield return x; }
+    private IEnumerable<int> Odd(int n) { yield return -n; if (n > 0) foreach (int x in Even(n - 1)) yield return x; }
+    public void TestMutual() { var q = Even(4); Debug.Log(q.Sum()); foreach (int x in q) Debug.Log(x); }
+}
+
+public class SeqCleanup : BetterUdonBehaviour
+{
+    private class Lock : IDisposable { public string Name; public void Dispose() { Debug.Log("dispose " + Name); } }
+    private IEnumerable<int> Guarded(int n) { try { for (int i = 0; i < n; i++) yield return i; Debug.Log("all"); } finally { Debug.Log("finally"); } }
+    private IEnumerable<int> Used() { using (Lock l = new Lock { Name = "u" }) { yield return 1; yield return 2; } yield return 3; }
+    private int Find(int wanted) { foreach (int x in Guarded(5)) if (x == wanted) return x * 10; return -1; }
+    public void TestFinally() { foreach (int x in Guarded(3)) Debug.Log(x); foreach (int x in Guarded(3)) { if (x == 1) break; Debug.Log(x); } Debug.Log(Find(2)); Debug.Log(Find(9)); }
+    public void TestUsing() { foreach (int x in Used()) { if (x == 2) continue; Debug.Log(x); } foreach (int x in Used()) { Debug.Log(x); break; } for (int i = 0; i < 2; i++) foreach (int x in Used()) { if (x == 3) goto done; } done: Debug.Log("done"); }
+}
+
+[ExpectCompileError("its values can only be used by a 'foreach'")]
+public class SeqCleanupLinq : BetterUdonBehaviour
+{
+    private IEnumerable<int> Guarded() { try { yield return 1; } finally { Debug.Log("finally"); } }
+    public void TestFirst() { Debug.Log(Guarded().First()); }
 }
 
 [ExpectCompileError("The method cannot be virtual or part of an interface")]

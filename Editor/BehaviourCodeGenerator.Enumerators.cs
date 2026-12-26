@@ -123,9 +123,9 @@ namespace BetterUdon.Editor
             for (int i = 0; i < values.Count; i++)
                 StoreStructField(variables, i, values[i]);
 
-            Slot result = NewObjectArraySlot(EnumeratorSize, method.IsAsync
-                ? _model.Compilation.GetSpecialType(SpecialType.System_Collections_IEnumerator)
-                : Substitute(method.ReturnType));
+            Slot result = NewObjectArraySlot(EnumeratorSize, IsEnumerator(method.ReturnType)
+                ? Substitute(method.ReturnType)
+                : _model.Compilation.GetSpecialType(SpecialType.System_Collections_IEnumerator));
             StoreStructField(result, 0, ConstantSlot(_stringType, EnumeratorMarker));
             StoreStructField(result, EnumeratorAddressIndex, AddressOf(enumerator.StartLabel));
             StoreStructField(result, EnumeratorDisposeIndex, _enumeratorDoneAddress);
@@ -368,6 +368,7 @@ namespace BetterUdon.Editor
             _typeParameterMaps.Clear();
             _typeParameterMaps.Add(description.TypeArguments);
             _methodsInProgress.Clear();
+            _methodsInProgress.Add(method);
             _asm.MarkLabel(enumerator.StartLabel);
 
             Slot variables = NewSlot(_objectArrayType, "enumeratorVariables");

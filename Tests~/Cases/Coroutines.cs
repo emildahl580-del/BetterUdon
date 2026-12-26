@@ -214,8 +214,18 @@ public class CountsUp : IEnumerator<int>
     public void Dispose() { Debug.Log(_name + " disposed"); }
 }
 
+public class WaitForCount : CustomYieldInstruction
+{
+    public static int Asked;
+    private int _left;
+    public WaitForCount(int count) { _left = count; }
+    public override bool keepWaiting { get { Asked++; return _left-- > 0; } }
+}
+
 public class CoroutineObjects : BetterUdonBehaviour
 {
+    private IEnumerator Custom() { yield return new WaitForCount(3); Debug.Log(Time.frameCount + " " + WaitForCount.Asked); yield return new WaitForCount(0); Debug.Log(Time.frameCount + " " + WaitForCount.Asked); }
+    public void TestCustomYieldInstruction() { WaitForCount.Asked = 0; StartCoroutine(Custom()); }
     private IEnumerator Go() { yield return new CountsDown { N = 3 }; Debug.Log(Time.frameCount + " done"); yield return new CountsUp("u"); Debug.Log(Time.frameCount + " done"); }
     public void TestOwnEnumerator() { StartCoroutine(Go()); }
     public void TestStartOwnEnumerator() { StartCoroutine(new CountsDown { N = 2 }); }

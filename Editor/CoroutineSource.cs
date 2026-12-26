@@ -33,6 +33,15 @@ using UnityEngine;
 
 namespace BetterUdon.Compiled
 {
+    // Takes the place of CustomYieldInstruction as the base of the classes in the project.
+    public abstract class OwnYieldInstruction : IEnumerator
+    {
+        public abstract bool keepWaiting { get; }
+        public object Current { get { return null; } }
+        public bool MoveNext() { return keepWaiting; }
+        public virtual void Reset() { }
+    }
+
     internal sealed class Seconds
     {
         public readonly float Length;

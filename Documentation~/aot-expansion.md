@@ -106,7 +106,7 @@ Implement the collection library in lowered code, not as a runtime service.
 - [x] Coroutines, resumed by delayed events.
 - [x] `foreach` over compiler-generated iterators.
 - [x] Iterator methods with arguments and locals.
-- [~] `try`/`finally` cleanup around `yield`: in `IEnumerator` methods, not in `IEnumerable` ones.
+- [x] `try`/`finally` cleanup around `yield`, and iterators that loop over themselves.
 - [x] `async` / `await` with `Task`, resumed by delayed events.
 - [—] Optional scheduler helper for time-slicing long operations.
 - [x] Tests: iterator sequence, nested loops, argument-passing, struct elements, `yield break`.
