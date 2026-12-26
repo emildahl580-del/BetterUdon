@@ -66,6 +66,14 @@ namespace BetterUdon.Editor
                 foreach (AnonymousFunctionExpressionSyntax lambda in member.DescendantNodes().OfType<AnonymousFunctionExpressionSyntax>())
                     captured.UnionWith(FindFreeVariables(lambda));
 
+                foreach (IdentifierNameSyntax name in member.DescendantNodes().OfType<IdentifierNameSyntax>())
+                {
+                    // A local function that is called is part of the method. One used as a value is like a lambda.
+                    if (!(name.Parent is InvocationExpressionSyntax call && call.Expression == name) &&
+                        GetSymbolInfo(name).Symbol is IMethodSymbol { MethodKind: MethodKind.LocalFunction } function)
+                        captured.UnionWith(FindFreeVariables(function.DeclaringSyntaxReferences[0].GetSyntax()));
+                }
+
                 _capturedVariables[member] = captured;
             }
 
@@ -125,7 +133,7 @@ namespace BetterUdon.Editor
                 return cached;
 
             SyntaxNode node = lambda.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax();
-            List<ISymbol> captures = node is AnonymousFunctionExpressionSyntax
+            List<ISymbol> captures = node is AnonymousFunctionExpressionSyntax || node is LocalFunctionStatementSyntax
                 ? FindFreeVariables(node)
                 : new List<ISymbol>();
 

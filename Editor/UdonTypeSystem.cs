@@ -135,6 +135,15 @@ namespace BetterUdon.Editor
         /// <summary>
         /// <c>T?</c> for a value type. Stored in an object slot that holds null or the boxed value.
         /// </summary>
+        /// <summary>
+        /// Udon has no generic types: a <c>List&lt;int&gt;</c> is an <c>object[]</c>, and an array of them has
+        /// to be an array of objects.
+        /// </summary>
+        public static bool IsGenericReference(ITypeSymbol type)
+        {
+            return type is INamedTypeSymbol { IsGenericType: true, IsReferenceType: true };
+        }
+
         public static bool IsNullable(ITypeSymbol type, out ITypeSymbol underlying)
         {
             underlying = type is INamedTypeSymbol named &&
@@ -258,6 +267,7 @@ namespace BetterUdon.Editor
                 if (arrayType.ElementType is IArrayTypeSymbol ||
                     HasLayout(arrayType.ElementType) ||
                     IsUserInterface(arrayType.ElementType) ||
+                    IsGenericReference(arrayType.ElementType) ||
                     arrayType.ElementType.TypeKind == TypeKind.Delegate)
                     return "SystemObjectArray";
 

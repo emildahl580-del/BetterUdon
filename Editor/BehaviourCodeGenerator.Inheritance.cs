@@ -144,15 +144,15 @@ namespace BetterUdon.Editor
         }
 
         /// <summary>The same member of the type with its type parameters filled in.</summary>
-        private IMethodSymbol SubstituteMember(IMethodSymbol method)
+        private T SubstituteMember<T>(T member) where T : class, ISymbol
         {
-            ITypeSymbol containing = Substitute(method.ContainingType);
+            ITypeSymbol containing = Substitute(member.ContainingType);
 
-            if (SymbolEqualityComparer.Default.Equals(containing, method.ContainingType))
-                return method;
+            if (SymbolEqualityComparer.Default.Equals(containing, member.ContainingType))
+                return member;
 
-            return containing.GetMembers(method.Name).OfType<IMethodSymbol>()
-                .FirstOrDefault(m => SymbolEqualityComparer.Default.Equals(m.OriginalDefinition, method.OriginalDefinition)) ?? method;
+            return containing.GetMembers(member.Name).OfType<T>()
+                .FirstOrDefault(m => SymbolEqualityComparer.Default.Equals(m.OriginalDefinition, member.OriginalDefinition)) ?? member;
         }
 
         /// <summary>The most specific type that is known for the receiver of a call.</summary>

@@ -49,13 +49,17 @@ namespace BetterUdon.Editor
                 return false;
             }
 
-            result = NewSlot(_intType, "compare");
+            result = EmitNumericCompare(instance, ConvertTo(arguments[0], type), type, node);
+            return true;
+        }
+
+        private Slot EmitNumericCompare(Slot left, Slot right, ITypeSymbol type, SyntaxNode node)
+        {
+            Slot result = NewSlot(_intType, "compare");
             Copy(IntConstant(0), result);
 
-            Slot less = EmitBinaryOperator(instance, ConvertTo(arguments[0], type), type,
-                "op_LessThan", _boolType, node);
-            Slot greater = EmitBinaryOperator(instance, ConvertTo(arguments[0], type), type,
-                "op_GreaterThan", _boolType, node);
+            Slot less = EmitBinaryOperator(left, right, type, "op_LessThan", _boolType, node);
+            Slot greater = EmitBinaryOperator(left, right, type, "op_GreaterThan", _boolType, node);
 
             string endLabel = NewLabel("compareEnd");
             string notLess = NewLabel("compareNotLess");
@@ -67,7 +71,7 @@ namespace BetterUdon.Editor
             _asm.JumpIfFalse(greater, endLabel);
             Copy(IntConstant(1), result);
             _asm.MarkLabel(endLabel);
-            return true;
+            return result;
         }
 
         private static bool IsNumericType(ITypeSymbol type)

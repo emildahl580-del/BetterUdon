@@ -111,6 +111,9 @@ namespace BetterUdon.Editor
             if (TryEmitNullableMethod(method, invocation, out Slot nullableResult))
                 return nullableResult;
 
+            if (TryEmitArrayAlgorithm(method, invocation, out Slot arrayResult))
+                return arrayResult;
+
             if (TryEmitListMethod(method, invocation, out Slot listResult))
                 return listResult;
 
@@ -944,6 +947,9 @@ namespace BetterUdon.Editor
         {
             parameterSlots = null;
 
+            if (method.IsStatic || method.MethodKind == MethodKind.Constructor)
+                RunStaticConstructor(method.ContainingType);
+
             PushTypeParameterMap(method);
 
             if (method.IsGenericMethod)
@@ -1060,30 +1066,43 @@ namespace BetterUdon.Editor
             // Dictionary<K,V> is lowered to [ keys, values, count ].
             if (TryGetDictionaryTypes(type, out ITypeSymbol dictionaryKeyType, out ITypeSymbol dictionaryValueType))
             {
+                if (arguments.Count > 0 && constructor?.Parameters[0].Type.SpecialType != SpecialType.System_Int32)
+                    AddError("A dictionary cannot be created from another collection. Add the entries in a loop.", creationExpression);
+
                 Slot dictionary = CreateDictionary(dictionaryKeyType, dictionaryValueType,
                     arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
                 ApplyDictionaryInitializer(dictionary, dictionaryKeyType, dictionaryValueType, initializer);
                 return dictionary;
             }
 
+            Slot CreateSequence(ITypeSymbol elementType, bool unique)
+            {
+                if (arguments.Count == 0 || constructor?.Parameters[0].Type.SpecialType == SpecialType.System_Int32)
+                    return CreateList(elementType, arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+
+                Slot copy = CreateList(elementType, IntConstant(0));
+                EmitCopyConstructor(copy, elementType, arguments[0], GetType(argumentList.Arguments[0].Expression), unique, creationExpression);
+                return copy;
+            }
+
             // List<T> is lowered to a two element object[] by the compiler.
             if (TryGetListElementType(type, out ITypeSymbol listElementType))
             {
-                Slot list = CreateList(listElementType, arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+                Slot list = CreateSequence(listElementType, false);
                 ApplySequenceInitializer(list, listElementType, initializer, false);
                 return list;
             }
 
             // Queue<T> and Stack<T> share the same [items, count] representation.
             if (TryGetQueueElementType(type, out ITypeSymbol queueElementType))
-                return CreateList(queueElementType, arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+                return CreateSequence(queueElementType, false);
 
             if (TryGetStackElementType(type, out ITypeSymbol stackElementType))
-                return CreateList(stackElementType, arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+                return CreateSequence(stackElementType, false);
 
             if (TryGetHashSetElementType(type, out ITypeSymbol hashSetElementType))
             {
-                Slot set = CreateList(hashSetElementType, arguments.Count > 0 ? ConvertTo(arguments[0], _intType) : IntConstant(0));
+                Slot set = CreateSequence(hashSetElementType, true);
                 ApplySequenceInitializer(set, hashSetElementType, initializer, true);
                 return set;
             }
@@ -1160,25 +1179,62 @@ namespace BetterUdon.Editor
             foreach (ExpressionSyntax expression in initializer.Expressions)
             {
                 AssignmentExpressionSyntax assignment = expression as AssignmentExpressionSyntax;
-                ISymbol member = assignment != null && !(assignment.Right is InitializerExpressionSyntax)
-                    ? GetSymbolInfo(assignment.Left).Symbol
-                    : null;
+                ISymbol member = assignment != null ? GetSymbolInfo(assignment.Left).Symbol : null;
 
                 if (member is IFieldSymbol field)
                 {
-                    new ExternMemberLValue(this, target, UdonExternSignatures.FieldGet(field),
-                        UdonExternSignatures.FieldSet(field), field.Type).Set(EmitExpression(assignment.Right));
+                    InitializeMember(new ExternMemberLValue(this, target, UdonExternSignatures.FieldGet(field),
+                        UdonExternSignatures.FieldSet(field), field.Type), assignment.Right);
                 }
                 else if (member is IPropertySymbol property && !property.IsIndexer)
                 {
-                    new ExternMemberLValue(this, target, UdonExternSignatures.PropertyGet(property),
-                        UdonExternSignatures.PropertySet(property), property.Type).Set(EmitExpression(assignment.Right));
+                    InitializeMember(new ExternMemberLValue(this, target, UdonExternSignatures.PropertyGet(property),
+                        UdonExternSignatures.PropertySet(property), property.Type), assignment.Right);
                 }
                 else
                 {
                     AddError("This initializer entry is not supported. Assign it after creating the object.", expression);
                 }
             }
+        }
+
+        /// <summary><c>member = value</c>, or <c>member = { ... }</c>, which fills the object that is already there.</summary>
+        private void InitializeMember(LValue member, ExpressionSyntax value)
+        {
+            if (!(value is InitializerExpressionSyntax nested))
+            {
+                member.Set(ConvertTo(EmitCollectionArgument(value, member.Type), member.Type));
+                return;
+            }
+
+            ITypeSymbol type = member.Type;
+            Slot current = member.Get(false);
+
+            if (nested.Expressions.All(entry => entry is AssignmentExpressionSyntax { Left: ImplicitElementAccessSyntax _ }) &&
+                nested.Expressions.Count > 0 && (type is IArrayTypeSymbol { Rank: 1 } || TryGetListElementType(type, out _)))
+            {
+                TryGetSequence(current, type, out Sequence elements);
+
+                foreach (AssignmentExpressionSyntax entry in nested.Expressions.Cast<AssignmentExpressionSyntax>())
+                {
+                    ArgumentSyntax index = ((ImplicitElementAccessSyntax)entry.Left).ArgumentList.Arguments[0];
+                    InitializeMember(ItemAt(elements, Hold(ConvertTo(EmitExpression(index.Expression), _intType))), entry.Right);
+                }
+            }
+            else if (TryGetDictionaryTypes(type, out ITypeSymbol keyType, out ITypeSymbol valueType))
+                ApplyDictionaryInitializer(current, keyType, valueType, nested);
+            else if (TryGetListElementType(type, out ITypeSymbol elementType))
+                ApplySequenceInitializer(current, elementType, nested, false);
+            else if (TryGetHashSetElementType(type, out elementType))
+                ApplySequenceInitializer(current, elementType, nested, true);
+            else if (UdonTypeSystem.HasLayout(type))
+                ApplyInitializer(current, type, nested);
+            else
+                ApplyMemberInitializer(current, nested);
+
+            // Vector3 and the like are copies, so the changed value has to go back.
+            if (UdonTypeSystem.IsExternStruct(type))
+                member.Set(current);
         }
 
         /// <summary>Lowers <c>new List&lt;T&gt; { a, b }</c> and <c>new HashSet&lt;T&gt; { a, b }</c>.</summary>
@@ -1259,7 +1315,7 @@ namespace BetterUdon.Editor
 
             foreach (ExpressionSyntax expression in initializer.Expressions)
             {
-                if (!(expression is AssignmentExpressionSyntax assignment) || assignment.Right is InitializerExpressionSyntax)
+                if (!(expression is AssignmentExpressionSyntax assignment) || assignment.Left is ImplicitElementAccessSyntax)
                 {
                     AddError("This initializer entry is not supported. Assign it after creating the object.", expression);
                     continue;
@@ -1273,13 +1329,11 @@ namespace BetterUdon.Editor
 
                 if (index >= 0)
                 {
-                    ITypeSymbol fieldType = Substitute(field.Type);
-                    StoreStructField(target, index, ConvertTo(EmitCollectionArgument(assignment.Right, fieldType), fieldType));
+                    InitializeMember(new StructFieldLValue(this, target, index, Substitute(field.Type)), assignment.Right);
                 }
                 else if (property != null && (AccessorHasBody(property.SetMethod) || IsVirtualObjectProperty(property)))
                 {
-                    Slot value = EmitCollectionArgument(assignment.Right, Substitute(property.Type));
-                    ObjectPropertyLValue(target, property, assignment).Set(value);
+                    InitializeMember(ObjectPropertyLValue(target, property, assignment), assignment.Right);
                 }
                 else
                 {

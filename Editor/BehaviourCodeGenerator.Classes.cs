@@ -68,6 +68,7 @@ namespace BetterUdon.Editor
             Slot previousThis = _thisSlot;
             bool previousThisIsStruct = _thisIsStruct;
 
+            RunStaticConstructor(constructor.ContainingType);
             PushTypeParameterMap(constructor);
             _thisSlot = instance;
             _thisIsStruct = true;

@@ -410,7 +410,8 @@ BetterUdon is a compiler, not a new runtime. It cannot add capabilities the VM d
   those as another type. One of your own enums in an `object` counts as a number, for `is int` and when printed.
 - Static helper classes work: methods, extension methods, properties, fields and events. **Each behaviour has its
   own copy of a static variable**, because Udon programs cannot share memory. To share a value, keep it on one
-  behaviour and reference that. Static constructors and static variables of generic types are not supported.
+  behaviour and reference that. Static
+  constructors and initializers run before the first event the behaviour receives, not at the first use.
 - On your own classes, records, finalizers, interface methods with a body, and virtual or interface methods that are
   generic or have `ref`/`out` parameters are not supported. A struct cannot be stored as an interface that a class
   implements too. A method that calls itself, on this or another object, needs `[RecursiveMethod]`, unless the call is
