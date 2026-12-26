@@ -772,6 +772,7 @@ namespace BetterUdon.Editor
                     return null;
 
                 case "RequestSerialization":
+                    EmitPackBeforeStart(receiver);
                     _asm.Push(receiver);
                     Extern($"{UdonReceiverType}.__RequestSerialization__SystemVoid", "RequestSerialization");
                     return null;

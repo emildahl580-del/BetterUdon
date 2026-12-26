@@ -119,11 +119,30 @@ namespace VRC.Udon
     {
         public IBehaviourBackend Backend;
 
+        /// <summary>
+        /// The first OnEnable and Start run together, in the first frame in which the object is active. Until then
+        /// only custom events, delayed events and changes of variables reach the program.
+        /// </summary>
+        public bool HasStarted = true;
+
+        internal void Start()
+        {
+            if (HasStarted || !gameObject.activeInHierarchy)
+                return;
+
+            HasStarted = true;
+            foreach (string name in new[] { "_onEnable", "_start" })
+            {
+                if (Backend.HasEvent(name))
+                    Backend.RunEvent(name);
+            }
+        }
+
         public void SendCustomEvent(string eventName)
         {
             if (Backend.HasEvent(eventName))
                 Backend.RunEvent(eventName);
-            else
+            else if (!eventName.StartsWith("__"))
                 Debug.Log("[Udon] no event '" + eventName + "'");
         }
 
@@ -140,6 +159,13 @@ namespace VRC.Udon
 
         internal override void ActiveChanged(bool active)
         {
+            if (!HasStarted)
+            {
+                if (active)
+                    PlayerLoop.NextFrame(AsNow(Start));
+                return;
+            }
+
             foreach (string name in active ? new[] { "OnEnable", "_onEnable" } : new[] { "OnDisable", "_onDisable" })
             {
                 if (Backend != null && Backend.HasEvent(name))

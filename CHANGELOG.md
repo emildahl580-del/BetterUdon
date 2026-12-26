@@ -30,14 +30,18 @@
 - Behaviours with synced variables next to `VRCObjectSync` use continuous sync, because VRChat does not build a world with
   manual sync there. Arrays, structs and `[BetterUdonBehaviourSyncMode(Manual)]` still need another object, and the editor
   says so.
-- Synced structs send one more byte. It tells whether the sender filled them in.
+- Synced structs send four more bytes. They tell whether the sender filled them in, and one update from another.
 
 ### Fixed
 
 - Late joiners, and players for whom the object was still inactive, kept the starting values of synced structs and got no
   `OnChange` until something was sent again, when the values arrived before `Start` or without `OnDeserialization`.
 - Synced structs became 0 for others when the program of their owner had not run yet.
-- `OnChange` could run much later for a change that the player had made through another behaviour.
+- `OnChange` could run much later for a change that the player had made through another behaviour, or not run when the next
+  owner set the old value again.
+- Synced structs that were changed on an object that has been inactive since the world loaded did not reach the others.
+- On such an object, `OnChange` of a variable with interpolation did not run for the values that a late joiner gets.
+- `OnChange` waits for `Start` on an active object, also when `Start` runs some frames after the values arrived.
 - A synced variable that was null in the scene, such as a `[NonSerialized]` array, stopped the whole behaviour from syncing.
 - Two synced structs whose fields lead to the same hidden name, such as a field `length` in a struct array or private
   fields with the same name in a base class, stopped the compiler.
