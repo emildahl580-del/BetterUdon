@@ -96,6 +96,15 @@ Recompile afterwards with **Tools > BetterUdon > Compile All Programs**.
 
 ### Fixed
 
+- Generic methods of your own generic classes, such as `box.Map(x => x.Name)` on a `Box<T>`, return their value. Their type
+  parameters were unknown, so a delegate in them was never called and the result was empty.
+- `unit.stats.hp -= unit.Hit()` changes the current struct when `Hit` puts another one in `unit.stats`. The change was
+  lost.
+- `~value` compiles, so `mask &= ~flag` works. Udon has no such operator.
+- `Sort`, `OrderBy` and `CompareTo` on `char` compile. Udon has no `<` and `>` for characters.
+- `value is > 5` and `long and > 5` on an `object` compile and look at the type of the value first.
+- Named arguments inside a nested lambda compile: `y => Area(height: y)`.
+- `default(Stats?)?.hp` compiles.
 - `list.Add(value)` and other members of generic .NET types inside a generic method. They stopped the program.
 - `new T()` runs the constructor and starting values of your own class.
 - `Equals` of your own structs is used by collections, `Contains`, `IndexOf` and `object.Equals`. They compared every field.

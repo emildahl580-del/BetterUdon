@@ -322,10 +322,20 @@ namespace BetterUdon.Editor
 
             // C# promotes small integers before applying the operator.
             Slot value = ConvertTo(EmitNullableValue(operand, underlying), resultType);
-            Slot computed = NewSlot(resultType, "unop");
-            _asm.Push(value);
-            _asm.Push(computed);
-            Extern(UdonExternSignatures.BuiltinOperator(resultType, method.Name, resultType, resultType, true), "unary operator");
+            Slot computed;
+
+            if (method.Name == "op_OnesComplement")
+            {
+                computed = EmitComplement(value, resultType, node);
+            }
+            else
+            {
+                computed = NewSlot(resultType, "unop");
+                _asm.Push(value);
+                _asm.Push(computed);
+                Extern(UdonExternSignatures.BuiltinOperator(resultType, method.Name, resultType, resultType, true), "unary operator");
+            }
+
             Copy(computed, result);
 
             _asm.MarkLabel(endLabel);
